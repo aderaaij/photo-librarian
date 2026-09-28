@@ -1,0 +1,369 @@
+import Foundation
+
+public struct ImportProgress: Sendable, Equatable {
+    public enum Stage: String, Sendable {
+        case copying
+        case backingUp
+    }
+
+    public var stage: Stage
+    public var filesDone: Int
+    public var fileCount: Int
+    public var bytesDone: Int64
+    public var byteCount: Int64
+    public var currentFile: String?
+
+    public init(stage: Stage, filesDone: Int, fileCount: Int, bytesDone: Int64, byteCount: Int64, currentFile: String?) {
+        self.stage = stage
+        self.filesDone = filesDone
+        self.fileCount = fileCount
+        self.bytesDone = bytesDone
+        self.byteCount = byteCount
+        self.currentFile = currentFile
+    }
+
+    public var fraction: Double {
+        byteCount > 0 ? min(1, Double(bytesDone) / Double(byteCount)) : 0
+    }
+}
+
+public struct FileFailure: Sendable, Hashable, Identifiable {
+    public let id: String
+    public let fileName: String
+    public let message: String
+
+    init(url: URL, error: any Error) {
+        id = url.path(percentEncoded: false)
+        fileName = url.lastPathComponent
+        message = error.localizedDescription
+    }
+}
+
+public struct ImportReport: Sendable {
+    /// The import's record in the history, when there is a store.
+    public var sessionID: String?
+    /// New copies at the primary.
+    public var copied = 0
+    /// Already at the primary, verified identical.
+    public var alreadyThere = 0
+    public var backedUp = 0
+    public var alreadyBackedUp = 0
+    /// Backups waiting because the backup drive isn't connected.
+    public var backupPending = 0
+    public var bytesCopied: Int64 = 0
+    public var failures: [FileFailure] = []
+    public var cancelled = false
+    /// Primary folders that received files, for "Show in Finder".
+    public var folders: [URL] = []
+    /// Card files now verified at the primary, and at the backup.
+    public var verifiedAtPrimary: Set<URL> = []
+    public var verifiedAtBackup: Set<URL> = []
+
+    public init() {}
+}
+
+public enum ImportError: Error, LocalizedError {
+    case destinationUnavailable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .destinationUnavailable(let drive): "\(drive) isn't connected."
+        }
+    }
+}
+
+/// Runs an import: card → primary, then primary → backup.
+public struct Importer: Sendable {
+    public let store: LibraryStore?
+    public var copier = VerifiedCopier()
+
+    public init(store: LibraryStore?) {
+        self.store = store
+    }
+
+    /// - Parameter rolls: for film, the rolls being imported. Each is remembered with the
+    ///   details typed in and the folder it landed in.
+    @concurrent
+    public func run(
+        _ items: [PlannedItem],
+        primary: Destination,
+        backup: Destination?,
+        sourceName: String,
+        profile: ImportProfile = .camera,
+        rolls: [FilmRoll] = [],
+        progress: @escaping @Sendable (ImportProgress) -> Void
+    ) async -> ImportReport {
+        var report = ImportReport()
+        let files = items.flatMap { item in item.files.map { (item: item.item, file: $0) } }
+        guard primary.isAvailable else {
+            let error = ImportError.destinationUnavailable(primary.driveName)
+            report.failures = files.map { FileFailure(url: $0.file.source.url, error: error) }
+            return report
+        }
+
+        let byteCount = files.reduce(Int64(0)) { $0 + $1.file.source.size }
+        var session = ImportSession(
+            id: UUID().uuidString,
+            startedAt: .now,
+            finishedAt: nil,
+            sourceName: sourceName,
+            profile: profile,
+            primaryRoot: primary.root.path(percentEncoded: false),
+            backupRoot: backup?.root.path(percentEncoded: false),
+            fileCount: 0,
+            byteCount: 0
+        )
+        save(session)
+        report.sessionID = store == nil ? nil : session.id
+        Log.importer.notice("""
+            Import from \(sourceName, privacy: .public): \(files.count) files, \(byteCount) bytes \
+            → \(primary.root.path(percentEncoded: false), privacy: .public)
+            """)
+
+        for folder in Set(files.map { $0.file.primary.deletingLastPathComponent() }) {
+            VerifiedCopier.removeStalePartials(in: folder)
+        }
+
+        // Stage 1: card → primary, one file at a time. A card reads fastest sequentially.
+        var placed: [(source: URL, folderPath: String, record: ImportedFile)] = []
+        var bytesDone: Int64 = 0
+        for (index, entry) in files.enumerated() {
+            if Task.isCancelled {
+                report.cancelled = true
+                break
+            }
+            let file = entry.file
+            let name = file.source.name
+            let base = bytesDone
+            let count = files.count
+            let update: @Sendable (Int64) -> Void = { bytes in
+                progress(ImportProgress(
+                    stage: .copying, filesDone: index, fileCount: count,
+                    bytesDone: base + bytes, byteCount: byteCount, currentFile: name
+                ))
+            }
+            update(0)
+            do {
+                let result = try await copier.copy(file.source.url, to: [file.primary], progress: update)
+                switch result.outcomes[file.primary] {
+                case .copied?:
+                    report.copied += 1
+                    report.bytesCopied += result.size
+                case .alreadyPresent?:
+                    report.alreadyThere += 1
+                case nil:
+                    break
+                }
+                report.verifiedAtPrimary.insert(file.source.url)
+                let record = insert(ImportedFile(
+                    id: nil,
+                    sessionId: session.id,
+                    fileName: name,
+                    size: result.size,
+                    sha256: result.digest,
+                    captureTime: entry.item.capture.description,
+                    cameraModel: entry.item.metadata.cameraModel,
+                    primaryPath: file.primary.path(percentEncoded: false),
+                    primaryVerifiedAt: .now,
+                    backupPath: file.backup?.path(percentEncoded: false),
+                    backupVerifiedAt: nil
+                ))
+                placed.append((file.source.url, entry.item.folderPath, record))
+            } catch is CancellationError {
+                report.cancelled = true
+                break
+            } catch {
+                Log.importer.error("""
+                    \(name, privacy: .public) → \(file.primary.path(percentEncoded: false), privacy: .public): \
+                    \(error.localizedDescription, privacy: .public)
+                    """)
+                report.failures.append(FileFailure(url: file.source.url, error: error))
+            }
+            bytesDone += file.source.size
+        }
+
+        for roll in rolls {
+            guard let landed = placed.first(where: { $0.folderPath == roll.id }) else { continue }
+            insert(FilmRollRecord(
+                id: nil,
+                sessionId: session.id,
+                name: roll.name,
+                developed: roll.developed.description,
+                camera: roll.camera,
+                stock: roll.stock,
+                shotFrom: roll.shotFrom?.description,
+                shotTo: roll.shotTo?.description,
+                folder: URL(filePath: landed.record.primaryPath).deletingLastPathComponent().path(percentEncoded: false)
+            ))
+        }
+
+        // Stage 2: primary → backup. From the verified copy rather than the card: it is
+        // faster, and it is the same path a backup that had to wait takes once the card is
+        // long gone.
+        if let backup, !report.cancelled {
+            let owed = placed.filter { $0.record.backupPath != nil }
+            if backup.isAvailable {
+                let done = await backUp(owed.map(\.record), into: &report, progress: progress)
+                for entry in owed where done.contains(entry.record.id ?? -1) {
+                    report.verifiedAtBackup.insert(entry.source)
+                }
+            } else {
+                report.backupPending = owed.count
+                Log.importer.notice("\(backup.driveName, privacy: .public) isn't connected: \(owed.count) backups wait")
+            }
+        }
+
+        session.finishedAt = .now
+        session.fileCount = placed.count
+        session.byteCount = placed.reduce(0) { $0 + $1.record.size }
+        save(session)
+        report.folders = Set(placed.map { URL(filePath: $0.record.primaryPath).deletingLastPathComponent() })
+            .sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) }
+        Log.importer.notice("""
+            Import done: \(report.copied) copied, \(report.alreadyThere) already there, \
+            \(report.backedUp + report.alreadyBackedUp) backed up, \(report.backupPending) waiting, \
+            \(report.failures.count) failed\(report.cancelled ? ", stopped" : "")
+            """)
+        return report
+    }
+
+    /// Runs backups that had to wait because their drive wasn't connected.
+    @concurrent
+    public func resumePendingBackups(progress: @escaping @Sendable (ImportProgress) -> Void) async -> ImportReport {
+        var report = ImportReport()
+        guard let store else { return report }
+        let pending: [PendingBackup]
+        do {
+            pending = try store.pendingBackups()
+        } catch {
+            Log.store.error("Couldn't read pending backups: \(error.localizedDescription, privacy: .public)")
+            return report
+        }
+        var reachable: [String: Bool] = [:]
+        var ready: [ImportedFile] = []
+        for entry in pending {
+            guard let root = entry.backupRoot else { continue }
+            let available = reachable[root]
+                ?? Destination(root: URL(filePath: root, directoryHint: .isDirectory)).isAvailable
+            reachable[root] = available
+            if available { ready.append(entry.file) } else { report.backupPending += 1 }
+        }
+        guard !ready.isEmpty else { return report }
+        Log.importer.notice("Resuming \(ready.count) backups")
+        _ = await backUp(ready, into: &report, progress: progress)
+        return report
+    }
+
+    /// Copies imported files from the primary to their backup path, each checked against
+    /// the hash taken from the card. Returns the ids of the files now backed up.
+    private func backUp(
+        _ files: [ImportedFile],
+        into report: inout ImportReport,
+        progress: @escaping @Sendable (ImportProgress) -> Void
+    ) async -> Set<Int64> {
+        var done = Set<Int64>()
+        let byteCount = files.reduce(Int64(0)) { $0 + $1.size }
+        var bytesDone: Int64 = 0
+        var cleaned = Set<URL>()
+        for (index, file) in files.enumerated() {
+            if Task.isCancelled {
+                report.cancelled = true
+                break
+            }
+            guard let id = file.id, let backupPath = file.backupPath else { continue }
+            let from = URL(filePath: file.primaryPath)
+            let to = URL(filePath: backupPath)
+            if cleaned.insert(to.deletingLastPathComponent()).inserted {
+                VerifiedCopier.removeStalePartials(in: to.deletingLastPathComponent())
+            }
+            let name = file.fileName
+            let base = bytesDone
+            let count = files.count
+            let update: @Sendable (Int64) -> Void = { bytes in
+                progress(ImportProgress(
+                    stage: .backingUp, filesDone: index, fileCount: count,
+                    bytesDone: base + bytes, byteCount: byteCount, currentFile: name
+                ))
+            }
+            update(0)
+            do {
+                let result = try await copier.copy(from, to: [to], expecting: file.sha256, progress: update)
+                switch result.outcomes[to] {
+                case .copied?: report.backedUp += 1
+                case .alreadyPresent?: report.alreadyBackedUp += 1
+                case nil: break
+                }
+                do { try store?.markBackedUp(id) } catch {
+                    Log.store.error("Couldn't record backup of \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+                done.insert(id)
+            } catch is CancellationError {
+                report.cancelled = true
+                break
+            } catch {
+                Log.importer.error("""
+                    Backup \(name, privacy: .public) → \(backupPath, privacy: .public): \
+                    \(error.localizedDescription, privacy: .public)
+                    """)
+                report.failures.append(FileFailure(url: from, error: error))
+            }
+            bytesDone += file.size
+        }
+        return done
+    }
+
+    private func save(_ session: ImportSession) {
+        do { try store?.save(session) } catch {
+            Log.store.error("Couldn't save import session: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func insert(_ roll: FilmRollRecord) {
+        do { try store?.insert(roll) } catch {
+            Log.store.error("Couldn't record roll \(roll.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func insert(_ file: ImportedFile) -> ImportedFile {
+        guard let store else { return file }
+        do { return try store.insert(file) } catch {
+            Log.store.error("Couldn't record \(file.fileName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return file
+        }
+    }
+}
+
+/// Whether a card can be formatted without losing anything.
+public enum CardSafety: Sendable, Equatable {
+    /// Everything on the card is at the backup, and at the primary unless its year was
+    /// already retired to the archive.
+    case safeToFormat
+    /// Some files are on one disk so far.
+    case waitingForBackup(Int)
+    /// Some files are on neither disk — skipped, or failed.
+    case notImported(Int)
+    /// No backup is set up, so the card is the only second copy.
+    case noBackup
+
+    /// Files found at a destination by name and size count as present. Everything copied
+    /// this session was verified by hash.
+    public static func evaluate(_ items: [PlannedItem], report: ImportReport?, backupConfigured: Bool) -> CardSafety {
+        var notImported = 0
+        var waiting = 0
+        for item in items {
+            let archived = item.status == .archived
+            for file in item.files {
+                let atPrimary = file.primaryExisting == .sameSize
+                    || report?.verifiedAtPrimary.contains(file.source.url) == true
+                let atBackup = file.backupExisting == .sameSize
+                    || report?.verifiedAtBackup.contains(file.source.url) == true
+                if atBackup && (atPrimary || archived) { continue }
+                if atPrimary || atBackup { waiting += 1 } else { notImported += 1 }
+            }
+        }
+        if notImported > 0 { return .notImported(notImported) }
+        if !backupConfigured { return .noBackup }
+        if waiting > 0 { return .waitingForBackup(waiting) }
+        return .safeToFormat
+    }
+}

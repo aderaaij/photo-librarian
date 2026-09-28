@@ -1,0 +1,63 @@
+import SwiftUI
+
+struct RootView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        NavigationSplitView {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
+        } detail: {
+            detail
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch app.selection {
+        case .source(let id):
+            if let model = app.model(for: id) {
+                ImportView(model: model)
+                    .id(model.id)
+            } else {
+                WelcomeView()
+            }
+        case .history:
+            HistoryView()
+        case nil:
+            WelcomeView()
+        }
+    }
+}
+
+/// What the window shows with no card selected.
+struct WelcomeView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if app.settings.primary == nil {
+            SetupView()
+        } else {
+            ContentUnavailableView {
+                Label("Insert a Camera Card", systemImage: "sdcard")
+            } description: {
+                Text("What's on it shows up here as soon as it's mounted. You can also import from any folder.")
+            }
+        }
+    }
+}
+
+/// First run: nothing can be imported until there's somewhere to put it.
+struct SetupView: View {
+    var body: some View {
+        ContentUnavailableView {
+            Label("Choose Where Photos Go", systemImage: "externaldrive.badge.plus")
+        } description: {
+            Text("Pick the folder imports are filed into, and where their backup copy goes.")
+        } actions: {
+            SettingsLink {
+                Text("Open Settings…")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+}

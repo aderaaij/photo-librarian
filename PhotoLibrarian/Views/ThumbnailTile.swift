@@ -1,0 +1,178 @@
+import PhotoLibrarianCore
+import SwiftUI
+
+/// One shot in the grid: its thumbnail, whether it's picked, and whether it's already
+/// imported.
+struct ThumbnailTile: View {
+    let planned: PlannedItem
+    let selection: ImportModel.SelectionState
+    let size: Double
+    /// Film scans carry a scan time, not a capture time; showing it would mislead.
+    var showsTime = true
+    let onPreview: () -> Void
+
+    @State private var thumbnail: Thumbnail?
+    @State private var isHovering = false
+
+    private var item: CardItem { planned.item }
+    private var isSelected: Bool { selection == .all }
+
+    /// Already imported and not picked again: shown, but stepped back.
+    private var isDimmed: Bool {
+        selection == .none && (planned.status == .imported || planned.status == .archived)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            picture
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                Text(showsTime ? "\(item.capture.timeOfDay) · \(item.formatLabel)" : item.formatLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(width: size)
+        .contentShape(.rect)
+        .onHover { isHovering = $0 }
+        .task(id: item.thumbnailFile.url) {
+            thumbnail = await ThumbnailLoader.shared.thumbnail(for: item.thumbnailFile, maxPixelSize: 640)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityDescription)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: "Quick Look", onPreview)
+    }
+
+    private var picture: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(.quaternary)
+            if let thumbnail {
+                Image(decorative: thumbnail.cgImage, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(.rect(cornerRadius: 3))
+                    .padding(8)
+            } else {
+                Image(systemName: item.isVideo ? "video" : "photo")
+                    .font(.title2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(width: size, height: size * 0.8)
+        .opacity(isDimmed ? 0.45 : 1)
+        .overlay {
+            // Dashed when only part of a pair is picked.
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    selection == .none ? Color.clear : Color.accentColor,
+                    style: StrokeStyle(lineWidth: 3, dash: selection == .some ? [7, 5] : [])
+                )
+        }
+        .overlay(alignment: .topTrailing) {
+            SelectionMark(state: selection)
+                .padding(7)
+        }
+        .overlay(alignment: .bottomLeading) {
+            StatusBadges(planned: planned)
+                .padding(7)
+        }
+        .overlay(alignment: .topLeading) {
+            if isHovering {
+                Button(action: onPreview) {
+                    Image(systemName: "eye")
+                        .font(.caption.weight(.semibold))
+                        .padding(6)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Quick Look")
+                .padding(7)
+            }
+        }
+    }
+
+    private var accessibilityDescription: String {
+        var parts = [item.name, item.formatLabel, item.capture.description]
+        if selection == .some { parts.append("partly picked") }
+        switch planned.status {
+        case .imported: parts.append("already imported")
+        case .archived: parts.append("already in the archive")
+        case .partial: parts.append("partly imported")
+        case .conflict: parts.append("a different file already has this name")
+        case .new: break
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+struct SelectionMark: View {
+    let state: ImportModel.SelectionState
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.title3)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, state == .none ? Color.black.opacity(0.3) : Color.accentColor)
+            .shadow(color: .black.opacity(0.35), radius: 1.5)
+    }
+
+    private var symbol: String {
+        switch state {
+        case .all: "checkmark.circle.fill"
+        case .some: "minus.circle.fill"
+        case .none: "circle"
+        }
+    }
+}
+
+/// Why a tile isn't a plain new shot.
+struct StatusBadges: View {
+    let planned: PlannedItem
+
+    var body: some View {
+        HStack(spacing: 4) {
+            switch planned.status {
+            case .imported:
+                Badge(title: "Imported", symbol: "checkmark", tint: .secondary)
+            case .archived:
+                Badge(title: "In Archive", symbol: "archivebox", tint: .secondary)
+                    .help("Not on the import drive, but already on the backup")
+            case .partial:
+                Badge(title: "Partly Imported", symbol: "circle.lefthalf.filled", tint: .orange)
+                    .help("Some of this shot's files are imported; the rest will be")
+            case .conflict:
+                Badge(title: "Name Clash", symbol: "exclamationmark.triangle.fill", tint: .orange)
+                    .help("A different file with this name is already in the destination folder. It won't be overwritten.")
+            case .new:
+                EmptyView()
+            }
+            if planned.item.isVideo {
+                Badge(title: nil, symbol: "video.fill", tint: .secondary)
+            }
+        }
+    }
+}
+
+struct Badge: View {
+    let title: String?
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+            if let title { Text(title) }
+        }
+        .font(.caption2.weight(.semibold))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(.regularMaterial, in: Capsule())
+        .foregroundStyle(tint)
+    }
+}

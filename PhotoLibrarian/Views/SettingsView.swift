@@ -1,0 +1,119 @@
+import PhotoLibrarianCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var settings = app.settings
+        Form {
+            Section {
+                FolderField(path: $settings.primaryRootPath)
+            } header: {
+                Text("Import To")
+            } footer: {
+                Text("The folder has to exist already: Photo Librarian never creates it, so an unplugged drive can't turn into a folder on your Mac.")
+            }
+
+            Section {
+                Toggle("Keep a second copy", isOn: $settings.backupEnabled)
+                FolderField(path: $settings.backupRootPath)
+                    .disabled(!settings.backupEnabled)
+            } header: {
+                Text("Backup")
+            } footer: {
+                Text("When this drive isn't connected, backups wait and run as soon as it is.")
+            }
+
+            Section {
+                TemplateField(
+                    title: "Camera",
+                    template: $settings.cameraTemplate,
+                    profile: .camera,
+                    root: settings.primaryRootPath,
+                    example: TemplateValues(date: CaptureTime(fileDate: .now), camera: "X-T4")
+                )
+                TemplateField(
+                    title: "Film",
+                    template: $settings.filmTemplate,
+                    profile: .film,
+                    root: settings.primaryRootPath,
+                    example: TemplateValues(date: CaptureTime(fileDate: .now), camera: "35 RC", roll: "Roll8264 G200 2343")
+                )
+            } header: {
+                Text("Folder Layout")
+            } footer: {
+                Text("Camera imports are filed by the day each photo was taken. Film is filed by roll, under the year it was developed, so a roll shot across New Year stays in one folder. The backup uses the same layout, so both copies sit at the same path.")
+            }
+
+            Section {
+                Toggle("Show a card as soon as it's inserted", isOn: $settings.openOnCardInsert)
+                Toggle("Stack RAW + JPEG pairs into one item", isOn: $settings.stackPairs)
+            } footer: {
+                Text("Unstacked, a RAW and its JPEG are separate items, so you can import just one of them. Also in View › Stack RAW + JPEG Pairs (⌥⌘S).")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 580)
+        .onChange(of: settings.destinationsKey) { app.settingsChanged() }
+    }
+}
+
+struct FolderField: View {
+    @Binding var path: String
+    @State private var choosing = false
+
+    var body: some View {
+        LabeledContent("Folder") {
+            HStack(spacing: 8) {
+                if path.isEmpty {
+                    Text("Not set")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label((path as NSString).abbreviatingWithTildeInPath, systemImage: "folder")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Button("Choose…") { choosing = true }
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { path = url.path(percentEncoded: false) }
+        }
+    }
+}
+
+/// A layout pattern, with what it makes of an example right under it.
+struct TemplateField: View {
+    let title: String
+    @Binding var template: String
+    let profile: ImportProfile
+    let root: String
+    let example: TemplateValues
+
+    var body: some View {
+        LabeledContent(title) {
+            VStack(alignment: .trailing, spacing: 4) {
+                TextField(title, text: $template, prompt: Text(profile.defaultTemplate.pattern))
+                    .labelsHidden()
+                    .font(.body.monospaced())
+                    .multilineTextAlignment(.trailing)
+                Text("e.g. \(exampleText)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+        }
+        .help(FolderTemplate.tokens)
+    }
+
+    private var exampleText: String {
+        let pattern = template.trimmingCharacters(in: .whitespaces).isEmpty ? profile.defaultTemplate : FolderTemplate(template)
+        let relative = pattern.relativePath(for: example)
+        var base = root.isEmpty ? "…" : (root as NSString).abbreviatingWithTildeInPath
+        while base.count > 1 && base.hasSuffix("/") { base.removeLast() }
+        return relative.isEmpty ? base : "\(base)/\(relative)"
+    }
+}

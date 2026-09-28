@@ -1,0 +1,62 @@
+import Foundation
+import Testing
+@testable import PhotoLibrarianCore
+
+struct CaptureTimeTests {
+    @Test func readsExifDates() throws {
+        let time = try #require(CaptureTime(exif: "2026:09:25 14:03:22"))
+        #expect(time.description == "2026-09-25 14:03:22")
+        #expect(time.source == .exif)
+    }
+
+    @Test func ignoresSubsecondsAndOffsets() throws {
+        let time = try #require(CaptureTime(exif: "2026:09:25 23:59:59.123+09:00"))
+        #expect(time.dayKey == DayKey(year: 2026, month: 9, day: 25))
+        #expect(time.hour == 23)
+    }
+
+    /// A camera whose clock was never set writes zeros. That must fall back, not file the
+    /// photo under year 0.
+    @Test(arguments: ["0000:00:00 00:00:00", "", "2026:13:01 00:00:00", "not a date"])
+    func rejectsDatesThatArentDates(_ exif: String) {
+        #expect(CaptureTime(exif: exif) == nil)
+    }
+
+    /// The same instant is a different day in Tokyo than in UTC. The folder follows the
+    /// clock that took the photo.
+    @Test func fileDatesAreReadInTheGivenZone() throws {
+        let instant = try Fixture.date("2026-09-25T23:30:00Z")
+        let utc = CaptureTime(fileDate: instant, timeZone: try #require(TimeZone(identifier: "UTC")))
+        let tokyo = CaptureTime(fileDate: instant, timeZone: try #require(TimeZone(identifier: "Asia/Tokyo")))
+        #expect(utc.dayKey == DayKey(year: 2026, month: 9, day: 25))
+        #expect(tokyo.dayKey == DayKey(year: 2026, month: 9, day: 26))
+        #expect(tokyo.source == .fileDate)
+    }
+
+    @Test func ordersByTheClock() throws {
+        let earlier = try #require(CaptureTime(exif: "2026:09:24 23:59:59"))
+        let later = try #require(CaptureTime(exif: "2026:09:25 00:00:00"))
+        #expect(earlier < later)
+    }
+}
+
+struct FolderTemplateTests {
+    let capture = CaptureTime(year: 2026, month: 9, day: 5, hour: 8, source: .exif)!
+
+    @Test func yearMonthDayMatchesTheArchive() {
+        #expect(FolderTemplate.yearMonthDay.relativePath(for: capture) == "2026/09/05")
+    }
+
+    @Test func cameraNamesCantAddFolders() {
+        #expect(FolderTemplate("{yyyy}/{camera}").relativePath(for: capture, camera: "X-T4/2") == "2026/X-T4-2")
+    }
+
+    @Test func cannotClimbOutOfItsRoot() {
+        #expect(FolderTemplate("../{yyyy}/./{MM}//").relativePath(for: capture) == "2026/09")
+    }
+
+    @Test func driveNamesComeFromThePath() {
+        #expect(Destination(root: URL(filePath: "/Volumes/Photo SSD/pictures")).driveName == "Photo SSD")
+        #expect(Destination(root: URL(filePath: "/Users/someone/Pictures")).driveName == "This Mac")
+    }
+}
