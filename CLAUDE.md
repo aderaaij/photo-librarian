@@ -86,15 +86,59 @@ What's being imported decides how it's filed (`ImportProfile`, `Filing`):
   folder with "roll" in a folder name, or files from a film scanner, is film. It's one
   click to change. Only the start is guessed, never the filing.
 
+## The Photos library (iCloud Photos)
+
+PhotoKit reads the system Photos library on the Mac. With iCloud Photos on, that's the
+whole iCloud library, so there's no separate iCloud connection to make. With "Optimize Mac
+Storage", most originals exist only in iCloud. Photos still keeps a small version of every
+asset locally, so the grid never needs an original.
+
+- **Read-only.** macOS has no read-only access level: reading needs `.readWrite`. The app
+  never calls `performChanges`. The one rule covers these originals too.
+- Access is asked for the first time the "iCloud Photos" view is shown
+  (`PhotosLibraryModel.start`), never at launch. A login launch mustn't put a permission
+  prompt on screen. Hardened runtime needs the
+  `com.apple.security.personal-information.photos-library` entitlement as well as the
+  usage string (both in `project.yml`).
+- Only the user library is fetched: not shared albums (other people's photos) and not
+  hidden assets.
+- PhotoKit gives an instant (`creationDate`), not the wall clock the photo was taken by.
+  The grid's days are therefore this Mac's days. Filing an original by its day has to
+  read its `DateTimeOriginal`, the way a card import does.
+- Asking for a large image or a video with network access downloads it from iCloud into
+  Photos' own storage. That's Photos caching, not a change to the library.
+- Videos play in AppKit's `AVPlayerView` (`PlayerView`), never SwiftUI's `VideoPlayer`.
+  `VideoPlayer` doesn't link AVKit itself, so the linker drops AVKit and the first video
+  crashes the app.
+
+## Locations
+
+The sidebar's Locations are folders to explore: the import folder, its backup, and any
+added with "Add Location…" (the `locationPaths` default; a test run passes its own, e.g.
+`-locationPaths '("/tmp/pl/a", "/tmp/pl/b")'`). "Remove Location" only takes a folder off
+the list.
+
+- **Read-only.** The viewer lists and shows; it never creates, renames, moves or deletes.
+- One folder at a time (`FolderContents`), never a walk: a listing is one request even over
+  SMB. It skips what the card scanner skips, through the same
+  `CardScanner.isIgnoredFolder`/`mediaFile`. Packages (a Photos library, Lightroom's
+  `.lrdata` previews) aren't folders to it.
+- A location whose root isn't there is offline: dimmed, not an error. `AppModel` checks
+  off the main actor whenever it checks the destinations, and an offline location reads
+  itself again when its drive comes back. Nothing watches folders; Reload (⌘R) re-reads.
+- Each location keeps its open folder while the app runs (`LocationModel.trail`).
+
 ## Layout rules
 
 - `PhotoLibrarianCore/` must not import SwiftUI or AppKit. It holds everything that
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
-  `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`)
-  and `Views/`. Heavy work runs in Core's `@concurrent` functions, never on the main actor.
-  Anything that stats a destination runs off the main actor too, because an asleep NAS
-  can take seconds to answer.
+  `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
+  `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader` for PhotoKit, which
+  needs the app's permission and so can't live in Core) and `Views/`. Heavy work runs in
+  Core's `@concurrent` functions, never on the main actor. Anything that stats a
+  destination runs off the main actor too, because an asleep NAS can take seconds to
+  answer.
 - The app lives in the menu bar (`MenuBarExtra`) and keeps watching for cards, and
   running backups that waited for their drive, with its window closed. At launch,
   `AppDelegate` keeps a login launch (`LoginItem.isLoginLaunch`) in the menu bar and opens
@@ -109,10 +153,11 @@ What's being imported decides how it's filed (`ImportProfile`, `Filing`):
   the app's own record of imports and owed backups. It's an index, never the truth:
   deleting it loses history, not photos.
 - The Xcode project is generated: edit `project.yml`, then run `xcodegen generate`.
-  `PhotoLibrarian.xcodeproj` and `PhotoLibrarian/Info.plist` are not committed.
+  `PhotoLibrarian.xcodeproj`, `PhotoLibrarian/Info.plist` and
+  `PhotoLibrarian/PhotoLibrarian.entitlements` are not committed.
 - No App Sandbox. This is a personal tool that reads cards and writes to arbitrary drives.
-  macOS asks once for removable-volume and network-volume access (the usage strings are in
-  `project.yml`).
+  macOS asks once for removable-volume and network-volume access, and for Photos when
+  that view is first opened (the usage strings are in `project.yml`).
 
 ## Verifying
 
@@ -156,9 +201,16 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-debugAutoImport YES` imports as soon as a source is read, **and only in an instance
   started with one of the three flags above.**
 - `-debugLaunchedAtLogin YES` starts the way a login launch does: menu bar only.
+- `-debugShowPhotos YES` opens on the iCloud Photos view. Pair it with `-debugOpenFolder
+  <empty dir>` so the instance sees no cards. The first run of a new build may ask for
+  Photos access, and only the user can answer that prompt. `-debugPreviewVideo YES` also
+  opens the newest video in the preview.
+- `-debugShowLocation <folder>` opens the location that folder is in, at that folder.
 - `-debugCloseWindowAfter <s>` and `-debugOpenSettingsAfter <s>` close the window and open
   Settings, the way the close button and the menu do.
-- `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer.
+- `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus
+  `NN-sheet.png` while a sheet is open. They don't capture the sidebar's material; where
+  the terminal may record the screen, `screencapture -o -l<window id>` does.
   `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first.
   `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
   file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
@@ -186,12 +238,14 @@ name. Delete scratch copies of real photos when done.
    by roll, stacked or unstacked pairs, verified copy, backup that waits for its drive,
    "safe to format", history. It lives in the menu bar and can open at login, so it's
    watching for cards with its window closed.
-2. **Find everything.** A library index over every archive drive and `~/Pictures`: one
-   photo, many copies. Drives are tracked by volume, so an unplugged one is offline, not
-   missing. Identity comes from content fingerprints (size → head/tail → full hash), not
-   paths. Walking a share over SMB is orders of magnitude slower than on the server
+2. **Find everything.** Started: Locations browses the import folder, its backup and any
+   added folder, one folder at a time. Next: a library index over every archive drive and
+   `~/Pictures`: one photo, many copies. Drives are tracked by volume, so an unplugged one
+   is offline, not missing. Identity comes from content fingerprints (size → head/tail →
+   full hash), not paths. Walking a share over SMB is orders of magnitude slower than on the server
    itself, so large scans should run there when they can.
-3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Pull originals into
+3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Started: the "iCloud Photos" view
+   browses the whole library by day, read-only. Next: pull originals into
    `~/Pictures/{yyyy}/{MM}/{dd}`, where a sync can back them up.
 4. **Exports.** Where every derivative went.
 5. **Lightroom Classic plugin.** `catalog:addPhoto` for new imports, and an export

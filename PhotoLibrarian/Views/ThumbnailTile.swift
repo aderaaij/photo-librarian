@@ -49,52 +49,30 @@ struct ThumbnailTile: View {
     }
 
     private var picture: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(.quaternary)
-            if let thumbnail {
-                Image(decorative: thumbnail.cgImage, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 3))
-                    .padding(8)
-            } else {
-                Image(systemName: item.isVideo ? "video" : "photo")
-                    .font(.title2)
-                    .foregroundStyle(.tertiary)
+        TilePicture(thumbnail: thumbnail, isVideo: item.isVideo, size: size)
+            .opacity(isDimmed ? 0.45 : 1)
+            .overlay {
+                // Dashed when only part of a pair is picked.
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        selection == .none ? Color.clear : Color.accentColor,
+                        style: StrokeStyle(lineWidth: 3, dash: selection == .some ? [7, 5] : [])
+                    )
             }
-        }
-        .frame(width: size, height: size * 0.8)
-        .opacity(isDimmed ? 0.45 : 1)
-        .overlay {
-            // Dashed when only part of a pair is picked.
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    selection == .none ? Color.clear : Color.accentColor,
-                    style: StrokeStyle(lineWidth: 3, dash: selection == .some ? [7, 5] : [])
-                )
-        }
-        .overlay(alignment: .topTrailing) {
-            SelectionMark(state: selection)
-                .padding(7)
-        }
-        .overlay(alignment: .bottomLeading) {
-            StatusBadges(planned: planned)
-                .padding(7)
-        }
-        .overlay(alignment: .topLeading) {
-            if isHovering {
-                Button(action: onPreview) {
-                    Image(systemName: "eye")
-                        .font(.caption.weight(.semibold))
-                        .padding(6)
-                        .background(.regularMaterial, in: Circle())
+            .overlay(alignment: .topTrailing) {
+                SelectionMark(state: selection)
+                    .padding(7)
+            }
+            .overlay(alignment: .bottomLeading) {
+                StatusBadges(planned: planned)
+                    .padding(7)
+            }
+            .overlay(alignment: .topLeading) {
+                if isHovering {
+                    QuickLookButton(action: onPreview)
+                        .padding(7)
                 }
-                .buttonStyle(.plain)
-                .help("Quick Look")
-                .padding(7)
             }
-        }
     }
 
     private var accessibilityDescription: String {
@@ -108,6 +86,48 @@ struct ThumbnailTile: View {
         case .new: break
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// A tile's picture: the thumbnail on a rounded card, or a placeholder until it's loaded.
+struct TilePicture: View {
+    let thumbnail: Thumbnail?
+    let isVideo: Bool
+    let size: Double
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(.quaternary)
+            if let thumbnail {
+                Image(decorative: thumbnail.cgImage, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(.rect(cornerRadius: 3))
+                    .padding(8)
+            } else {
+                Image(systemName: isVideo ? "video" : "photo")
+                    .font(.title2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(width: size, height: size * 0.8)
+    }
+}
+
+/// The eye a tile shows on hover.
+struct QuickLookButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "eye")
+                .font(.caption.weight(.semibold))
+                .padding(6)
+                .background(.regularMaterial, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Quick Look")
     }
 }
 

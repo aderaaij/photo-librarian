@@ -32,6 +32,13 @@ targets:
         LSApplicationCategoryType: public.app-category.photography
         NSRemovableVolumesUsageDescription: Photo Librarian reads camera cards to import your photos, and copies them to your drives.
         NSNetworkVolumesUsageDescription: Photo Librarian copies imported photos to your network drive as their backup.
+        NSPhotoLibraryUsageDescription: Photo Librarian shows what's in your Photos library, including everything in iCloud. It only reads the library and never changes it.
+    entitlements:
+      path: PhotoLibrarian/PhotoLibrarian.entitlements
+      properties:
+        # With the hardened runtime, reading the Photos library needs this as well as the
+        # usage string.
+        com.apple.security.personal-information.photos-library: true
     settings:
       base:
         PRODUCT_NAME: Photo Librarian

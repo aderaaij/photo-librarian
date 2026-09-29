@@ -8,6 +8,10 @@ import ImageIO
 public struct Thumbnail: @unchecked Sendable {
     public let cgImage: CGImage
 
+    public init(cgImage: CGImage) {
+        self.cgImage = cgImage
+    }
+
     public var width: Int { cgImage.width }
     public var height: Int { cgImage.height }
     /// Roughly what it costs to keep in memory.

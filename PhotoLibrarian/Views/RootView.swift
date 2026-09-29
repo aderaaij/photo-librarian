@@ -23,6 +23,15 @@ struct RootView: View {
             } else {
                 WelcomeView()
             }
+        case .location(let id):
+            if let model = app.locationModel(for: id) {
+                LocationView(model: model)
+                    .id(model.id)
+            } else {
+                WelcomeView()
+            }
+        case .photos:
+            PhotosLibraryView(model: app.photos)
         case .history:
             HistoryView()
         case nil:

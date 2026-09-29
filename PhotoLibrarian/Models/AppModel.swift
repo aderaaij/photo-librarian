@@ -4,6 +4,8 @@ import PhotoLibrarianCore
 
 enum SidebarItem: Hashable {
     case source(String)
+    case location(String)
+    case photos
     case history
 }
 
@@ -19,15 +21,24 @@ final class AppModel {
     /// Backups that waited for their drive, running now.
     private(set) var backupProgress: ImportProgress?
     private(set) var lastBackupReport: ImportReport?
+    /// The import folder, its backup, and folders added to explore.
+    private(set) var locations: [Location] = []
+    /// Locations whose drive or share isn't there. Empty until checked, so a location only
+    /// shows as offline once it's known to be.
+    private(set) var offlineLocations: Set<String> = []
 
     let settings: ImportSettings
     let store: LibraryStore?
     let storeError: String?
+    /// Asks for access only when it's first shown.
+    let photos = PhotosLibraryModel()
     let windows = WindowPresenter()
     let loginItem = LoginItem()
 
     @ObservationIgnored private var monitor: VolumeMonitor?
     @ObservationIgnored private var isBackingUp = false
+    /// Kept while the app runs, so each location stays in the folder it was left in.
+    @ObservationIgnored private var locationModels: [String: LocationModel] = [:]
 
     init() {
         let settings = ImportSettings()
@@ -50,6 +61,10 @@ final class AppModel {
         DebugSnapshots.startIfRequested(windows: windows)
         if let folder = UserDefaults.standard.string(forKey: "debugOpenFolder") {
             openFolder(URL(filePath: folder, directoryHint: .isDirectory))
+        }
+        if UserDefaults.standard.bool(forKey: "debugShowPhotos") { selection = .photos }
+        if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
+            reveal(URL(filePath: path, directoryHint: .isDirectory))
         }
         DebugIsolation.scheduleCardInsert { [weak self] in self?.volumesChanged() }
         #endif
@@ -134,6 +149,7 @@ final class AppModel {
     }
 
     func refreshDestinations() {
+        refreshLocations()
         let primary = settings.primary
         let backup = settings.backup
         Task {
@@ -148,6 +164,64 @@ final class AppModel {
     @concurrent
     nonisolated static func availability(_ primary: Destination?, _ backup: Destination?) async -> (primary: Bool, backup: Bool) {
         (primary?.isAvailable ?? false, backup?.isAvailable ?? false)
+    }
+
+    // MARK: Locations
+
+    func locationModel(for id: String) -> LocationModel? {
+        if let model = locationModels[id] { return model }
+        guard let location = locations.first(where: { $0.id == id }) else { return nil }
+        let model = LocationModel(location: location, settings: settings)
+        locationModels[id] = model
+        return model
+    }
+
+    func addLocation(_ url: URL) {
+        let location = Location(path: url.path(percentEncoded: false), role: .added)
+        if !locations.contains(where: { $0.id == location.id }) {
+            settings.locationPaths.append(location.id)
+            refreshLocations()
+        }
+        selection = .location(location.id)
+    }
+
+    /// Takes it off the list. The folder itself is left exactly as it is.
+    func removeLocation(_ location: Location) {
+        settings.locationPaths.removeAll { Location.url($0) == location.url }
+        refreshLocations()
+    }
+
+    /// Opens the location a folder is in, at that folder.
+    func reveal(_ folder: URL) {
+        // By path component: `pictures2` isn't inside `pictures`.
+        let target = Location.url(folder.path(percentEncoded: false)).pathComponents
+        guard let location = locations
+                .filter({ target.starts(with: $0.url.pathComponents) })
+                .max(by: { $0.url.pathComponents.count < $1.url.pathComponents.count }),
+              let model = locationModel(for: location.id)
+        else { return }
+        model.reveal(folder)
+        selection = .location(location.id)
+    }
+
+    private func refreshLocations() {
+        let locations = Location.all(settings)
+        if locations != self.locations { self.locations = locations }
+        let ids = Set(locations.map(\.id))
+        locationModels = locationModels.filter { ids.contains($0.key) }
+        if case .location(let id)? = selection, !ids.contains(id) { selection = nil }
+        let urls = locations.map(\.url)
+        Task {
+            let offline = await Self.offlineFolders(urls)
+            if offline != offlineLocations { offlineLocations = offline }
+            for (id, model) in locationModels { model.availabilityChanged(isOnline: !offline.contains(id)) }
+        }
+    }
+
+    /// Off the main actor, like `availability`.
+    @concurrent
+    nonisolated static func offlineFolders(_ urls: [URL]) async -> Set<String> {
+        Set(urls.filter { !$0.isExistingFolder }.map { $0.path(percentEncoded: false) })
     }
 
     // MARK: History and backups

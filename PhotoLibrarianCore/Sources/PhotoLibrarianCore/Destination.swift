@@ -71,11 +71,7 @@ public struct Destination: Sendable, Hashable, Codable {
     ///
     /// Nothing ever creates the root. Under `/Volumes`, a missing root means the drive is
     /// unplugged, and creating it would put photos on the boot disk instead.
-    public var isAvailable: Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: root.path(percentEncoded: false), isDirectory: &isDirectory)
-            && isDirectory.boolValue
-    }
+    public var isAvailable: Bool { root.isExistingFolder }
 
     /// The folder a shot goes in.
     public func folder(for values: TemplateValues) -> URL {
@@ -88,12 +84,7 @@ public struct Destination: Sendable, Hashable, Codable {
     }
 
     /// `Photo SSD` for anything under `/Volumes/Photo SSD`, `This Mac` otherwise.
-    /// Readable while the drive is unplugged, when the volume can't be asked its name.
-    public var driveName: String {
-        let components = root.pathComponents
-        if components.count > 2, components[1] == "Volumes" { return components[2] }
-        return "This Mac"
-    }
+    public var driveName: String { root.driveName }
 
     /// Whether names differing only in case are different files here. The NAS says yes;
     /// APFS and exFAT as macOS formats them say no.

@@ -17,22 +17,14 @@ public struct CardFile: Sendable, Hashable {
     public var name: String { url.lastPathComponent }
 }
 
-/// What the import grid shows as one tile: a shot, which may be a RAW+JPEG pair.
-public struct CardItem: Sendable, Hashable, Identifiable {
-    /// The path from the card's root without the extension, e.g. `DCIM/100_FUJI/DSCF1234`.
-    public let id: String
-    /// The shared base name, e.g. `DSCF1234`.
-    public let name: String
+/// One tile's worth of files: a photo or a video, or a RAW and its JPEG.
+public protocol Shot {
     /// RAW first, then JPEG/HEIF, then video.
-    public let files: [CardFile]
-    public let capture: CaptureTime
-    public let metadata: PhotoMetadata
+    var files: [CardFile] { get }
+}
 
+extension Shot {
     public var totalSize: Int64 { files.reduce(0) { $0 + $1.size } }
-
-    /// The folder the shot's files are in. For film scans, that folder is the roll.
-    public var folder: URL { files[0].url.deletingLastPathComponent() }
-    public var folderPath: String { folder.path(percentEncoded: false) }
 
     public var isVideo: Bool { files.allSatisfy { $0.kind == .video } }
 
@@ -48,6 +40,21 @@ public struct CardItem: Sendable, Hashable, Identifiable {
     public var formatLabel: String {
         files.map { $0.url.pathExtension.uppercased() }.joined(separator: " + ")
     }
+}
+
+/// What the import grid shows as one tile: a shot, which may be a RAW+JPEG pair.
+public struct CardItem: Shot, Sendable, Hashable, Identifiable {
+    /// The path from the card's root without the extension, e.g. `DCIM/100_FUJI/DSCF1234`.
+    public let id: String
+    /// The shared base name, e.g. `DSCF1234`.
+    public let name: String
+    public let files: [CardFile]
+    public let capture: CaptureTime
+    public let metadata: PhotoMetadata
+
+    /// The folder the shot's files are in. For film scans, that folder is the roll.
+    public var folder: URL { files[0].url.deletingLastPathComponent() }
+    public var folderPath: String { folder.path(percentEncoded: false) }
 
     /// This shot as just one of its files — half of a pair, shown on its own.
     public func narrowed(to file: CardFile) -> CardItem {
@@ -102,21 +109,32 @@ public enum CardScanner {
         for case let url as URL in enumerator {
             let values = try? url.resourceValues(forKeys: Set(keys))
             if values?.isDirectory == true {
-                if ignoredFolders.contains(url.lastPathComponent) { enumerator.skipDescendants() }
+                if isIgnoredFolder(url) { enumerator.skipDescendants() }
                 continue
             }
-            // `._name` is exFAT's AppleDouble sidecar for `name`, not a photo.
-            guard values?.isRegularFile == true, !url.lastPathComponent.hasPrefix("._"),
-                  let kind = MediaKind.of(url)
-            else { continue }
-            files.append(CardFile(
-                url: url,
-                kind: kind,
-                size: Int64(values?.fileSize ?? 0),
-                modificationDate: values?.contentModificationDate ?? .distantPast
-            ))
+            if let file = mediaFile(url, values) { files.append(file) }
         }
         return files
+    }
+
+    /// Whether a walk leaves a folder out, along with everything in it.
+    static func isIgnoredFolder(_ url: URL) -> Bool {
+        ignoredFolders.contains(url.lastPathComponent)
+    }
+
+    /// The photo or video at `url`, or nil for anything else. Needs `isRegularFileKey`,
+    /// `fileSizeKey` and `contentModificationDateKey` in `values`.
+    static func mediaFile(_ url: URL, _ values: URLResourceValues?) -> CardFile? {
+        // `._name` is exFAT's AppleDouble sidecar for `name`, not a photo.
+        guard values?.isRegularFile == true, !url.lastPathComponent.hasPrefix("._"),
+              let kind = MediaKind.of(url)
+        else { return nil }
+        return CardFile(
+            url: url,
+            kind: kind,
+            size: Int64(values?.fileSize ?? 0),
+            modificationDate: values?.contentModificationDate ?? .distantPast
+        )
     }
 
     /// A RAW and its JPEG share a folder and a base name: one shot.

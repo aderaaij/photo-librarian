@@ -19,6 +19,7 @@ final class ImportSettings {
         static let openOnCardInsert = "openOnCardInsert"
         static let stackPairs = "stackRawAndJPEG"
         static let libraryPath = "libraryPath"
+        static let locationPaths = "locationPaths"
     }
 
     var primaryRootPath: String { didSet { defaults.set(primaryRootPath, forKey: Key.primaryRoot) } }
@@ -30,6 +31,9 @@ final class ImportSettings {
     /// Whether a RAW and its JPEG show as one tile. Only the grid changes; what's picked
     /// is kept per file either way.
     var stackPairs: Bool { didSet { defaults.set(stackPairs, forKey: Key.stackPairs) } }
+    /// Folders added to Locations to explore, besides the import folder and its backup.
+    /// A test run passes its own: `-locationPaths '("/tmp/a", "/tmp/b")'`.
+    var locationPaths: [String] { didSet { defaults.set(locationPaths, forKey: Key.locationPaths) } }
 
     /// Where the import history lives. Nobody sets this in the app. It exists so a
     /// development run can keep its imports out of the real history.
@@ -51,6 +55,7 @@ final class ImportSettings {
         backupRootPath = defaults.string(forKey: Key.backupRoot) ?? ""
         openOnCardInsert = defaults.bool(forKey: Key.openOnCardInsert)
         stackPairs = defaults.bool(forKey: Key.stackPairs)
+        locationPaths = defaults.stringArray(forKey: Key.locationPaths) ?? []
         libraryPath = defaults.string(forKey: Key.libraryPath) ?? LibraryStore.defaultPath
     }
 

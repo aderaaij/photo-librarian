@@ -100,6 +100,10 @@ enum DebugSnapshots {
         else { return }
         if UserDefaults.standard.bool(forKey: "debugSnapshotScrollToEnd") { scrollToEnd(view) }
         write(view, to: url)
+        // A sheet is a window of its own.
+        if let sheet = window.attachedSheet, let sheetView = sheet.contentView?.superview ?? sheet.contentView {
+            write(sheetView, to: URL(filePath: url.deletingPathExtension().path(percentEncoded: false) + "-sheet.png"))
+        }
     }
 
     private static func scrollToEnd(_ view: NSView) {
