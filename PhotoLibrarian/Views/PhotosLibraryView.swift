@@ -19,6 +19,10 @@ struct PhotosLibraryView: View {
             .sheet(isPresented: previewing) {
                 PhotosPreview(model: model)
             }
+            .inspector(isPresented: $model.isInspectorShown) {
+                PhotosInspector(editor: model.editor)
+                    .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -30,7 +34,7 @@ struct PhotosLibraryView: View {
             ContentUnavailableView {
                 Label("Allow Access to Photos", systemImage: "photo.badge.checkmark")
             } description: {
-                Text("Photo Librarian only reads your Photos library, to show what's in it. It never changes it.")
+                Text("Photo Librarian shows your Photos library, and changes a photo's details — its caption, keywords, rating, date or location — only when you do. The photos themselves never change.")
             }
         case .denied:
             ContentUnavailableView {
@@ -85,6 +89,12 @@ struct PhotosLibraryView: View {
                         }
                     }
                 }
+                // A click between the tiles selects nothing.
+                .background {
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture { model.clearSelection() }
+                }
             }
             .toolbar {
                 ToolbarItem {
@@ -103,13 +113,28 @@ struct PhotosLibraryView: View {
 
     @ViewBuilder private func tile(_ index: Int) -> some View {
         if let asset = model.asset(at: index) {
-            PhotosTile(asset: asset, size: tileSize)
-                .onTapGesture(count: 2) { model.previewIndex = index }
+            PhotosTile(asset: asset, size: tileSize, isSelected: model.isSelected(asset))
+                .onTapGesture { model.select(index, mode: Self.selectMode) }
+                // A double click selects as its first click does, then previews.
+                .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewIndex = index })
+                .accessibilityAction { model.select(index, mode: .only) }
                 .accessibilityAction(named: "Preview") { model.previewIndex = index }
                 .contextMenu {
                     Button("Preview") { model.previewIndex = index }
+                    Button("Show Info") {
+                        if !model.isSelected(asset) { model.select(index, mode: .only) }
+                        model.isInspectorShown = true
+                    }
                 }
         }
+    }
+
+    /// ⇧ extends the selection and ⌘ toggles one, as in Photos and the Finder.
+    private static var selectMode: PhotosLibraryModel.SelectMode {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift) { return .extend }
+        if flags.contains(.command) { return .toggle }
+        return .only
     }
 
     private var subtitle: Text {
@@ -143,6 +168,16 @@ struct PhotosLibraryView: View {
             .frame(width: 110)
             .help("Thumbnail size")
         }
+        ToolbarItem {
+            Button {
+                model.isInspectorShown.toggle()
+            } label: {
+                Label("Info", systemImage: "info.circle")
+            }
+            .keyboardShortcut("i", modifiers: .command)
+            .disabled(model.phase != .ready)
+            .help("Show or hide the selection's details (⌘I)")
+        }
     }
 }
 
@@ -168,6 +203,7 @@ struct PhotosDayHeader: View {
 struct PhotosTile: View {
     let asset: PHAsset
     let size: Double
+    var isSelected = false
 
     @State private var thumbnail: Thumbnail?
     /// Whose thumbnail is showing. A tile keeps its place in the grid when the library
@@ -204,7 +240,7 @@ struct PhotosTile: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var picture: some View {
@@ -224,6 +260,10 @@ struct PhotosTile: View {
             }
         }
         .frame(width: size, height: size * 0.8)
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 3)
+        }
         .overlay(alignment: .bottomLeading) {
             PhotosBadges(asset: asset)
                 .padding(7)
@@ -235,6 +275,7 @@ struct PhotosTile: View {
         if let date = asset.creationDate { parts.append(date.formatted(date: .abbreviated, time: .shortened)) }
         if asset.mediaType == .video { parts.append("video, \(asset.durationLabel)") }
         if asset.isFavorite { parts.append("favorite") }
+        if let rating = asset.ratingValue, rating > 0 { parts.append("\(rating) stars") }
         return parts.joined(separator: ", ")
     }
 }
@@ -255,6 +296,10 @@ struct PhotosBadges: View {
             if asset.isFavorite {
                 Badge(title: nil, symbol: "heart.fill", tint: .pink)
                     .help("Favorite")
+            }
+            if let rating = asset.ratingValue, rating > 0 {
+                Badge(title: "\(rating)", symbol: "star.fill", tint: .secondary)
+                    .help("Rated ^[\(rating) star](inflect: true)")
             }
         }
     }
@@ -411,6 +456,11 @@ extension PHAsset {
         guard let creationDate else { return nil }
         let parts = Calendar.current.dateComponents([.hour, .minute], from: creationDate)
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    /// Its star rating, 0 for none. Ratings need macOS 27.
+    fileprivate var ratingValue: Int? {
+        if #available(macOS 27, *) { rating.rawValue } else { nil }
     }
 
     fileprivate var durationLabel: String {

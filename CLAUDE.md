@@ -93,8 +93,21 @@ whole iCloud library, so there's no separate iCloud connection to make. With "Op
 Storage", most originals exist only in iCloud. Photos still keeps a small version of every
 asset locally, so the grid never needs an original.
 
-- **Read-only.** macOS has no read-only access level: reading needs `.readWrite`. The app
-  never calls `performChanges`. The one rule covers these originals too.
+- **The originals are never touched** (the one rule): no content edits, and nothing is
+  ever deleted, hidden or created. What the app does change is a photo's details —
+  caption, keywords, rating, favourite, date and location (caption, keywords and rating
+  need macOS 27). Photos keeps those in its own database and syncs them to every device.
+- Every change goes through `PhotosEditor.apply`, only on the user's action in the
+  inspector (⌘I), and `PhotosEditor.write` is the only `performChanges`. Each change
+  registers undo with every asset's old value; undo is registered when the change is
+  made, not when Photos confirms it, or undo and redo don't pair up. Several dates change
+  by the same offset, keeping their spacing, like Photos' "Adjust Date and Time".
+- **A development build never writes to Photos** unless launched with
+  `-debugAllowPhotoEdits YES`: PhotoKit only reaches the real library, so there's no
+  scratch one. Without it, `write` logs "dry run: would set …" and the inspector shows
+  the result as if it had been saved. Don't pass the flag yourself — the user makes the
+  first real edit.
+- Access needs `.readWrite`; there's no read-only level.
 - Access is asked for the first time the "iCloud Photos" view is shown
   (`PhotosLibraryModel.start`), never at launch. A login launch mustn't put a permission
   prompt on screen. Hardened runtime needs the
@@ -109,7 +122,11 @@ asset locally, so the grid never needs an original.
   Photos' own storage. That's Photos caching, not a change to the library.
 - Videos play in AppKit's `AVPlayerView` (`PlayerView`), never SwiftUI's `VideoPlayer`.
   `VideoPlayer` doesn't link AVKit itself, so the linker drops AVKit and the first video
-  crashes the app.
+  crashes the app. The inspector's `Map` is safe only because `MKLocalSearch` links
+  MapKit; check `otool -L` if that ever goes.
+- Selection is by `localIdentifier` (`PhotosLibraryModel.selection`), so it outlasts a
+  reload. A change Photos reports — made here or on another device — redraws the tiles
+  and reads the selection's details again.
 
 ## Locations
 
@@ -147,11 +164,11 @@ the list.
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
-  `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader` for PhotoKit, which
-  needs the app's permission and so can't live in Core) and `Views/`. Heavy work runs in
-  Core's `@concurrent` functions, never on the main actor. Anything that stats a
-  destination runs off the main actor too, because an asleep NAS can take seconds to
-  answer.
+  `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor` for
+  PhotoKit, which needs the app's permission and so can't live in Core) and `Views/`.
+  Heavy work runs in Core's `@concurrent` functions, never on the main actor. Anything
+  that stats a destination runs off the main actor too, because an asleep NAS can take
+  seconds to answer.
 - The app lives in the menu bar (`MenuBarExtra`) and keeps watching for cards, and
   running backups that waited for their drive, with its window closed. At launch,
   `AppDelegate` keeps a login launch (`LoginItem.isLoginLaunch`) in the menu bar and opens
@@ -217,7 +234,12 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-debugShowPhotos YES` opens on the iCloud Photos view. Pair it with `-debugOpenFolder
   <empty dir>` so the instance sees no cards. The first run of a new build may ask for
   Photos access, and only the user can answer that prompt. `-debugPreviewVideo YES` also
-  opens the newest video in the preview.
+  opens the newest video in the preview. `-debugSelectNewest <n>` selects the newest n
+  assets and shows the inspector; with it, `-debugEditScript <file>` runs edits and
+  undo/redo against them, one a second (commands in `DebugPhotoEdits`). Both are dry runs
+  without `-debugAllowPhotoEdits YES`. `/usr/bin/log stream --level debug` shows each dry
+  run's values and whether undo landed on the window's undo manager. A script's edits
+  share one undo group; clicks in the inspector get one each.
 - `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
   the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
   of a walk, the way a network share does, to watch the grid fill.
@@ -263,7 +285,8 @@ name. Delete scratch copies of real photos when done.
    full hash), not paths. Walking a share over SMB is orders of magnitude slower than on the server
    itself, so large scans should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Started: the "iCloud Photos" view
-   browses the whole library by day, read-only. Next: pull originals into
+   browses the whole library by day, and its inspector edits caption, keywords, rating,
+   favourite, date and location. Next: pull originals into
    `~/Pictures/{yyyy}/{MM}/{dd}`, where a sync can back them up.
 4. **Exports.** Where every derivative went.
 5. **Lightroom Classic plugin.** `catalog:addPhoto` for new imports, and an export

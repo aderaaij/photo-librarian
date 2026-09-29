@@ -27,11 +27,21 @@ struct PhotosYear: Identifiable, Sendable {
 /// library is the iCloud one: everything taken on the phone, including what's only stored
 /// in iCloud. Photos keeps a small version of all of it on the Mac.
 ///
-/// Read-only. macOS has no read-only access to the library — reading it needs read-and-write
-/// access — but nothing here ever asks it to change. Never call `performChanges`: the one
-/// rule covers these originals too.
+/// Nothing here changes the library. The only changes are to a photo's details — caption,
+/// keywords, rating, favourite, date, location — and they all go through `PhotosEditor`,
+/// on the user's own action. The originals are never touched: the one rule covers them too.
 @MainActor @Observable
 final class PhotosLibraryModel {
+    /// How a click changes the selection.
+    enum SelectMode {
+        /// A plain click: just this one.
+        case only
+        /// ⌘-click: this one in or out.
+        case toggle
+        /// ⇧-click: everything from the last click to this one.
+        case extend
+    }
+
     enum Phase: Equatable {
         /// Access hasn't been asked for yet.
         case idle
@@ -74,22 +84,67 @@ final class PhotosLibraryModel {
     private(set) var photoCount = 0
     private(set) var videoCount = 0
     var filter: Filter = .all {
-        didSet { if filter != oldValue { reload(showingProgress: true) } }
+        didSet {
+            guard filter != oldValue else { return }
+            clearSelection()
+            reload(showingProgress: true)
+        }
     }
     /// The index of the asset being previewed.
     var previewIndex: Int?
+    /// The selected assets, by `localIdentifier`, so a selection outlasts a reload.
+    private(set) var selection: Set<String> = [] {
+        didSet { if selection != oldValue { editor.load(Array(selection)) } }
+    }
+    var isInspectorShown = false
+    let editor = PhotosEditor()
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var changeTask: Task<Void, Never>?
     @ObservationIgnored private var observer: ChangeObserver?
+    /// Where the last plain or ⌘-click was, for ⇧-click to extend from.
+    @ObservationIgnored private var anchor: (index: Int, id: String)?
     #if DEBUG
     /// `-debugPreviewVideo YES` opens the newest video in the preview once the library's read.
     @ObservationIgnored private var debugPreviewVideo = UserDefaults.standard.bool(forKey: "debugPreviewVideo")
+    /// `-debugSelectNewest <n>` selects the newest n assets and shows the inspector.
+    @ObservationIgnored private var debugSelectNewest = UserDefaults.standard.integer(forKey: "debugSelectNewest")
     #endif
 
     func asset(at index: Int) -> PHAsset? {
         guard let assets, index >= 0, index < assets.count else { return nil }
         return assets.object(at: index)
+    }
+
+    // MARK: Selection
+
+    func isSelected(_ asset: PHAsset) -> Bool {
+        selection.contains(asset.localIdentifier)
+    }
+
+    func select(_ index: Int, mode: SelectMode) {
+        guard let id = asset(at: index)?.localIdentifier else { return }
+        switch mode {
+        case .only:
+            selection = [id]
+            anchor = (index, id)
+        case .toggle:
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            anchor = (index, id)
+        case .extend:
+            // The anchor's place is only good while the same asset is still there.
+            guard let anchor, asset(at: anchor.index)?.localIdentifier == anchor.id else {
+                select(index, mode: .only)
+                return
+            }
+            let range = min(anchor.index, index)...max(anchor.index, index)
+            selection.formUnion(range.compactMap { asset(at: $0)?.localIdentifier })
+        }
+    }
+
+    func clearSelection() {
+        selection = []
+        anchor = nil
     }
 
     /// Asks for access the first time the library is shown, never at launch: a login launch
@@ -137,6 +192,8 @@ final class PhotosLibraryModel {
             photoCount = snapshot.photoCount
             videoCount = snapshot.videoCount
             if let index = previewIndex, index >= snapshot.assets.count { previewIndex = nil }
+            // A date change moves an asset to another day; its details are read again too.
+            if !selection.isEmpty { editor.refresh() }
             phase = .ready
             Log.photos.notice("Photos library: \(snapshot.photoCount) photos, \(snapshot.videoCount) videos over \(snapshot.days.count) days")
             #if DEBUG
@@ -147,6 +204,14 @@ final class PhotosLibraryModel {
                 } else {
                     self.filter = .videos
                 }
+            }
+            if debugSelectNewest > 0 {
+                selection = Set((0..<min(debugSelectNewest, snapshot.assets.count)).map {
+                    snapshot.assets.object(at: $0).localIdentifier
+                })
+                debugSelectNewest = 0
+                isInspectorShown = true
+                DebugPhotoEdits.runScriptIfRequested(editor)
             }
             #endif
         }
@@ -159,7 +224,12 @@ final class PhotosLibraryModel {
         let reordered = !details.hasIncrementalChanges || details.hasMoves
             || (details.insertedIndexes?.count ?? 0) > 0 || (details.removedIndexes?.count ?? 0) > 0
         guard reordered else {
+            // A detail changed — here, or on another device. The tiles redraw from the new
+            // fetch result; the inspector reads the selection again if it's among them.
             self.assets = details.fetchResultAfterChanges
+            if details.changedObjects.contains(where: { selection.contains($0.localIdentifier) }) {
+                editor.refresh()
+            }
             return
         }
         changeTask?.cancel()
