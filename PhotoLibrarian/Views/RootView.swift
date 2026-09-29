@@ -23,7 +23,7 @@ struct RootView: View {
             } else {
                 WelcomeView()
             }
-        case .location(let id):
+        case .location(let id, _):
             if let model = app.locationModel(for: id) {
                 LocationView(model: model)
                     .id(model.id)

@@ -38,19 +38,13 @@ struct SidebarView: View {
             }
             Section("Locations") {
                 ForEach(app.locations) { location in
-                    let isOffline = app.offlineLocations.contains(location.id)
-                    LocationRow(location: location, isOffline: isOffline)
-                        .tag(SidebarItem.location(location.id))
-                        .contextMenu {
-                            Button("Show in Finder") {
-                                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: location.url.path(percentEncoded: false))
-                            }
-                            .disabled(isOffline)
-                            if location.role == .added {
-                                Divider()
-                                Button("Remove Location") { app.removeLocation(location) }
-                            }
-                        }
+                    if let model = app.locationModel(for: location.id) {
+                        LocationTree(
+                            location: location,
+                            tree: model.tree,
+                            isOffline: app.offlineLocations.contains(location.id)
+                        )
+                    }
                 }
                 Button {
                     chooseFolder(for: .addLocation)
@@ -84,6 +78,90 @@ struct SidebarView: View {
     private func chooseFolder(for purpose: FolderPurpose) {
         folderPurpose = purpose
         choosingFolder = true
+    }
+}
+
+/// A location and, like Lightroom's Folders panel, the folders in it: each folder's own
+/// are listed the first time it's expanded.
+struct LocationTree: View {
+    @Environment(AppModel.self) private var app
+    let location: Location
+    let tree: FolderNode
+    let isOffline: Bool
+
+    var body: some View {
+        // Offline, there's nothing to expand; a known-empty location has nothing either.
+        if isOffline || tree.children?.isEmpty == true {
+            row
+        } else {
+            DisclosureGroup(isExpanded: Binding(get: { tree.isExpanded }, set: { tree.setExpanded($0) })) {
+                FolderTreeChildren(node: tree, locationID: location.id)
+            } label: {
+                row
+            }
+        }
+    }
+
+    private var row: some View {
+        LocationRow(location: location, isOffline: isOffline)
+            .tag(SidebarItem.location(location.id, folder: location.url.folderKey))
+            .contextMenu {
+                Button("Show in Finder") {
+                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: location.url.path(percentEncoded: false))
+                }
+                .disabled(isOffline)
+                if location.role == .added {
+                    Divider()
+                    Button("Remove Location") { app.removeLocation(location) }
+                }
+            }
+    }
+}
+
+struct FolderTreeChildren: View {
+    let node: FolderNode
+    let locationID: String
+
+    var body: some View {
+        if let children = node.children {
+            ForEach(children) { child in
+                FolderTreeRow(node: child, locationID: locationID)
+            }
+        } else {
+            Text("Loading…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .selectionDisabled()
+        }
+    }
+}
+
+/// A folder in a location's tree. It shows a disclosure triangle until it's known to have
+/// no folders in it.
+struct FolderTreeRow: View {
+    let node: FolderNode
+    let locationID: String
+
+    var body: some View {
+        if node.children?.isEmpty == true {
+            label
+        } else {
+            DisclosureGroup(isExpanded: Binding(get: { node.isExpanded }, set: { node.setExpanded($0) })) {
+                FolderTreeChildren(node: node, locationID: locationID)
+            } label: {
+                label
+            }
+        }
+    }
+
+    private var label: some View {
+        Label(node.name, systemImage: "folder")
+            .lineLimit(1)
+            .tag(SidebarItem.location(locationID, folder: node.id))
+            .help(node.url.path(percentEncoded: false))
+            .contextMenu {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+            }
     }
 }
 

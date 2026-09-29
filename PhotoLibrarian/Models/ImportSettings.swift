@@ -20,6 +20,7 @@ final class ImportSettings {
         static let stackPairs = "stackRawAndJPEG"
         static let libraryPath = "libraryPath"
         static let locationPaths = "locationPaths"
+        static let showSubfolders = "showPhotosInSubfolders"
     }
 
     var primaryRootPath: String { didSet { defaults.set(primaryRootPath, forKey: Key.primaryRoot) } }
@@ -34,6 +35,9 @@ final class ImportSettings {
     /// Folders added to Locations to explore, besides the import folder and its backup.
     /// A test run passes its own: `-locationPaths '("/tmp/a", "/tmp/b")'`.
     var locationPaths: [String] { didSet { defaults.set(locationPaths, forKey: Key.locationPaths) } }
+    /// Whether a location's folder shows the photos in every folder beneath it too, the way
+    /// Lightroom's "Show Photos in Subfolders" does.
+    var showSubfolders: Bool { didSet { defaults.set(showSubfolders, forKey: Key.showSubfolders) } }
 
     /// Where the import history lives. Nobody sets this in the app. It exists so a
     /// development run can keep its imports out of the real history.
@@ -47,6 +51,7 @@ final class ImportSettings {
             Key.backupEnabled: true,
             Key.openOnCardInsert: true,
             Key.stackPairs: true,
+            Key.showSubfolders: true,
         ])
         primaryRootPath = defaults.string(forKey: Key.primaryRoot) ?? ""
         cameraTemplate = defaults.string(forKey: Key.cameraTemplate) ?? ""
@@ -56,6 +61,7 @@ final class ImportSettings {
         openOnCardInsert = defaults.bool(forKey: Key.openOnCardInsert)
         stackPairs = defaults.bool(forKey: Key.stackPairs)
         locationPaths = defaults.stringArray(forKey: Key.locationPaths) ?? []
+        showSubfolders = defaults.bool(forKey: Key.showSubfolders)
         libraryPath = defaults.string(forKey: Key.libraryPath) ?? LibraryStore.defaultPath
     }
 

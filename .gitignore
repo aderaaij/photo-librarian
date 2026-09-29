@@ -9,5 +9,8 @@ PhotoLibrarian.xcodeproj/
 PhotoLibrarian/Info.plist
 PhotoLibrarian/PhotoLibrarian.entitlements
 
+# Agents' git worktrees
+.claude/worktrees/
+
 # Machine-specific notes about the archive; see CLAUDE.md
 CLAUDE.local.md

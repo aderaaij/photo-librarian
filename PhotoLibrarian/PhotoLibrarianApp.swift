@@ -24,6 +24,10 @@ struct PhotoLibrarianApp: App {
                     set: { model.settings.stackPairs = $0 }
                 ))
                 .keyboardShortcut("s", modifiers: [.command, .option])
+                Toggle("Show Photos in Subfolders", isOn: Binding(
+                    get: { model.settings.showSubfolders },
+                    set: { model.settings.showSubfolders = $0 }
+                ))
             }
         }
 

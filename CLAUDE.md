@@ -119,14 +119,27 @@ added with "Add Location…" (the `locationPaths` default; a test run passes its
 the list.
 
 - **Read-only.** The viewer lists and shows; it never creates, renames, moves or deletes.
-- One folder at a time (`FolderContents`), never a walk: a listing is one request even over
-  SMB. It skips what the card scanner skips, through the same
+- Each location is a folder tree in the sidebar, like Lightroom's Folders panel
+  (`FolderNode`). A folder's own folders are listed the first time it's expanded — one
+  listing, never a walk — and until then it shows a disclosure triangle. The sidebar's
+  selection is the open folder (`SidebarItem.location(id, folder:)`); moving around in the
+  view (folder tiles, the path bar, "Open Folder") moves it and expands the tree to show it.
+- A listing (`FolderContents`) skips what the card scanner skips, through the same
   `CardScanner.isIgnoredFolder`/`mediaFile`. Packages (a Photos library, Lightroom's
   `.lrdata` previews) aren't folders to it.
-- A location whose root isn't there is offline: dimmed, not an error. `AppModel` checks
-  off the main actor whenever it checks the destinations, and an offline location reads
-  itself again when its drive comes back. Nothing watches folders; Reload (⌘R) re-reads.
-- Each location keeps its open folder while the app runs (`LocationModel.trail`).
+- **Show Photos in Subfolders** (the `showPhotosInSubfolders` default, on unless set; in the
+  toolbar and the View menu) shows every photo beneath the open folder, a section per
+  folder in tree order. Off, it's one folder: its folders as tiles, then its photos.
+  Subfolders come from `FolderWalk`, which lists one folder each time it's asked for the
+  next, so the grid fills as it goes and stopping — leaving the view, opening another
+  folder — stops the walk. Over SMB a whole archive takes minutes. A finished walk is kept
+  while the app runs and answers for every folder beneath it too; Reload (⌘R) forgets
+  them. What the grid shows is worked out once per change (`LocationModel.visible`), not
+  on every redraw.
+- A location whose root isn't there is offline: dimmed, not an error, and it doesn't
+  expand. `AppModel` checks off the main actor whenever it checks the destinations, and an
+  offline location reads itself again when its drive comes back. Nothing watches folders;
+  Reload re-reads.
 
 ## Layout rules
 
@@ -205,7 +218,12 @@ Debug builds also take these flags (`DebugSupport.swift`):
   <empty dir>` so the instance sees no cards. The first run of a new build may ask for
   Photos access, and only the user can answer that prompt. `-debugPreviewVideo YES` also
   opens the newest video in the preview.
-- `-debugShowLocation <folder>` opens the location that folder is in, at that folder.
+- `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
+  the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
+  of a walk, the way a network share does, to watch the grid fill.
+- The sidebar tree's rows are `AXRow`s holding an `AXHeading` (the name) and an
+  `AXDisclosureTriangle`: select a row by setting `AXSelected`, expand it by pressing the
+  triangle.
 - `-debugCloseWindowAfter <s>` and `-debugOpenSettingsAfter <s>` close the window and open
   Settings, the way the close button and the menu do.
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus

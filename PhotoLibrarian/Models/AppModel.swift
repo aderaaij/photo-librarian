@@ -4,7 +4,8 @@ import PhotoLibrarianCore
 
 enum SidebarItem: Hashable {
     case source(String)
-    case location(String)
+    /// A location, at one of its folders: the location's own id, and the folder's `folderKey`.
+    case location(String, folder: String)
     case photos
     case history
 }
@@ -14,7 +15,9 @@ enum SidebarItem: Hashable {
 @MainActor @Observable
 final class AppModel {
     private(set) var sources: [ImportModel] = []
-    var selection: SidebarItem?
+    var selection: SidebarItem? {
+        didSet { if selection != oldValue { selectionChanged() } }
+    }
     private(set) var history: [SessionSummary] = []
     private(set) var primaryOnline = false
     private(set) var backupOnline = false
@@ -37,7 +40,8 @@ final class AppModel {
 
     @ObservationIgnored private var monitor: VolumeMonitor?
     @ObservationIgnored private var isBackingUp = false
-    /// Kept while the app runs, so each location stays in the folder it was left in.
+    /// One for every location, kept while the app runs: each holds its tree in the sidebar
+    /// and what it's read.
     @ObservationIgnored private var locationModels: [String: LocationModel] = [:]
 
     init() {
@@ -169,11 +173,7 @@ final class AppModel {
     // MARK: Locations
 
     func locationModel(for id: String) -> LocationModel? {
-        if let model = locationModels[id] { return model }
-        guard let location = locations.first(where: { $0.id == id }) else { return nil }
-        let model = LocationModel(location: location, settings: settings)
-        locationModels[id] = model
-        return model
+        locationModels[id]
     }
 
     func addLocation(_ url: URL) {
@@ -182,7 +182,7 @@ final class AppModel {
             settings.locationPaths.append(location.id)
             refreshLocations()
         }
-        selection = .location(location.id)
+        selection = .location(location.id, folder: location.url.folderKey)
     }
 
     /// Takes it off the list. The folder itself is left exactly as it is.
@@ -198,10 +198,15 @@ final class AppModel {
         guard let location = locations
                 .filter({ target.starts(with: $0.url.pathComponents) })
                 .max(by: { $0.url.pathComponents.count < $1.url.pathComponents.count }),
-              let model = locationModel(for: location.id)
+              locationModels[location.id] != nil
         else { return }
-        model.reveal(folder)
-        selection = .location(location.id)
+        selection = .location(location.id, folder: folder.folderKey)
+    }
+
+    /// The sidebar picked a folder, or a location's own folder: show it.
+    private func selectionChanged() {
+        guard case .location(let id, let folder)? = selection, let model = locationModels[id] else { return }
+        model.reveal(URL(filePath: folder, directoryHint: .isDirectory))
     }
 
     private func refreshLocations() {
@@ -209,7 +214,18 @@ final class AppModel {
         if locations != self.locations { self.locations = locations }
         let ids = Set(locations.map(\.id))
         locationModels = locationModels.filter { ids.contains($0.key) }
-        if case .location(let id)? = selection, !ids.contains(id) { selection = nil }
+        for location in locations where locationModels[location.id] == nil {
+            let model = LocationModel(location: location, settings: settings)
+            let id = location.id
+            // Moving around inside the view — a folder tile, the path bar — moves the
+            // sidebar's selection with it.
+            model.onNavigate = { [weak self] folder in
+                let item = SidebarItem.location(id, folder: folder.folderKey)
+                if self?.selection != item { self?.selection = item }
+            }
+            locationModels[id] = model
+        }
+        if case .location(let id, _)? = selection, !ids.contains(id) { selection = nil }
         let urls = locations.map(\.url)
         Task {
             let offline = await Self.offlineFolders(urls)
