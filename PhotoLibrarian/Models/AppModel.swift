@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Observation
 import PhotoLibrarianCore
 
@@ -23,6 +23,8 @@ final class AppModel {
     let settings: ImportSettings
     let store: LibraryStore?
     let storeError: String?
+    let windows = WindowPresenter()
+    let loginItem = LoginItem()
 
     @ObservationIgnored private var monitor: VolumeMonitor?
     @ObservationIgnored private var isBackingUp = false
@@ -45,10 +47,11 @@ final class AppModel {
         refreshDestinations()
         refreshCards(bringForward: false)
         #if DEBUG
-        DebugSnapshots.startIfRequested()
+        DebugSnapshots.startIfRequested(windows: windows)
         if let folder = UserDefaults.standard.string(forKey: "debugOpenFolder") {
             openFolder(URL(filePath: folder, directoryHint: .isDirectory))
         }
+        DebugIsolation.scheduleCardInsert { [weak self] in self?.volumesChanged() }
         #endif
     }
 
@@ -57,6 +60,12 @@ final class AppModel {
     var pendingBackups: Int { history.reduce(0) { $0 + $1.pendingBackups } }
 
     func model(for id: String) -> ImportModel? { sources.first { $0.id == id } }
+
+    /// Shows a card or folder in the window, opening it if it's closed.
+    func show(_ model: ImportModel) {
+        selection = .source(model.id)
+        windows.showMain()
+    }
 
     // MARK: Cards
 
@@ -67,7 +76,10 @@ final class AppModel {
 
     func refreshCards(bringForward: Bool) {
         Task {
-            let cards = await VolumeMonitor.mountedCards()
+            var cards = await VolumeMonitor.mountedCards()
+            #if DEBUG
+            if let card = DebugIsolation.insertedCard { cards.append(card) }
+            #endif
             apply(cards, bringForward: bringForward)
         }
     }
@@ -87,10 +99,7 @@ final class AppModel {
             sources.append(model)
             model.load()
             Log.cards.notice("Card mounted: \(card.name, privacy: .public)")
-            if bringForward && settings.openOnCardInsert {
-                selection = .source(model.id)
-                NSApp.activate()
-            }
+            if bringForward && settings.openOnCardInsert { show(model) }
         }
         if selection == nil, let first = sources.first { selection = .source(first.id) }
     }

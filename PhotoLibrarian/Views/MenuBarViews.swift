@@ -1,0 +1,116 @@
+import PhotoLibrarianCore
+import SwiftUI
+
+/// The menu bar icon: what's going on, at a glance.
+///
+/// It's also the one view that's always there, window or not, so it's where windows get
+/// opened from (`WindowPresenter`).
+struct MenuBarIcon: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let windows = app.windows
+        Image(systemName: symbol)
+            .accessibilityLabel("Photo Librarian")
+            .onChange(of: windows.wantsMain, initial: true) {
+                guard windows.wantsMain else { return }
+                windows.wantsMain = false
+                openWindow(id: WindowPresenter.mainID)
+                windows.bringForward { $0.identifier?.rawValue == WindowPresenter.mainID }
+            }
+            .onChange(of: windows.wantsSettings, initial: true) {
+                guard windows.wantsSettings else { return }
+                windows.wantsSettings = false
+                openSettings()
+                // The settings window is the only other ordinary window the app has.
+                windows.bringForward { $0.level == .normal && $0.identifier?.rawValue != WindowPresenter.mainID }
+            }
+    }
+
+    /// Busy, then a card in, then backups owed, then nothing.
+    private var symbol: String {
+        if app.sources.contains(where: \.isImporting) || app.backupProgress != nil { return "photo.badge.arrow.down" }
+        if !app.cards.isEmpty { return "sdcard" }
+        if app.pendingBackups > 0 { return "photo.badge.exclamationmark" }
+        return "photo.stack"
+    }
+}
+
+/// What the menu bar icon opens.
+struct MenuBarMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let loginItem = app.loginItem
+        Text(statusLine)
+        if !app.sources.isEmpty {
+            Section("Import") {
+                ForEach(app.sources) { model in
+                    Button {
+                        app.show(model)
+                    } label: {
+                        Label(model.source.name, systemImage: model.source.symbol)
+                        Text(subtitle(for: model))
+                    }
+                }
+            }
+        }
+        if app.backupProgress == nil, app.pendingBackups > 0 {
+            Label(
+                "^[\(app.pendingBackups) file](inflect: true) waiting for \(backupDrive)",
+                systemImage: "clock.badge.exclamationmark"
+            )
+        }
+        Divider()
+        Button("Open Photo Librarian") { app.windows.showMain() }
+        Divider()
+        Toggle("Open at Login", isOn: Binding(
+            get: { loginItem.isEnabled },
+            set: { loginItem.setEnabled($0) }
+        ))
+        .disabled(!loginItem.canChange)
+        if loginItem.needsApproval {
+            Button("Allow in System Settings…") { loginItem.openSystemSettings() }
+        }
+        Button("Settings…") { app.windows.showSettings() }
+            .keyboardShortcut(",")
+        Divider()
+        Button("Quit Photo Librarian") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    private var backupDrive: String { app.settings.backup?.driveName ?? "the backup drive" }
+
+    private var statusLine: String {
+        if let model = app.sources.first(where: \.isImporting) {
+            guard let progress = model.progress else { return "Importing from \(model.source.name)…" }
+            let action = progress.stage == .copying ? "Importing from \(model.source.name)" : "Backing up \(model.source.name)"
+            return "\(action) — \(Self.position(progress))"
+        }
+        if let progress = app.backupProgress {
+            return "Backing up to \(backupDrive) — \(Self.position(progress))"
+        }
+        return "Watching for cards"
+    }
+
+    private func subtitle(for model: ImportModel) -> String {
+        switch (model.phase, model.safety) {
+        case (.importing, _):
+            guard let progress = model.progress else { return "Importing…" }
+            return "Importing \(Self.position(progress))"
+        case (.finished, .safeToFormat?):
+            return "Safe to format"
+        case (.finished, .waitingForBackup?) where model.newCount == 0:
+            return "Imported · backup waiting"
+        default:
+            return model.statusLine
+        }
+    }
+
+    /// `12 of 40`, counting the file being copied.
+    private static func position(_ progress: ImportProgress) -> String {
+        "\(min(progress.filesDone + 1, progress.fileCount)) of \(progress.fileCount)"
+    }
+}

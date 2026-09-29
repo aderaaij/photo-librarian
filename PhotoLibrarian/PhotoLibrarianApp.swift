@@ -2,15 +2,21 @@ import SwiftUI
 
 @main
 struct PhotoLibrarianApp: App {
-    @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    private var model: AppModel { delegate.model }
 
     var body: some Scene {
-        Window("Photo Librarian", id: "main") {
+        Window("Photo Librarian", id: WindowPresenter.mainID) {
             RootView()
                 .environment(model)
                 .frame(minWidth: 860, minHeight: 560)
         }
         .defaultSize(width: 1280, height: 820)
+        // Opened by AppDelegate when someone opens the app, but not when the Mac starts it
+        // at login — and never brought back on its own from a previous session.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .commands {
             CommandGroup(after: .toolbar) {
                 Toggle("Stack RAW + JPEG Pairs", isOn: Binding(
@@ -23,6 +29,14 @@ struct PhotoLibrarianApp: App {
 
         Settings {
             SettingsView()
+                .environment(model)
+        }
+
+        MenuBarExtra {
+            MenuBarMenu()
+                .environment(model)
+        } label: {
+            MenuBarIcon()
                 .environment(model)
         }
     }

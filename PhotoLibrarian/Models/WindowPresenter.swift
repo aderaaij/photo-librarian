@@ -1,0 +1,63 @@
+import AppKit
+import Observation
+
+/// Which windows are open, and with them whether Photo Librarian is in the Dock.
+///
+/// The app lives in the menu bar and keeps watching for cards with no window open. With
+/// no window it has no Dock icon and no place in ⌘-Tab; opening one brings both back.
+/// SwiftUI only opens windows from a view, so the requests here are carried out by
+/// `MenuBarIcon`, the one view that's always there.
+@MainActor @Observable
+final class WindowPresenter {
+    static let mainID = "main"
+
+    /// Set to open the window. `MenuBarIcon` opens it and clears this.
+    var wantsMain = false
+    var wantsSettings = false
+
+    @ObservationIgnored private var isMainOpen = false
+    @ObservationIgnored private var isSettingsOpen = false
+
+    /// Opens the main window, or brings it forward.
+    func showMain() {
+        enterDock()
+        wantsMain = true
+    }
+
+    func showSettings() {
+        enterDock()
+        wantsSettings = true
+    }
+
+    func mainOpened() { isMainOpen = true; updateDock() }
+    func mainClosed() { isMainOpen = false; updateDock() }
+    func settingsOpened() { isSettingsOpen = true; updateDock() }
+    func settingsClosed() { isSettingsOpen = false; updateDock() }
+
+    /// Puts a window that's opening in front of other apps' windows.
+    ///
+    /// macOS only lets an app take the keyboard when the user turns to it, and a card
+    /// being inserted doesn't count. So the window goes on top without it; one click and
+    /// it has that too.
+    func bringForward(_ isWindow: @escaping @MainActor (NSWindow) -> Bool) {
+        Task {
+            for _ in 0..<40 {
+                if let window = NSApp.windows.first(where: { $0.isVisible && isWindow($0) }) {
+                    window.orderFrontRegardless()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+    }
+
+    private func enterDock() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+    }
+
+    private func updateDock() {
+        let policy: NSApplication.ActivationPolicy = isMainOpen || isSettingsOpen ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
+}

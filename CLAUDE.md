@@ -91,9 +91,20 @@ What's being imported decides how it's filed (`ImportProfile`, `Filing`):
 - `PhotoLibrarianCore/` must not import SwiftUI or AppKit. It holds everything that
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
-  `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`) and `Views/`. Heavy work runs in
-  Core's `@concurrent` functions, never on the main actor. Anything that stats a
-  destination runs off the main actor too, because an asleep NAS can take seconds to answer.
+  `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`)
+  and `Views/`. Heavy work runs in Core's `@concurrent` functions, never on the main actor.
+  Anything that stats a destination runs off the main actor too, because an asleep NAS
+  can take seconds to answer.
+- The app lives in the menu bar (`MenuBarExtra`) and keeps watching for cards, and
+  running backups that waited for their drive, with its window closed. At launch,
+  `AppDelegate` keeps a login launch (`LoginItem.isLoginLaunch`) in the menu bar and opens
+  the window for anything else. `WindowPresenter` gives the app a Dock icon only while a
+  window is open. SwiftUI opens windows only from a view, so `MenuBarIcon`, the one view
+  that's always there, carries out the presenter's requests. The main window never
+  restores itself (`.restorationBehavior(.disabled)`); otherwise it would come back at login.
+- macOS won't let a background app take the keyboard, and a card being inserted isn't the
+  user turning to the app. So the window opens on top of other apps
+  (`orderFrontRegardless`) without taking focus.
 - `LibraryStore` (GRDB, `~/Library/Application Support/PhotoLibrarian/Library.sqlite`) is
   the app's own record of imports and owed backups. It's an index, never the truth:
   deleting it loses history, not photos.
@@ -120,11 +131,15 @@ ones:
 ```sh
 open -n "build/DerivedData/Build/Products/Debug/Photo Librarian.app" --args \
   -primaryRootPath /tmp/pl/ssd -backupRootPath /tmp/pl/nas -backupEnabled YES \
-  -libraryPath /tmp/pl/Library.sqlite -debugOnlyCard FUJI_TEST
+  -libraryPath /tmp/pl/Library.sqlite -debugInsertCard /tmp/pl/card/FUJI_TEST
 ```
 
-`-libraryPath` keeps test imports out of the real history. A fake card is an exFAT disk
-image with a `DCIM` folder, which the app picks up like a real one:
+`-libraryPath` keeps test imports out of the real history. A fake card is a folder with a
+`DCIM` folder in it. `-debugInsertCard` makes it turn up as if it had just been inserted.
+
+**The user's own instance is always running**, because it opens at login. A mounted fake
+card turns up in that instance too, so test inserting with `-debugInsertCard`. Mount a
+disk image only to test volume detection itself, and warn the user first:
 
 ```sh
 hdiutil create -size 1g -fs ExFAT -volname FUJI_TEST /tmp/pl/card.dmg
@@ -135,26 +150,42 @@ Debug builds also take these flags (`DebugSupport.swift`):
 
 - `-debugOpenFolder <dir>` opens a folder source without the file dialog, such as a fake
   lab delivery. **The instance then sees no cards at all.**
-- `-debugOnlyCard <volume name>`: the instance sees only that fake card (e.g. `FUJI_TEST`).
+- `-debugOnlyCard <volume name>`: the instance sees only that mounted fake card.
+- `-debugInsertCard <dir>`: the folder turns up as a card inserted
+  `-debugInsertCardAfter` seconds (default 3) after launch. The instance sees no other card.
 - `-debugAutoImport YES` imports as soon as a source is read, **and only in an instance
-  started with one of the two flags above.**
+  started with one of the three flags above.**
+- `-debugLaunchedAtLogin YES` starts the way a login launch does: menu bar only.
+- `-debugCloseWindowAfter <s>` and `-debugOpenSettingsAfter <s>` close the window and open
+  Settings, the way the close button and the menu do.
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer.
+  `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first.
+  `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
+  file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
+  the menu's items.
+
+Every copy of the app shares one saved window state. A test instance can therefore open
+with a window another copy saved; `-ApplePersistenceIgnoreState YES` rules that out. A
+development build never changes the login item (`LoginItem.canChange`), which belongs to
+the installed app.
 
 **A test instance must never see a real card.** Once, a real card was inserted mid-test,
 and an auto-importing test instance copied it into scratch. It only read the card, but
-`DebugIsolation` exists so that can't happen again. The user's own instance may be
-running too: kill a test instance by its arguments (`pkill -f "libraryPath <scratch>"`),
-never by name. Delete scratch copies of real photos when done.
+`DebugIsolation` exists so that can't happen again. The user's own instance is running
+too: kill a test instance by its arguments (`pkill -f "libraryPath <scratch>"`), never by
+name. Delete scratch copies of real photos when done.
 
 ```sh
-log stream --predicate 'subsystem == "com.ardennl.PhotoLibrarian"' --level debug
+# zsh has a `log` builtin, hence the full path
+/usr/bin/log stream --predicate 'subsystem == "com.ardennl.PhotoLibrarian"' --level debug
 ```
 
 ## Roadmap
 
 1. **Import from cards and film deliveries.** Done: preview/pick, camera by day and film
    by roll, stacked or unstacked pairs, verified copy, backup that waits for its drive,
-   "safe to format", history.
+   "safe to format", history. It lives in the menu bar and can open at login, so it's
+   watching for cards with its window closed.
 2. **Find everything.** A library index over every archive drive and `~/Pictures`: one
    photo, many copies. Drives are tracked by volume, so an unplugged one is offline, not
    missing. Identity comes from content fingerprints (size → head/tail → full hash), not

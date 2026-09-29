@@ -8,6 +8,7 @@ import os
 public enum Log {
     public static let subsystem = "com.ardennl.PhotoLibrarian"
 
+    public static let app = Logger(subsystem: subsystem, category: "app")
     public static let cards = Logger(subsystem: subsystem, category: "cards")
     public static let importer = Logger(subsystem: subsystem, category: "import")
     public static let store = Logger(subsystem: subsystem, category: "store")

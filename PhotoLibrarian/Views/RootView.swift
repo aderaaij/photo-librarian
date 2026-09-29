@@ -10,6 +10,8 @@ struct RootView: View {
         } detail: {
             detail
         }
+        .onAppear { app.windows.mainOpened() }
+        .onDisappear { app.windows.mainClosed() }
     }
 
     @ViewBuilder private var detail: some View {

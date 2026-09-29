@@ -48,7 +48,15 @@ struct SettingsView: View {
             }
 
             Section {
+                LoginItemToggle(item: app.loginItem)
                 Toggle("Show a card as soon as it's inserted", isOn: $settings.openOnCardInsert)
+            } header: {
+                Text("Watching for Cards")
+            } footer: {
+                Text("Photo Librarian lives in the menu bar. Closing its window leaves it watching for cards and running backups that wait for their drive; quitting stops it.")
+            }
+
+            Section {
                 Toggle("Stack RAW + JPEG pairs into one item", isOn: $settings.stackPairs)
             } footer: {
                 Text("Unstacked, a RAW and its JPEG are separate items, so you can import just one of them. Also in View › Stack RAW + JPEG Pairs (⌥⌘S).")
@@ -57,6 +65,36 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 580)
         .onChange(of: settings.destinationsKey) { app.settingsChanged() }
+        .onAppear {
+            app.windows.settingsOpened()
+            app.loginItem.refresh()
+        }
+        .onDisappear { app.windows.settingsClosed() }
+    }
+}
+
+/// Open at Login, and what to do when System Settings is holding it back.
+struct LoginItemToggle: View {
+    let item: LoginItem
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { item.isEnabled }, set: { item.setEnabled($0) })) {
+            Text("Open at login")
+            if !item.canChange {
+                Text("Only the installed app can open at login, not a development build.")
+            } else if let error = item.error {
+                Text(error)
+            }
+        }
+        .disabled(!item.canChange)
+        if item.needsApproval {
+            LabeledContent {
+                Button("Open Login Items…") { item.openSystemSettings() }
+            } label: {
+                Text("Waiting for approval")
+                Text("Allow Photo Librarian in System Settings › General › Login Items.")
+            }
+        }
     }
 }
 
