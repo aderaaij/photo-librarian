@@ -620,6 +620,22 @@ public final class LibraryStore: Sendable {
         }
     }
 
+    /// A session's files, in the order they were imported: at most `limit`, and how many
+    /// there are.
+    public func files(inSession id: String, limit: Int) throws -> (files: [ImportedFile], count: Int) {
+        try dbQueue.read { db in
+            let request = ImportedFile.filter(Column("sessionId") == id)
+            return (try request.order(Column("id")).limit(limit).fetchAll(db), try request.fetchCount(db))
+        }
+    }
+
+    /// The film rolls a session imported, in import order.
+    public func filmRolls(inSession id: String) throws -> [FilmRollRecord] {
+        try dbQueue.read { db in
+            try FilmRollRecord.filter(Column("sessionId") == id).order(Column("id")).fetchAll(db)
+        }
+    }
+
     /// The folders a session's files went to at the primary.
     public func folders(inSession id: String) throws -> [URL] {
         let paths = try dbQueue.read { db in

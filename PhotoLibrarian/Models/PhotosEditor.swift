@@ -249,14 +249,30 @@ final class PhotosEditor {
         load(ids)
     }
 
-    @concurrent
+    /// For `photolib`: reads `ids` and returns once they're read.
+    func loadNow(_ ids: [String]) async {
+        self.ids = ids
+        loadTask?.cancel()
+        isLoading = true
+        items = await Self.read(ids)
+        isLoading = false
+    }
+
+    /// Waits for every change made so far to reach Photos. The error Photos gave, if any.
+    func writesFinished() async -> String? {
+        await lastWrite?.value
+        return writeError
+    }
+
     nonisolated static func read(_ ids: [String]) async -> [PhotosMetadata] {
-        let options = PHFetchOptions()
-        if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = true }
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
-        var items: [PhotosMetadata] = []
-        assets.enumerateObjects { asset, _, _ in items.append(PhotosMetadata(asset)) }
-        return items
+        await PhotoKitReads.run {
+            let options = PHFetchOptions()
+            if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = true }
+            let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
+            var items: [PhotosMetadata] = []
+            assets.enumerateObjects { asset, _, _ in items.append(PhotosMetadata(asset)) }
+            return items
+        }
     }
 
     // MARK: Changing
@@ -407,7 +423,7 @@ final class PhotosEditor {
 
     /// PhotoKit only reaches the real library, so a development build changes nothing
     /// unless it's launched with `-debugAllowPhotoEdits YES`.
-    private nonisolated static var allowsChanges: Bool {
+    nonisolated static var allowsChanges: Bool {
         #if DEBUG
         UserDefaults.standard.bool(forKey: "debugAllowPhotoEdits")
         #else

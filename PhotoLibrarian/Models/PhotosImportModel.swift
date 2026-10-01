@@ -32,7 +32,8 @@ final class PhotosImportModel {
     @ObservationIgnored var onImported: (@MainActor () -> Void)?
     /// Whenever `archive` changes.
     @ObservationIgnored var onArchiveChanged: (@MainActor () -> Void)?
-    @ObservationIgnored private var task: Task<Void, Never>?
+    /// The import running: its report, or nil when it was cancelled before copying.
+    @ObservationIgnored private var task: Task<ImportReport?, Never>?
 
     init(settings: ImportSettings, store: LibraryStore?) {
         self.settings = settings
@@ -51,6 +52,15 @@ final class PhotosImportModel {
             archive = read
             onArchiveChanged?()
         }
+    }
+
+    /// Reads what the archive holds now, and returns once it has.
+    func loadArchive() async {
+        guard let store else { return }
+        let read = await Self.readArchive(store)
+        guard read != archive else { return }
+        archive = read
+        onArchiveChanged?()
     }
 
     @concurrent
@@ -96,10 +106,14 @@ final class PhotosImportModel {
     // MARK: Importing
 
     /// Copies the picked originals that aren't in the archive yet.
-    func start(_ picks: Set<PhotosPick>) {
-        guard !isBusy, let primary = settings.photosPrimary else { return }
+    ///
+    /// Returns the import it started, or nil when it didn't: one is running already, or
+    /// there's nothing to copy.
+    @discardableResult
+    func start(_ picks: Set<PhotosPick>) -> Task<ImportReport?, Never>? {
+        guard !isBusy, let primary = settings.photosPrimary else { return nil }
         let picks = importable(picks)
-        guard !picks.isEmpty else { return }
+        guard !picks.isEmpty else { return nil }
         let backup = settings.photosBackup
         let copyLiveMovies = settings.copyLiveMovies
         let archive = archive
@@ -118,7 +132,7 @@ final class PhotosImportModel {
             )
             if Task.isCancelled {
                 phase = .ready
-                return
+                return nil
             }
             phase = .importing
             let report = await importer.run(plans, reader: PhotosLibraryReader(), primary: primary, backup: backup) { progress in
@@ -131,11 +145,14 @@ final class PhotosImportModel {
             phase = .finished
             reloadArchive()
             onImported?()
+            return report
         }
+        return task
     }
 
     /// Stops after the files in flight. Everything already copied stays, verified.
     func cancel() { task?.cancel() }
+
 
     /// Back to picking.
     func dismissReport() {
@@ -207,13 +224,28 @@ final class PhotosRemovalModel {
     private(set) var isRemoving = false
     /// Waiting for the user to confirm or cancel.
     private(set) var review: PhotosRemovalReview?
+    /// `photolib` opened the sheet, not a click in the window: it says so, and waits a moment
+    /// before Remove can be clicked, so a click meant for another app can't land on it.
+    private(set) var askedFromCommandLine = false
     /// The last removal Photos refused.
     var error: String?
+
+    /// How a review the sheet showed ended.
+    enum Outcome: Sendable {
+        /// Removed, and what was.
+        case removed([String])
+        /// A development build: nothing was removed.
+        case dryRun([String])
+        case cancelled
+        case failed(String)
+    }
 
     let store: LibraryStore?
     /// After a removal: the archive is worth reading again.
     @ObservationIgnored var onRemoved: (@MainActor () -> Void)?
     @ObservationIgnored private var checkTask: Task<Void, Never>?
+    /// `photolib` waiting for the user to confirm or cancel.
+    @ObservationIgnored private var outcomeWaiters: [CheckedContinuation<Outcome, Never>] = []
 
     init(store: LibraryStore?) {
         self.store = store
@@ -223,8 +255,9 @@ final class PhotosRemovalModel {
     var isPresented: Bool { isChecking || review != nil }
 
     /// Checks the drives for `ids`, then shows what removing them would do.
-    func begin(_ ids: [String]) {
+    func begin(_ ids: [String], fromCommandLine: Bool = false) {
         guard !isPresented, !isRemoving, let store, !ids.isEmpty else { return }
+        askedFromCommandLine = fromCommandLine
         isChecking = true
         error = nil
         checkTask = Task {
@@ -243,13 +276,33 @@ final class PhotosRemovalModel {
         checkTask?.cancel()
         isChecking = false
         review = nil
+        // The sheet closing as a confirmed removal starts isn't the user cancelling.
+        if !isRemoving { finish(.cancelled) }
+    }
+
+    /// For `photolib`: checks the drives for `ids` and shows the sheet, then waits for the
+    /// user. Nothing is removed without them.
+    func reviewAndWait(_ ids: [String]) async -> Outcome {
+        guard !isPresented, !isRemoving else { return .failed("The removal sheet is already open in Photo Librarian.") }
+        begin(ids, fromCommandLine: true)
+        guard isPresented else { return .failed("Nothing to check.") }
+        return await withCheckedContinuation { outcomeWaiters.append($0) }
+    }
+
+    private func finish(_ outcome: Outcome) {
+        let waiters = outcomeWaiters
+        outcomeWaiters = []
+        waiters.forEach { $0.resume(returning: outcome) }
     }
 
     @concurrent
     nonisolated static func check(_ ids: [String], store: LibraryStore) async -> PhotosRemovalReview {
-        var originals: [String: PhotosOriginals] = [:]
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
-            originals[asset.localIdentifier] = PhotosResources.originals(of: asset)
+        let originals = await PhotoKitReads.run {
+            var originals: [String: PhotosOriginals] = [:]
+            PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
+                originals[asset.localIdentifier] = PhotosResources.originals(of: asset)
+            }
+            return originals
         }
         let archived = (try? store.photosFiles(for: ids)) ?? [:]
         let candidates = ids.compactMap { id -> PhotosRemoval.Candidate? in
@@ -309,17 +362,25 @@ final class PhotosRemovalModel {
                 Log.photos.notice("\(chosen.count - safe.count) assets were no longer safe to remove; they stay")
                 error = "^[\(chosen.count - safe.count) item](inflect: true) stayed: \(again.skipped.first.map { $0.verdict.reason(backup: "the backup drive") } ?? "no longer safe to remove")."
             }
+            var outcome = Outcome.removed([])
             do {
-                if !safe.isEmpty, try await PhotosEditor.remove(safe) {
-                    do { try store.markRemovedFromPhotos(safe) } catch {
-                        Log.store.error("Couldn't record removal: \(error.localizedDescription, privacy: .public)")
+                if !safe.isEmpty {
+                    if try await PhotosEditor.remove(safe) {
+                        outcome = .removed(safe)
+                        do { try store.markRemovedFromPhotos(safe) } catch {
+                            Log.store.error("Couldn't record removal: \(error.localizedDescription, privacy: .public)")
+                        }
+                    } else {
+                        outcome = .dryRun(safe)
                     }
                 }
             } catch {
                 Log.photos.error("Photos refused to remove \(safe.count) assets: \(error.localizedDescription, privacy: .public)")
                 self.error = error.localizedDescription
+                outcome = .failed(error.localizedDescription)
             }
             isRemoving = false
+            finish(outcome)
             onRemoved?()
         }
     }

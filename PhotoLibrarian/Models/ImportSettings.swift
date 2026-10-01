@@ -62,35 +62,35 @@ final class ImportSettings {
         }
     }
 
-    var primaryRootPath: String { didSet { defaults.set(primaryRootPath, forKey: Key.primaryRoot) } }
-    var cameraTemplate: String { didSet { defaults.set(cameraTemplate, forKey: Key.cameraTemplate) } }
-    var filmTemplate: String { didSet { defaults.set(filmTemplate, forKey: Key.filmTemplate) } }
-    var backupEnabled: Bool { didSet { defaults.set(backupEnabled, forKey: Key.backupEnabled) } }
-    var backupRootPath: String { didSet { defaults.set(backupRootPath, forKey: Key.backupRoot) } }
-    var openOnCardInsert: Bool { didSet { defaults.set(openOnCardInsert, forKey: Key.openOnCardInsert) } }
+    var primaryRootPath: String { didSet { save(primaryRootPath, Key.primaryRoot) } }
+    var cameraTemplate: String { didSet { save(cameraTemplate, Key.cameraTemplate) } }
+    var filmTemplate: String { didSet { save(filmTemplate, Key.filmTemplate) } }
+    var backupEnabled: Bool { didSet { save(backupEnabled, Key.backupEnabled) } }
+    var backupRootPath: String { didSet { save(backupRootPath, Key.backupRoot) } }
+    var openOnCardInsert: Bool { didSet { save(openOnCardInsert, Key.openOnCardInsert) } }
     /// Whether a RAW and its JPEG show as one tile. Only the grid changes; what's picked
     /// is kept per file either way.
-    var stackPairs: Bool { didSet { defaults.set(stackPairs, forKey: Key.stackPairs) } }
+    var stackPairs: Bool { didSet { save(stackPairs, Key.stackPairs) } }
     /// Folders added to Locations to explore, besides the import folder and its backup.
     /// A test run passes its own: `-locationPaths '("/tmp/a", "/tmp/b")'`.
-    var locationPaths: [String] { didSet { defaults.set(locationPaths, forKey: Key.locationPaths) } }
+    var locationPaths: [String] { didSet { save(locationPaths, Key.locationPaths) } }
     /// Whether a location's folder shows the photos in every folder beneath it too, the way
     /// Lightroom's "Show Photos in Subfolders" does.
-    var showSubfolders: Bool { didSet { defaults.set(showSubfolders, forKey: Key.showSubfolders) } }
+    var showSubfolders: Bool { didSet { save(showSubfolders, Key.showSubfolders) } }
     /// Whether an import from iCloud Photos copies a Live Photo's movie as well as its still.
-    var copyLiveMovies: Bool { didSet { defaults.set(copyLiveMovies, forKey: Key.copyLiveMovies) } }
+    var copyLiveMovies: Bool { didSet { save(copyLiveMovies, Key.copyLiveMovies) } }
     /// Whether an import from iCloud Photos copies only the RAW of a RAW pair — Halide's DNG
     /// without the HEIC it rendered. Unstacked, the HEIC can still be picked on its own.
-    var copyRawOnly: Bool { didSet { defaults.set(copyRawOnly, forKey: Key.copyRawOnly) } }
+    var copyRawOnly: Bool { didSet { save(copyRawOnly, Key.copyRawOnly) } }
     /// Folders kept copied into others: the archive's backup (`Mirror`).
     var mirrors: [Mirror] { didSet { saveMirrors() } }
-    var backupSchedule: BackupSchedule { didSet { defaults.set(backupSchedule.rawValue, forKey: Key.backupSchedule) } }
+    var backupSchedule: BackupSchedule { didSet { save(backupSchedule.rawValue, Key.backupSchedule) } }
     /// Run the mirrors when a drive they use connects.
-    var backupOnMount: Bool { didSet { defaults.set(backupOnMount, forKey: Key.backupOnMount) } }
+    var backupOnMount: Bool { didSet { save(backupOnMount, Key.backupOnMount) } }
     /// Run the mirrors after an import, so what it copied gets everywhere else too.
-    var backupAfterImport: Bool { didSet { defaults.set(backupAfterImport, forKey: Key.backupAfterImport) } }
+    var backupAfterImport: Bool { didSet { save(backupAfterImport, Key.backupAfterImport) } }
     /// Say so, in a notification, when a backup fails or hasn't succeeded in two days.
-    var notifyBackupProblems: Bool { didSet { defaults.set(notifyBackupProblems, forKey: Key.notifyBackupProblems) } }
+    var notifyBackupProblems: Bool { didSet { save(notifyBackupProblems, Key.notifyBackupProblems) } }
 
     /// Where the import history lives. Nobody sets this in the app. It exists so a
     /// development run can keep its imports out of the real history.
@@ -129,6 +129,29 @@ final class ImportSettings {
         notifyBackupProblems = defaults.bool(forKey: Key.notifyBackupProblems)
         libraryPath = defaults.string(forKey: Key.libraryPath) ?? LibraryStore.defaultPath
     }
+
+    /// Keeps a changed setting.
+    ///
+    /// A development build doesn't keep a value given on its command line
+    /// (`-primaryRootPath /tmp/pl/ssd`): it's that launch's own, and saved it would be the
+    /// installed app's setting too — they share these defaults.
+    private func save(_ value: Any?, _ key: String) {
+        #if DEBUG
+        if isGivenOnCommandLine(key) { return }
+        #endif
+        defaults.set(value, forKey: key)
+    }
+
+    #if DEBUG
+    /// Whether this launch was given `key` on its command line. A test instance changes only
+    /// those settings from `photolib`: anything else would be saved where the installed app
+    /// reads it.
+    func isGivenOnCommandLine(_ key: String) -> Bool {
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        if key == Key.mirrors { return arguments[Key.mirrors] != nil || arguments[Key.mirrorsFile] != nil }
+        return arguments[key] != nil
+    }
+    #endif
 
     private static func readMirrors(_ defaults: UserDefaults) -> [Mirror] {
         var data = defaults.string(forKey: Key.mirrors).map { Data($0.utf8) } ?? defaults.data(forKey: Key.mirrors)

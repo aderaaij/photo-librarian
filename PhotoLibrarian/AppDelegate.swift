@@ -4,14 +4,19 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    /// Answers `photolib`.
+    private var commands: CommandServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        commands = CommandServer(app: model)
+        commands?.start()
         // The open-application event is only current while launching finishes.
         var atLogin = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
         #if DEBUG
         atLogin = atLogin || DebugIsolation.launchedAtLogin
         #endif
-        if atLogin {
+        // `photolib` starts the app when it isn't running; that's not someone opening it.
+        if atLogin || CommandServer.launchedByCommandLine {
             // Started with the Mac: watch from the menu bar, with no window and no Dock icon.
             NSApp.setActivationPolicy(.accessory)
         } else {
@@ -29,5 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closing the window leaves Photo Librarian watching from the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        commands?.stop()
     }
 }

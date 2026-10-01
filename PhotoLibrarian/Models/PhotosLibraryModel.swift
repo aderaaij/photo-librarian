@@ -512,8 +512,11 @@ final class PhotosLibraryModel {
     }
 
     /// Off the main actor: a library of tens of thousands takes a moment to read through.
-    @concurrent
     nonisolated static func fetch(_ query: Query) async -> Snapshot {
+        await PhotoKitReads.run { fetchNow(query) }
+    }
+
+    private nonisolated static func fetchNow(_ query: Query) -> Snapshot {
         let imported = query.archived.predicate(countingLiveMovies: query.countsLiveMovies)
         var predicates: [NSPredicate] = []
         if let type = query.filter.mediaType {

@@ -152,14 +152,19 @@ final class AppModel {
         if selection == nil, let first = sources.first { selection = .source(first.id) }
     }
 
-    func openFolder(_ url: URL) {
+    /// Opens a folder to import from. `photolib` opens one without showing it: the window
+    /// stays where the user left it.
+    @discardableResult
+    func openFolder(_ url: URL, show: Bool = true) -> ImportModel {
         let id = url.path(percentEncoded: false)
-        if model(for: id) == nil {
+        let model = model(for: id) ?? {
             let model = makeModel(.folder(url))
             sources.append(model)
             model.load()
-        }
-        selection = .source(id)
+            return model
+        }()
+        if show { selection = .source(id) }
+        return model
     }
 
     func close(_ model: ImportModel) {
@@ -207,13 +212,14 @@ final class AppModel {
         locationModels[id]
     }
 
-    func addLocation(_ url: URL) {
+    /// Adds a folder to explore. `photolib` adds one without showing it.
+    func addLocation(_ url: URL, show: Bool = true) {
         let location = Location(path: url.path(percentEncoded: false), role: .added)
         if !locations.contains(where: { $0.id == location.id }) {
             settings.locationPaths.append(location.id)
             refreshLocations()
         }
-        selection = .location(location.id, folder: location.url.folderKey)
+        if show { selection = .location(location.id, folder: location.url.folderKey) }
     }
 
     /// Takes it off the list. The folder itself is left exactly as it is.
@@ -283,9 +289,10 @@ final class AppModel {
         }
     }
 
-    /// Runs the backups that had to wait for their drive.
-    func resumePendingBackups() async {
-        guard !isResumingBackups, let store else { return }
+    /// Runs the backups that had to wait for their drive. Nil when they're running already.
+    @discardableResult
+    func resumePendingBackups() async -> ImportReport? {
+        guard !isResumingBackups, let store else { return nil }
         isResumingBackups = true
         // A mirror copying into the backup could be writing these very files: its compare
         // sees them missing too. It waits for this in turn (`BackupModel.isImporting`).
@@ -294,7 +301,7 @@ final class AppModel {
                 try await Task.sleep(for: .seconds(5))
             } catch {
                 isResumingBackups = false
-                return
+                return nil
             }
         }
         backupProgress = ImportProgress(
@@ -314,5 +321,6 @@ final class AppModel {
         refreshHistory()
         for source in sources { source.backupsCaughtUp() }
         photos.importer.reloadArchive()
+        return report
     }
 }

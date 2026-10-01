@@ -42,6 +42,7 @@ to the archive, and keep personal details there, never in this file or in code.
   again when the user confirms it. A part left out on purpose (a Live Photo's movie, the
   HEIC a RAW pair's app rendered) is lost only if the user ticks "Also remove" for it
   (`Verdict.leftOut`). It goes to Recently Deleted, on every device, for 30 days.
+  `photolib photos remove` opens the same sheet and waits for the user; it can't confirm it.
   `PhotosRemovalTests` pins what counts as safe.
 - **And one narrow exception to "never overwritten": a mirror set to "replace with newer"**
   (`Mirror.Changed.replaceWithNewer`) may replace *its own destination copy* of a file with
@@ -117,9 +118,10 @@ asset locally, so the grid never needs an original.
   keywords, rating, favourite, date and location (caption, keywords and rating need
   macOS 27). Photos keeps those in its own database and syncs them to every device. The one
   removal it makes is the exception above (`PhotosEditor.remove`).
-- Every change goes through `PhotosEditor.apply`, only on the user's action in the
-  inspector (⌘I), and `PhotosEditor.perform` is the only `performChanges`. Each change
-  registers undo with every asset's old value; undo is registered when the change is
+- Every change goes through `PhotosEditor.apply`, only on the user's action — in the
+  inspector (⌘I), or `photolib photos edit` — and `PhotosEditor.perform` is the only
+  `performChanges`. Each change from the inspector registers undo with every asset's old
+  value (`photolib` returns the old values instead); undo is registered when the change is
   made, not when Photos confirms it, or undo and redo don't pair up. Several dates change
   by the same offset, keeping their spacing, like Photos' "Adjust Date and Time".
 - **A development build never writes to Photos** unless launched with
@@ -127,6 +129,14 @@ asset locally, so the grid never needs an original.
   scratch one. Without it, `write` logs "dry run: would set …" and `remove` "dry run:
   would remove …", and the inspector shows the result as if it had been saved. Don't pass
   the flag yourself — the user makes the first real edit, and the first real removal.
+- **PhotoKit's blocking reads go through `PhotoKitReads`**, never straight from an `async`
+  or `@concurrent` function: `fetchAssets`, `PHAssetResource.assetResources`, a fetch
+  result's counts. They wait on the system's Photos service, and when it restarted mid-call
+  (2026-10-01) the grid's tile reads held every one of Swift's shared threads: the window
+  still drew, but photolib, the mirrors and every other async task stopped until the app
+  was restarted. `PhotoKitReads` runs them on a queue of their own, four at a time, so a
+  stuck Photos service stalls only what's waiting for Photos. The callback APIs
+  (`requestImage`, `requestData`, `performChanges`) don't block and don't need it.
 - Access needs `.readWrite`; there's no read-only level.
 - Access is asked for the first time the "iCloud Photos" view is shown
   (`PhotosLibraryModel.start`), never at launch. A login launch mustn't put a permission
@@ -283,6 +293,52 @@ the list.
   **A development build uses a disk cache only with `-thumbnailCachePath <dir>`**, so a
   test instance neither writes into the user's cache nor shows pictures from it.
 
+## The command line (`photolib`)
+
+Everything the window does can be done from `photolib`, for the user at a terminal and for
+agents working for them (`docs/CLI.md`, the generated manual; `photolib reference` prints it).
+
+- **The app does the work; `photolib` only asks.** It sends one JSON request over a Unix
+  socket (`CommandListener`, `~/Library/Application Support/PhotoLibrarian/photolib.sock`,
+  mode 0600, peers checked to be this user) and the app carries it out with its own models
+  (`CommandServer`, in `PhotoLibrarian/Commands/`). So the Photos permission stays the app's
+  — a separate binary would make the *terminal* ask for Photos — mirrors still run one at a
+  time, imports still hold backups back, and a development build still dry-runs Photos.
+  No second code path: a command calls what a button calls.
+- **The request and result types are the CLI's public JSON** (`CommandTypes.swift`). Add
+  fields freely; renaming one breaks the user's scripts. Bump `CommandProtocol.version`
+  for a change an older client can't read.
+- Long work is a **job** (`CommandJob`): it waits for the model the way the window does —
+  `ImportModel.importFiles`, `BackupModel.runAndWait` (a token per queued mirror job, resolved
+  when it ends or is dropped from the queue), `PhotosImportModel.importAndWait`,
+  `PhotosRemovalModel.reviewAndWait` — and streams progress. A client that goes away doesn't
+  cancel it; `jobs cancel` calls the model's own cancel.
+- **Removal from iCloud Photos still waits for the user.** `photos remove` checks both
+  drives, then opens the window's removal sheet (`reviewAndWait`) and waits: nothing is
+  removed until they click Remove. Never add a way around the sheet.
+- What a command writes is what the window would: `thumbnail` writes a new JPEG only
+  (`.withoutOverwriting`), and never inside the archive — import and backup roots, mirror
+  ends, locations, open sources (`archiveRoot(containing:)`); `eject` refuses a card that
+  isn't a volume of its own (a `-debugInsertCard` folder would take its whole drive with
+  it). `plan` and `import --dry-run` plan on copies (`ImportModel.preview`) and leave the
+  window's import alone; only a real import files the source the asked way (`prepare`).
+- `photos edit` needs particular assets (`PhotosQuery.picksAssets`: ids, dates, a name or a
+  count), not a kind of asset across the library. A job waits on, and cancels, only work it
+  started itself (`PhotosImportModel.start` returns its task), never the window's.
+- The listener only ever removes a socket, and on stop only its own (`lstat`: device and
+  inode); a file at the path that isn't a socket is left alone.
+- The installed app listens at the default path. **A development build listens only when
+  launched with `-cliSocketPath <path>`**, and only changes settings, locations and mirrors
+  it was given on its command line (`ImportSettings.isGivenOnCommandLine`): saved, anything
+  else would land in the installed app's defaults. `ImportSettings` itself no longer saves
+  a value given on the command line, for the same reason.
+- `photolib` ships inside the app (`Contents/Helpers/photolib`, the `photolib` target in
+  `project.yml`, built from the `PhotolibCLI` library in the package). It talks to the app
+  it ships in, and starts it in the menu bar (`-launchedByPhotolib YES`) when it isn't
+  running. A debug `photolib` never starts one, and refuses to talk to anything without
+  `--socket` or `PHOTOLIB_SOCKET`, so a development run can't reach the real archive by
+  default. `~/.local/bin/photolib` links to the installed copy.
+
 ## Layout rules
 
 - `PhotoLibrarianCore/` must not import SwiftUI or AppKit. It holds everything that
@@ -291,7 +347,7 @@ the list.
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
   `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources` for PhotoKit, which needs the app's permission and
-  so can't live in Core) and `Views/`.
+  so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what `photolib` asks).
   Heavy work runs in Core's `@concurrent` functions, never on the main actor. Anything
   that stats a destination runs off the main actor too, because an asleep NAS can take
   seconds to answer.
@@ -337,6 +393,13 @@ open -n "build/DerivedData/Build/Products/Debug/Photo Librarian.app" --args \
 
 `-libraryPath` keeps test imports out of the real history. A fake card is a folder with a
 `DCIM` folder in it. `-debugInsertCard` makes it turn up as if it had just been inserted.
+
+Test `photolib` against a test instance only: add `-cliSocketPath /tmp/pl/photolib.sock` to
+its launch and pass `--socket /tmp/pl/photolib.sock` (or `PHOTOLIB_SOCKET`). Without them,
+`photolib` talks to the user's own instance and the real archive. Settings, locations and
+mirrors a test should change go on the launch line too (`-locationPaths …`,
+`-mirrorsFile …`). After changing a command, regenerate the manual:
+`PhotoLibrarianCore/.build/debug/photolib reference > docs/CLI.md`.
 
 **The user's own instance is always running**, because it opens at login. A mounted fake
 card turns up in that instance too, so test inserting with `-debugInsertCard`. Mount a

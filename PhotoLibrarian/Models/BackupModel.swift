@@ -52,6 +52,8 @@ final class BackupModel {
         /// Asked for by the user, for this mirror: it runs even when it's switched off.
         /// Nothing else runs a mirror that's off.
         var isAsked = false
+        /// What `photolib` waits on (`runAndWait`).
+        let token = UUID()
     }
 
     /// A mirror that hasn't succeeded in this long is worth a warning: what the health
@@ -104,6 +106,9 @@ final class BackupModel {
     @ObservationIgnored private let apps: RunningApps
     @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var notificationDelegate: NotificationDelegate?
+    /// `photolib` waiting for jobs, by `Job.token`: each gets the job's record, or nil when
+    /// it never ran.
+    @ObservationIgnored private var waiters: [UUID: [CheckedContinuation<MirrorRun?, Never>]] = [:]
     /// Mirrors that didn't run, or stopped, because an app they wait for was open. They run
     /// once it quits.
     @ObservationIgnored private var blockedByApp: Set<UUID> = []
@@ -152,7 +157,7 @@ final class BackupModel {
     /// Whether mirrors copy, and run on their own. Always in the app the user runs; a
     /// development build only for mirrors it was given on the command line (`DebugMirrors`),
     /// so it never backs up the real archive alongside the user's own instance.
-    private static var mayCopy: Bool {
+    static var mayCopy: Bool {
         #if DEBUG
         DebugMirrors.fromArguments
         #else
@@ -197,7 +202,9 @@ final class BackupModel {
     func cancel() {
         guard current != nil || !queue.isEmpty || afterImport != nil else { return }
         Log.backup.notice("Backup cancelled, with \(self.queue.count) waiting")
+        let waiting = queue
         queue.removeAll()
+        dropped(waiting)
         afterImport?.cancel()
         afterImport = nil
         current?.task.cancel()
@@ -225,23 +232,52 @@ final class BackupModel {
         for mirror in mirrors where mirror.isEnabled { enqueue(mirror.id, .check, reason: "asked") }
     }
 
+    /// For `photolib`: runs or compares one mirror the way Back Up Now does — even one
+    /// that's switched off — and returns its record once it's done. Nil when it never ran:
+    /// cancelled while it waited.
+    func runAndWait(_ id: UUID, check: Bool) async -> MirrorRun? {
+        guard let token = enqueue(id, check ? .check : .run, reason: "photolib", isAsked: true) else { return nil }
+        return await withCheckedContinuation { waiters[token, default: []].append($0) }
+    }
+
+    /// Stops one mirror: off the queue, and stopped after the file in flight if it's running.
+    func cancel(_ id: UUID) {
+        let waiting = queue.filter { $0.mirrorID == id }
+        queue.removeAll { $0.mirrorID == id }
+        dropped(waiting)
+        if current?.job.mirrorID == id { current?.task.cancel() }
+    }
+
+    /// Jobs taken off the queue before they ran: whoever waits for one gets nil.
+    private func dropped(_ jobs: [Job]) {
+        for job in jobs {
+            waiters.removeValue(forKey: job.token)?.forEach { $0.resume(returning: nil) }
+        }
+    }
+
     /// Queues a mirror, unless it's waiting already: a check waiting becomes a run if a run
     /// is asked for. One running now is queued again only when `evenIfRunning` — after an
     /// import, whose files its compare didn't see.
+    ///
+    /// Returns the token of the job that will do what was asked: a new one, the one waiting,
+    /// or the one running. Nil when nothing will.
+    @discardableResult
     private func enqueue(
         _ id: UUID, _ kind: Job.Kind, reason: String, evenIfRunning: Bool = false, isAsked: Bool = false
-    ) {
-        guard let mirror = mirrors.first(where: { $0.id == id }), mirror.isEnabled || isAsked else { return }
+    ) -> UUID? {
+        guard let mirror = mirrors.first(where: { $0.id == id }), mirror.isEnabled || isAsked else { return nil }
         if let index = queue.firstIndex(where: { $0.mirrorID == id }) {
             if kind == .run { queue[index].kind = .run }
             if isAsked { queue[index].isAsked = true }
-            return
+            return queue[index].token
         }
         if let running = current?.job, running.mirrorID == id, !evenIfRunning, running.kind == .run || kind == .check {
-            return
+            return running.token
         }
-        queue.append(Job(mirrorID: id, kind: kind, reason: reason, isAsked: isAsked))
+        let job = Job(mirrorID: id, kind: kind, reason: reason, isAsked: isAsked)
+        queue.append(job)
         startWorking()
+        return job.token
     }
 
     /// Works through the queue, one mirror at a time. Each gets a task of its own, so
@@ -478,6 +514,7 @@ final class BackupModel {
 
     /// After each mirror: its history, and anything worth a notification.
     private func finished(_ job: Job, _ run: MirrorRun?) {
+        waiters.removeValue(forKey: job.token)?.forEach { $0.resume(returning: run) }
         if let run {
             // Once per episode: a file that fails every time mustn't notify every six hours.
             var failed = failedNotified
@@ -669,7 +706,9 @@ final class BackupModel {
         if let running = current?.job, off.contains(running.mirrorID), !running.isAsked {
             current?.task.cancel()
         }
+        let gone = queue.filter { !ids.contains($0.mirrorID) || (off.contains($0.mirrorID) && !$0.isAsked) }
         queue.removeAll { !ids.contains($0.mirrorID) || (off.contains($0.mirrorID) && !$0.isAsked) }
+        dropped(gone)
         blockedByApp.subtract(off)
         statuses = statuses.filter { ids.contains($0.key) }
         knownConflicts = knownConflicts.filter { ids.contains($0.key) }

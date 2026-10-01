@@ -1,0 +1,1534 @@
+# photolib
+
+`photolib` is Photo Librarian's command line. It does what the app's window does —
+import cards and film deliveries, back up the archive, browse folders, and look after
+iCloud Photos — for a person at a terminal or for an agent working on their behalf.
+
+It doesn't do the work itself. It asks the running app over a private socket, and the
+app does it with its own models: the same verified copies, the same backups, the same
+refusals, and the same Photos permission. What a command does shows in the app's window
+too. If the app isn't running, photolib starts it in the menu bar.
+
+## The rules it keeps
+
+**Originals are never modified, moved, deleted or overwritten.** Nothing in photolib
+can change that:
+
+- Imports copy. Every copy is written under a temporary name, read back from disk and
+  compared, and only then given its name. A name already taken by a different file is a
+  *conflict*: reported, and the existing file is left alone. Nothing is ever deleted
+  from a card; `eject` only unmounts it, and formatting happens in the camera.
+- Mirrors copy what's missing and never delete. A file at the destination is never
+  replaced, except by a mirror set to `replace-with-newer` — meant for a Lightroom
+  catalog, never for photos.
+- Folders are never created. The import folder, the backup folder and both ends of a
+  mirror have to exist already, so an unplugged drive can't turn into a folder on the
+  Mac's own disk.
+- `ls`, `locations` and `thumbnail` only read. A thumbnail is written to a new file,
+  never over an existing one and never inside the archive's folders.
+- `plan` and `import --dry-run` change nothing, not even the import showing in the
+  window.
+- `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
+  date, location — never the photo. Photos syncs them to every device. It needs ids,
+  dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.
+- **Removing from iCloud Photos needs the user.** `photos remove` checks both drives,
+  then opens the app's confirmation sheet and waits; nothing is removed until they click
+  Remove. An agent can't confirm it. The sheet says photolib asked for it, and Remove
+  can't be clicked in its first moment on screen. Removed photos go to Recently Deleted
+  on every device for 30 days.
+
+## For agents
+
+1. Start with `photolib status --json`: whether the import folder and backup are
+   connected, which cards are in, what's running.
+2. Read with `--json`. Results are stable JSON objects; field names are documented
+   under JSON results below, and new fields may appear.
+3. Look before acting: `plan` before `import`, `import --dry-run`, `mirrors check`
+   before `mirrors run`, `photos check-removal` before `photos remove`.
+4. Long commands wait and print progress on standard error. If a tool call might time
+   out, use `--no-wait`, then `photolib jobs show <job> --wait --json`. A job runs in
+   the app: stopping photolib doesn't stop it; `photolib jobs cancel <job>` does.
+5. Check the exit status: 2 means it finished but something needs a person's eye —
+   failed files, conflicts, nothing safe to remove.
+6. To see a photo, `photolib thumbnail <file-or-asset-id>` prints the path of a JPEG
+   you can read.
+7. Never point a test at the user's real archive. A development build listens only
+   when launched with `-cliSocketPath <path>`; talk to it with `--socket <path>`. A
+   development photolib refuses to talk to anything without `--socket`.
+
+## Conventions
+
+- **Paths** are absolute in results. Relative paths you type are taken from the
+  current directory; `~` works.
+- **Sizes** are bytes. **Instants** are ISO 8601 (`2026-09-25T13:03:07Z`). A **day**
+  is `yyyy-MM-dd`. A shot's `captured` time is the camera's clock with no time zone
+  (`2026-09-25 14:03:07`): that's the day it's filed under.
+- A **source** is a card's volume name (`FUJI_X`), its path, or any folder. A folder
+  that isn't open yet is opened for import, as "Import from Folder…" does.
+- A **mirror** is named by its name, its id, or at least 4 characters of its id.
+- An **asset** is an iCloud Photos local identifier, as `photos list` prints it.
+- A **job** is `j1`, `j2`, … counted from the app's launch.
+- `--socket <path>` (or `PHOTOLIB_SOCKET`) talks to the app listening there, instead
+  of the installed app at `~/Library/Application Support/PhotoLibrarian/photolib.sock`.
+- `--quiet` drops progress. Progress goes to standard error: rewritten in place in a
+  terminal, a line now and then otherwise.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Failed: nothing by that name, a drive not connected, refused, or an error. |
+| 2 | Done, but needs attention: files that failed to copy, a mirror that failed, was skipped or found conflicts, nothing safe to remove. |
+| 3 | Photo Librarian couldn't be reached. |
+| 4 | Cancelled: in the window, or with `jobs cancel`. |
+| 64 | The command line itself was wrong. |
+
+With `--json`, a failure prints `{"error": {"code": "…", "message": "…"}}` on standard
+output. The codes: `invalidRequest`, `invalidArgument`, `notFound`, `unavailable` (a
+drive or folder isn't there), `busy` (something already running would clash), `refused`
+(a rule says no), `noAccess` (Photos access), `unsupported` (needs a newer macOS),
+`cancelled`, `versionMismatch`, `failed`, and `unreachable` (photolib couldn't reach the
+app).
+
+## How things are filed
+
+- **Camera**: `{yyyy}/{MM}/{dd}` by the camera's clock (EXIF `DateTimeOriginal`; a
+  video's file date). A RAW and its JPEG are one *shot*.
+- **Film**: `film/{yyyy}/{roll}`, where the year is the year the roll was **developed**
+  — never a frame's date. A roll is one source folder. Set its details with
+  `--developed`, `--roll-name`, `--camera`, `--stock`, `--shot-from`, `--shot-to`.
+- **iCloud Photos**: into the import folder with the camera layout, by the day each was
+  taken.
+- The backup folder has the same layout as the import folder.
+
+A shot's status in a plan: `new` (not in the import folder), `partial` (some of its
+files are), `imported`, `archived` (only on the backup: a year retired off the working
+drive), `conflict` (a different file has its name).
+
+## Recipes
+
+Import a card, and find out whether it's safe to format:
+
+```sh
+photolib sources
+photolib plan FUJI_X --new
+photolib import FUJI_X            # exit 2 if any file failed
+photolib eject FUJI_X
+```
+
+Import a lab's film delivery as one roll, filed by the day it was developed:
+
+```sh
+photolib plan ~/Downloads/Roll8264 --profile film
+photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 \
+    --camera "Olympus 35 RC" --stock "Gold 200"
+```
+
+Check the backup, then run it:
+
+```sh
+photolib mirrors                  # how each stands
+photolib mirrors check --json     # what's missing, what differs
+photolib mirrors run              # every enabled mirror, one at a time
+```
+
+Find a day's iPhone photos and import what isn't archived yet:
+
+```sh
+photolib photos list --day 2025-08-04
+photolib photos import --day 2025-08-04 --not-imported
+```
+
+Tag and rate:
+
+```sh
+photolib photos edit --day 2025-08-04 --add-keyword Lisbon --json   # before and after
+photolib photos edit <id> --rating 4 --favorite
+```
+
+Free up iCloud space — the user confirms in the app:
+
+```sh
+photolib photos check-removal --archive onBothDrives --to 2024-12-31
+photolib photos remove --archive onBothDrives --to 2024-12-31 --no-wait
+```
+
+Look at a photo:
+
+```sh
+photolib thumbnail "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF" --size 1600
+```
+
+Test against a development build, never the real archive:
+
+```sh
+open -n "build/DerivedData/Build/Products/Debug/Photo Librarian.app" --args \
+  -cliSocketPath /tmp/pl/photolib.sock -primaryRootPath /tmp/pl/ssd \
+  -backupRootPath /tmp/pl/nas -libraryPath /tmp/pl/Library.sqlite -debugOpenFolder /tmp/pl/empty
+photolib --socket /tmp/pl/photolib.sock status
+```
+
+A development build only changes settings, locations and mirrors it was launched with
+(`-primaryRootPath …`, `-locationPaths …`, `-mirrorsFile …`): the installed app shares
+its saved settings. It never writes to Photos without `-debugAllowPhotoEdits YES`, and
+mirrors only compare without `-mirrorsFile`; `status` says so.
+
+## Commands
+
+Every command also takes `--json`, `--quiet` and `--socket <path>` (see Conventions).
+
+### `photolib status`
+
+```
+OVERVIEW: What's going on: drives, cards, imports, backups, iCloud Photos, jobs.
+
+Start here. Shows whether the import folder and its backup are connected, how many backups are
+owed, which cards and folders are open, what the mirrors are doing, and any jobs running. In JSON,
+`app` says whether this is a development build, and whether it really writes to Photos
+(`writesToPhotos`) and really copies mirrors (`mirrorsCopy`).
+
+USAGE: photolib status [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib open`
+
+```
+OVERVIEW: Show a place in the app's window: photos, backup, history, settings, or a folder.
+
+`photolib open photos` also asks for access to the Photos library, the first time.
+A folder's path shows it: a card or folder open for import, or a folder in a location.
+
+USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <place>                 photos, backup, history, settings, or a folder's path.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib sources`
+
+```
+OVERVIEW: Cards Photo Librarian sees, and folders open for import.
+
+A card is any local volume with a DCIM folder. For a card, `safety` says whether it's safe to
+format in the camera: everything on it on both drives.
+
+USAGE: photolib sources [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib plan`
+
+```
+OVERVIEW: What's on a card or in a folder, where each shot would go, and what's imported already.
+
+SOURCE is a card's name (FUJI_X), its path, or any folder — a lab's film delivery, say — which this
+opens for import, the way "Import from Folder…" does.
+
+Each shot's status: new (not in the import folder), partial (some of its files are), imported,
+archived (not in the import folder but on the backup: a year retired off the working drive),
+conflict (a different file has its name there; it's never imported over).
+
+Camera imports go to {yyyy}/{MM}/{dd} by the camera's clock. Film goes to film/{yyyy}/{roll}, the
+year it was developed: --profile film, and the roll options set a roll's details first. Both roots
+use the same layout.
+
+USAGE: photolib plan [<options>] <source>
+
+ARGUMENTS:
+  <source>                A card's name or path, or a folder.
+
+OPTIONS:
+  --profile <profile>     File as camera (by day taken) or film (by roll). The app suggests one.
+  --new                   Only what an import would pick: shots not imported yet.
+  --day <yyyy-MM-dd>      Only shots taken on this day. Repeatable.
+  --roll <roll>           Only this film roll, by name or folder. Repeatable.
+  --file <name>           Only this shot (DSCF1234, both files of a pair) or file (DSCF1234.RAF).
+                          Repeatable.
+  --status <status>       Only shots with this status: new, partial, imported, archived, conflict.
+                          Repeatable.
+  --roll-name <name>      Rename the roll (one roll: pick it with --roll).
+  --developed <yyyy-MM-dd>
+                          The day the roll was developed: it decides the year folder.
+  --camera <name>         The camera it was shot with. Empty clears it.
+  --stock <name>          The film stock. Empty clears it.
+  --shot-from <yyyy-MM-dd>
+                          The first day it was shot. Empty clears it.
+  --shot-to <yyyy-MM-dd>  The last day it was shot. Empty clears it.
+  --limit <limit>         Shots to list at most; 0 lists all. The folder summary always counts
+                          every shot. (default: 200)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib import`
+
+```
+OVERVIEW: Copy a card's or folder's shots into the import folder, verified, and back them up.
+
+Picks what isn't imported yet, as the app does when a card is read; --all takes everything (what's
+there already is verified, not copied again). The pick options narrow it. Every copy is written
+under a temporary name, read back, and only then named; a name already taken by a different file is
+a conflict, and left alone. The backup copy goes to the backup folder in the same layout, or waits
+for its drive.
+
+--dry-run lists what would be copied and copies nothing. For a card, the result says whether it's
+now safe to format in the camera. Exit status 2 if any file failed.
+
+    photolib import FUJI_X
+    photolib import FUJI_X --day 2026-09-25 --dry-run
+    photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 --stock "Gold 200"
+
+USAGE: photolib import [<options>] <source>
+
+ARGUMENTS:
+  <source>                A card's name or path, or a folder.
+
+OPTIONS:
+  --profile <profile>     File as camera (by day taken) or film (by roll). The app suggests one.
+  --all                   Everything, not only what isn't imported yet.
+  --day <yyyy-MM-dd>      Only shots taken on this day. Repeatable.
+  --roll <roll>           Only this film roll, by name or folder. Repeatable.
+  --file <name>           Only this shot (DSCF1234, both files of a pair) or file (DSCF1234.RAF).
+                          Repeatable.
+  --status <status>       Only shots with this status: new, partial, imported, archived, conflict.
+                          Repeatable.
+  --roll-name <name>      Rename the roll (one roll: pick it with --roll).
+  --developed <yyyy-MM-dd>
+                          The day the roll was developed: it decides the year folder.
+  --camera <name>         The camera it was shot with. Empty clears it.
+  --stock <name>          The film stock. Empty clears it.
+  --shot-from <yyyy-MM-dd>
+                          The first day it was shot. Empty clears it.
+  --shot-to <yyyy-MM-dd>  The last day it was shot. Empty clears it.
+  --dry-run               Work out what would be copied, and copy nothing.
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib eject`
+
+```
+OVERVIEW: Eject a card. Nothing on it is deleted: formatting happens in the camera.
+
+Says whether it was safe to format: everything on it on both drives.
+
+USAGE: photolib eject <card> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <card>                  The card's name or path.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib close`
+
+```
+OVERVIEW: Close a folder opened for import. The folder itself is untouched.
+
+USAGE: photolib close <folder> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <folder>                The folder's name or path.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib history`
+
+```
+OVERVIEW: Past imports: when, from where, how much, and backups still owed.
+
+The history is the app's own index of what it copied, with each file's SHA-256 as read from the
+source and where both copies are. It's an index, not the truth: the drives are.
+
+USAGE: photolib history <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  list (default)          Imports, newest first.
+  show                    One import: its folders, film rolls and files.
+
+  See 'photolib help history <subcommand>' for detailed help.
+```
+
+### `photolib history list`
+
+```
+OVERVIEW: Imports, newest first.
+
+USAGE: photolib history list [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --limit <limit>         How many; 0 lists all. (default: 20)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib history show`
+
+```
+OVERVIEW: One import: its folders, film rolls and files.
+
+USAGE: photolib history show <session> [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <session>               The import's id, or the start of it.
+
+OPTIONS:
+  --limit <limit>         Files to list at most; 0 lists all. (default: 200)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib backups`
+
+```
+OVERVIEW: Import backups that are waiting for the backup drive.
+
+When the backup drive isn't connected during an import, its copies wait, and run as soon as the
+drive is back. `mirrors` is the archive's own backup.
+
+USAGE: photolib backups <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  pending (default)       Files whose backup copy is still owed.
+  resume                  Make the owed backup copies now. The app does it on its own when the
+                          drive connects.
+
+  See 'photolib help backups <subcommand>' for detailed help.
+```
+
+### `photolib backups pending`
+
+```
+OVERVIEW: Files whose backup copy is still owed.
+
+USAGE: photolib backups pending [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --limit <limit>         Files to list at most; 0 lists all. (default: 100)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib backups resume`
+
+```
+OVERVIEW: Make the owed backup copies now. The app does it on its own when the drive connects.
+
+USAGE: photolib backups resume [--no-wait] [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors`
+
+```
+OVERVIEW: The archive's backup: folders kept copied into others, one way, never deleting.
+
+A mirror copies what's missing at the destination and verifies every copy. It never deletes, and
+never replaces a file at the destination — unless it's set to replace-with-newer, which is for a
+Lightroom catalog, never for photos. Mirrors run one at a time, on the schedule, when a drive
+connects, after an import, or when asked; never while something's importing. A mirror with no
+successful run in 48 hours is stale.
+
+A MIRROR is named by its name, its id, or the start of its id (4 characters at least).
+
+USAGE: photolib mirrors <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  list (default)          Every mirror: where from and to, and how it stands.
+  show                    One mirror: its settings, its latest run, and its latest compare since
+                          the app started.
+  run                     Compare and copy: one mirror (even one switched off), or every enabled
+                          one.
+  check                   Compare only, copying nothing: what's missing at the destination, and
+                          what differs.
+  cancel                  Stop a mirror, or the whole backup, after the file in flight. What's
+                          copied stays.
+  history                 Past runs and compares, newest first.
+  add                     Add a mirror, from a preset or from scratch, or the app's suggestions.
+  edit                    Change a mirror. Only what's given changes.
+  enable                  Switch a mirror on: it runs on the schedule again.
+  disable                 Switch a mirror off: it runs only when asked.
+  remove                  Take a mirror off the list. Nothing on either drive changes.
+
+  See 'photolib help mirrors <subcommand>' for detailed help.
+```
+
+### `photolib mirrors list`
+
+```
+OVERVIEW: Every mirror: where from and to, and how it stands.
+
+USAGE: photolib mirrors list [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors show`
+
+```
+OVERVIEW: One mirror: its settings, its latest run, and its latest compare since the app started.
+
+USAGE: photolib mirrors show <mirror> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors run`
+
+```
+OVERVIEW: Compare and copy: one mirror (even one switched off), or every enabled one.
+
+Waits its turn behind a running mirror or an import. A mirror that waits for an app (Lightroom
+Classic for its catalog) is skipped while it's open. Exit status 2 if a run failed, was skipped, or
+found conflicts.
+
+USAGE: photolib mirrors run [<mirror>] [--no-wait] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror; every enabled one if left out.
+
+OPTIONS:
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors check`
+
+```
+OVERVIEW: Compare only, copying nothing: what's missing at the destination, and what differs.
+
+The health check: what's only on one drive.
+
+USAGE: photolib mirrors check [<mirror>] [--no-wait] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror; every enabled one if left out.
+
+OPTIONS:
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors cancel`
+
+```
+OVERVIEW: Stop a mirror, or the whole backup, after the file in flight. What's copied stays.
+
+USAGE: photolib mirrors cancel [<mirror>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror; everything running or waiting if left out.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors history`
+
+```
+OVERVIEW: Past runs and compares, newest first.
+
+USAGE: photolib mirrors history [<mirror>] [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror; every one if left out.
+
+OPTIONS:
+  --limit <limit>         How many; 0 lists all. (default: 20)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors add`
+
+```
+OVERVIEW: Add a mirror, from a preset or from scratch, or the app's suggestions.
+
+Both folders have to exist; nothing creates them. Presets:
+  photos              Every photo, never replaced.
+  year-folders        Only the source's 20* folders, like ~/Pictures/2026.
+  lightroom-catalog   A Lightroom catalog folder: replaced with newer, previews
+                      left out, paused while Lightroom Classic runs.
+
+    photolib mirrors add --suggested
+    photolib mirrors add --preset lightroom-catalog --source "/Volumes/Extreme SSD/Lightroom" \
+        --destination /Volumes/photography/lightroom_catalogue
+
+USAGE: photolib mirrors add <options>
+
+OPTIONS:
+  --suggested             Add the app's suggestions: the import folder into its backup, and
+                          ~/Pictures' year folders.
+  --preset <preset>       photos, year-folders or lightroom-catalog.
+  --name <name>           Its name.
+  --source <path>         The folder copied from.
+  --destination <path>    The folder copied into.
+  --include <pattern>     Copy only the source's own entries matching this, like 20*. Repeatable;
+                          replaces the list.
+  --clear-include         Copy all of the source's entries.
+  --exclude <pattern>     Leave out names matching this at any depth. Repeatable; replaces the list.
+  --add-exclude <pattern> Add a pattern to leave out. Repeatable.
+  --remove-exclude <pattern>
+                          Stop leaving out a pattern. Repeatable.
+  --changed <rule>        keep (never replace; photos) or replace-with-newer (a Lightroom catalog).
+  --pause-while-running <bundle-id>
+                          Don't run while this app runs, by bundle id. Repeatable; replaces the
+                          list.
+  --clear-pause-while-running
+                          Don't wait for any app.
+  --wait-while-present <pattern>
+                          Wait while a non-empty file like this is in the source folder.
+                          Repeatable; replaces the list.
+  --clear-wait-while-present
+                          Don't wait for any file.
+  --disabled              Add it switched off: it runs only when asked.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors edit`
+
+```
+OVERVIEW: Change a mirror. Only what's given changes.
+
+USAGE: photolib mirrors edit [<options>] <mirror>
+
+ARGUMENTS:
+  <mirror>                The mirror.
+
+OPTIONS:
+  --name <name>           Its name.
+  --source <path>         The folder copied from.
+  --destination <path>    The folder copied into.
+  --include <pattern>     Copy only the source's own entries matching this, like 20*. Repeatable;
+                          replaces the list.
+  --clear-include         Copy all of the source's entries.
+  --exclude <pattern>     Leave out names matching this at any depth. Repeatable; replaces the list.
+  --add-exclude <pattern> Add a pattern to leave out. Repeatable.
+  --remove-exclude <pattern>
+                          Stop leaving out a pattern. Repeatable.
+  --changed <rule>        keep (never replace; photos) or replace-with-newer (a Lightroom catalog).
+  --pause-while-running <bundle-id>
+                          Don't run while this app runs, by bundle id. Repeatable; replaces the
+                          list.
+  --clear-pause-while-running
+                          Don't wait for any app.
+  --wait-while-present <pattern>
+                          Wait while a non-empty file like this is in the source folder.
+                          Repeatable; replaces the list.
+  --clear-wait-while-present
+                          Don't wait for any file.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors enable`
+
+```
+OVERVIEW: Switch a mirror on: it runs on the schedule again.
+
+USAGE: photolib mirrors enable <mirror> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors disable`
+
+```
+OVERVIEW: Switch a mirror off: it runs only when asked.
+
+USAGE: photolib mirrors disable <mirror> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib mirrors remove`
+
+```
+OVERVIEW: Take a mirror off the list. Nothing on either drive changes.
+
+USAGE: photolib mirrors remove <mirror> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <mirror>                The mirror.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib locations`
+
+```
+OVERVIEW: Folders to browse: the import folder, its backup, and folders added.
+
+Read-only: browsing never creates, renames, moves or deletes anything. `photolib ls` reads them.
+
+USAGE: photolib locations <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  list (default)          Every location, and whether its drive is there.
+  add                     Add a folder to Locations.
+  remove                  Take a folder off Locations. The folder itself is untouched.
+
+  See 'photolib help locations <subcommand>' for detailed help.
+```
+
+### `photolib locations list`
+
+```
+OVERVIEW: Every location, and whether its drive is there.
+
+USAGE: photolib locations list [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib locations add`
+
+```
+OVERVIEW: Add a folder to Locations.
+
+USAGE: photolib locations add <path> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <path>                  The folder.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib locations remove`
+
+```
+OVERVIEW: Take a folder off Locations. The folder itself is untouched.
+
+USAGE: photolib locations remove <path> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <path>                  The folder.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib ls`
+
+```
+OVERVIEW: The photos and videos in a folder, a RAW and its JPEG as one shot.
+
+Skips what the app skips: hidden files, exFAT's ._ files, @eaDir, #recycle. Sidecars and other
+files are counted, not listed. --recursive reads every folder beneath it too: over a network share
+that's a few hundred files a second.
+
+USAGE: photolib ls <path> [--recursive] [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <path>                  The folder.
+
+OPTIONS:
+  -r, --recursive         Every folder beneath it too.
+  --limit <limit>         Shots to list at most; 0 lists all. (default: 500)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib thumbnail`
+
+```
+OVERVIEW: Write a JPEG of a photo or video — a file, or an iCloud Photos asset — to look at.
+
+For an agent that wants to see a picture: prints the JPEG's path. A RAW's embedded preview is used
+when it's big enough, so it's quick. It never writes over a file, and never into the archive — the
+import and backup folders, mirrors, locations, open cards and folders. Without --output, it's a new
+file in the temporary folder.
+
+    photolib thumbnail /Volumes/Extreme\ SSD/pictures/2026/09/25/DSCF1234.RAF
+    photolib thumbnail 7C9D…/L0/001 --size 1600
+
+USAGE: photolib thumbnail <file-or-id> [--size <size>] [--output <path>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <file-or-id>            A photo or video's path, or an iCloud Photos asset id.
+
+OPTIONS:
+  --size <size>           The long side, in pixels. (default: 1024)
+  -o, --output <path>     Where to write it. Must not exist yet.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos`
+
+```
+OVERVIEW: iCloud Photos: find photos, change their details, import originals, remove what's
+archived.
+
+The Photos library on this Mac; with iCloud Photos on, that's the whole iCloud library. Hidden
+photos and shared albums are left out, as in the app.
+
+An asset is named by its local identifier (7C9D…/L0/001), which `photos list` prints. Every command
+takes the same filters — ids, --from/--to/--day, --media, --archive, --favorites, --name — and acts
+on what they match. `edit` needs ids, dates, --name or --limit: a kind of asset alone (--media,
+--favorites) would reach the whole library on every device. `import`, `check-removal` and `remove`
+can go by --archive alone, but not by nothing.
+
+The originals are never touched. `photos edit` changes only details — caption, keywords, rating,
+favourite, date, location — which Photos syncs to every device. `photos remove` opens the app's
+confirmation sheet; nothing is removed until you click Remove there.
+
+Photo Librarian needs access to Photos: `photolib open photos` asks, once.
+
+USAGE: photolib photos <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  status                  Access, how many photos and videos, how many are in the archive, and the
+                          import running.
+  list                    Assets matching the filters, newest first: id, name, date, and what the
+                          archive holds.
+  show                    Assets' details: caption, keywords, rating, date, place, originals, and
+                          where the archive's copies are.
+  edit                    Change details — caption, keywords, rating, favourite, date, location.
+                          Never the photo itself.
+  import                  Copy originals into the import folder, filed by the day each was taken,
+                          and back them up.
+  check-removal           Which assets are safe to remove from iCloud Photos, and why the rest
+                          aren't. Removes nothing.
+  remove                  Remove archived photos from iCloud Photos — after you confirm in the
+                          app's window.
+
+  See 'photolib help photos <subcommand>' for detailed help.
+```
+
+### `photolib photos status`
+
+```
+OVERVIEW: Access, how many photos and videos, how many are in the archive, and the import running.
+
+USAGE: photolib photos status [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos list`
+
+```
+OVERVIEW: Assets matching the filters, newest first: id, name, date, and what the archive holds.
+
+Lists 100 unless --limit says otherwise; `total` counts every match. Each asset's archive status:
+notImported, partial (the photo but not its Live Photo movie, say), imported (no backup),
+waitingForBackup, or onBothDrives.
+
+    photolib photos list --day 2025-08-04
+    photolib photos list --not-imported --oldest-first --limit 20 --json
+
+USAGE: photolib photos list [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup or withoutBackup.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos show`
+
+```
+OVERVIEW: Assets' details: caption, keywords, rating, date, place, originals, and where the
+archive's copies are.
+
+Without ids, the first 20 that match.
+
+USAGE: photolib photos show [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup or withoutBackup.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos edit`
+
+```
+OVERVIEW: Change details — caption, keywords, rating, favourite, date, location. Never the photo
+itself.
+
+Photos keeps details in its own database and syncs them to every device. The result has every
+asset's details before and after: to put a change back, set the old values. Caption, keywords and
+rating need macOS 27. An exact --date is for one asset; --shift moves several by the same amount,
+keeping their spacing, like Photos' Adjust Date and Time.
+
+    photolib photos edit 7C9D…/L0/001 --rating 4 --add-keyword Lisbon
+    photolib photos edit --day 2025-08-04 --shift -1h
+    photolib photos edit --day 2025-08-04 --location 38.7223,-9.1393
+
+USAGE: photolib photos edit [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup or withoutBackup.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --caption <caption>     The caption; "" clears it.
+  --add-keyword <keyword> Add a keyword. Repeatable.
+  --remove-keyword <keyword>
+                          Remove a keyword. Repeatable.
+  --rating <rating>       0 (none) to 5.
+  --favorite/--no-favorite
+                          Favourite, or not.
+  --date <date>           An exact date and time: 2025-08-04 21:14, or ISO 8601. One asset only.
+  --shift <duration>      Move dates by this much: +1h, -30m, +2d3h, -3600.
+  --location <lat,lon>    Set the place.
+  --clear-location        Remove the place.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos import`
+
+```
+OVERVIEW: Copy originals into the import folder, filed by the day each was taken, and back them up.
+
+Originals only: the photo or video, and — with copy-live-photo-movies on — a Live Photo's movie. Of
+a RAW pair, only the RAW with copy-raw-only on. Downloads from iCloud what's only there. What's
+imported already is skipped; what's imported without a backup is backed up once there's a backup
+folder.
+
+    photolib photos import --not-imported --from 2025-08-01 --to 2025-08-31
+    photolib photos import 7C9D…/L0/001 8A1B…/L0/001
+
+USAGE: photolib photos import [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup or withoutBackup.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos check-removal`
+
+```
+OVERVIEW: Which assets are safe to remove from iCloud Photos, and why the rest aren't. Removes
+nothing.
+
+Looks at both drives now. Safe means every copy made of it is verified on both drives, there at its
+size, and the size Photos has for it. leftOut means safe but for a part left out on purpose — a
+Live Photo's movie, a RAW pair's HEIC — which removing it would lose.
+
+    photolib photos check-removal --archive onBothDrives --to 2025-12-31
+
+USAGE: photolib photos check-removal [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup or withoutBackup.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos remove`
+
+```
+OVERVIEW: Remove archived photos from iCloud Photos — after you confirm in the app's window.
+
+Checks both drives, then opens Photo Librarian's removal sheet and waits. Nothing is removed unless
+you click Remove there; the drives are checked once more when you do. Removed photos go to Recently
+Deleted on every device for 30 days.
+
+Exit status 0 when removed, 4 when cancelled in the window, 2 when nothing matched is safe to
+remove. An agent can't confirm it: it says what it asked for, and you decide.
+
+USAGE: photolib photos remove [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup or withoutBackup.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --no-wait               Return the job at once instead of waiting for you to decide.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib settings`
+
+```
+OVERVIEW: Where imports go, the backup, templates, schedules and switches.
+
+Settings:
+  import-folder                 Where imports go. Has to exist: nothing creates it.
+  backup-enabled                Copy each import to the backup folder too.
+  backup-folder                 Where each import's second copy goes, same layout.
+  camera-template               Empty means {yyyy}/{MM}/{dd}.
+  film-template                 Empty means film/{yyyy}/{roll}.
+  open-on-card-insert           Open the window when a card goes in.
+  stack-pairs                   A RAW and its JPEG as one tile.
+  show-photos-in-subfolders     Locations show photos in every folder beneath.
+  copy-live-photo-movies        iCloud Photos imports copy a Live Photo's movie.
+  copy-raw-only                 iCloud Photos imports copy only a RAW pair's RAW.
+  backup-schedule               hourly, every6Hours, daily or manual.
+  back-up-when-drive-connects   Run the mirrors when their drive connects.
+  back-up-after-import          Run the mirrors after an import.
+  notify-backup-problems        Notify when a backup fails or goes stale.
+  open-at-login                 Start in the menu bar at login.
+  locations, library-path       Read-only here.
+
+Template tokens: {yyyy} year · {yy} short year · {MM} month · {dd} day · {camera} camera model ·
+{roll} film roll.
+
+USAGE: photolib settings <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  list (default)          Every setting, its value and what it does.
+  get                     One setting's value.
+  set                     Change a setting, as Settings in the app does.
+
+  See 'photolib help settings <subcommand>' for detailed help.
+```
+
+### `photolib settings list`
+
+```
+OVERVIEW: Every setting, its value and what it does.
+
+USAGE: photolib settings list [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib settings get`
+
+```
+OVERVIEW: One setting's value.
+
+USAGE: photolib settings get <key> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <key>                   The setting.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib settings set`
+
+```
+OVERVIEW: Change a setting, as Settings in the app does.
+
+Switches take true or false. A folder has to be there now. An empty value ("") unsets a folder, or
+puts a template back to its default.
+
+USAGE: photolib settings set <key> <value> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <key>                   The setting.
+  <value>                 Its new value.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib jobs`
+
+```
+OVERVIEW: Long-running work started from photolib: list, follow, cancel.
+
+An import, a mirror run, an iCloud Photos import or a removal is a job. It runs in the app, so it
+carries on if photolib is stopped or times out. Jobs are numbered j1, j2, … from the app's launch,
+and kept until it quits.
+
+USAGE: photolib jobs <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  list (default)          Jobs since the app started, newest last.
+  show                    A job's state, progress and result.
+  cancel                  Stop a job after the file in flight. What's already copied stays,
+                          verified.
+
+  See 'photolib help jobs <subcommand>' for detailed help.
+```
+
+### `photolib jobs list`
+
+```
+OVERVIEW: Jobs since the app started, newest last.
+
+USAGE: photolib jobs list [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib jobs show`
+
+```
+OVERVIEW: A job's state, progress and result.
+
+With --wait, follows it to the end first. A finished job's `result` is what the command that
+started it would have printed with --json.
+
+USAGE: photolib jobs show <job> [--wait] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <job>                   The job: j3, or 3.
+
+OPTIONS:
+  --wait                  Wait for it to end, showing progress.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib jobs cancel`
+
+```
+OVERVIEW: Stop a job after the file in flight. What's already copied stays, verified.
+
+USAGE: photolib jobs cancel <job> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <job>                   The job: j3, or 3.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib reference`
+
+```
+OVERVIEW: Print the full manual as Markdown: concepts, every command, JSON, exit codes, examples.
+
+docs/CLI.md in the repository is this output.
+
+USAGE: photolib reference
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+## JSON results
+
+What each command prints with `--json`. Only the main fields are listed; every type
+is in `PhotoLibrarianCore/Sources/PhotoLibrarianCore/CommandTypes.swift`, with a
+comment on each field.
+
+- `status` → `{app, importFolder, backupFolder, pendingBackups, importing, backingUp,
+  sources: [Source], backup, photos, jobs}`. `app.writesToPhotos` and `app.mirrorsCopy`
+  are false in a development build that only pretends. A root is `{path, drive, online,
+  enabled}`.
+- **Source** (`sources`, inside `plan`) → `{id (its path), name, kind: card|folder,
+  phase: scanning|ready|importing|finished|failed, profile: camera|film, items, files,
+  bytes, notImported, conflicts, rolls?, safety?, progress?}`. `safety` is `{state:
+  safeToFormat|waitingForBackup|notImported|noBackup, files, message}`.
+- `plan` → `{source, importFolder, backupFolder, folders: [{folder, items, bytes,
+  statuses}], items: [{id, name, status, captured, capturedFrom, day, folder, roll?,
+  camera?, bytes, files: [{name, kind, size, path, primaryPath, primaryExisting,
+  backupPath?, backupExisting?}]}], matched, truncated}`. `primaryExisting` is
+  `absent`, `sameSize` or `different`.
+- `import` → `{source, dryRun, items, files, bytes, folders, planned? (dry run),
+  report?, safety?}`. A **report** is `{session, copied, alreadyThere, backedUp,
+  alreadyBackedUp, backupPending, bytesCopied, failures: [{file, id, message}],
+  cancelled, folders}`.
+- `history` → `[{id, startedAt, finishedAt, source, origin, profile, importFolder,
+  backupFolder, files, bytes, pendingBackups, rolls}]`; `history show` adds `folders`,
+  `rolls` and `files: [{name, size, sha256, captured, camera, primaryPath,
+  primaryVerifiedAt, backupPath, backupVerifiedAt}]`.
+- `backups pending` → `{count, backupFolderOnline, files, truncated}`; `backups resume`
+  → a report.
+- **Mirror** (`mirrors`, `mirrors show`) → `{id, name, source, destination, include,
+  exclude, changed: keep|replaceWithNewer, pausedWhileRunning, waitWhilePresent,
+  enabled, sourceOnline, destinationOnline, state: idle|queued|checking|copying,
+  blockedReason, stale, lastSuccess, latestRun, lastCompare}`. `lastCompare` is
+  `{checkedAt, sourceFiles, inSync, missing, changed, conflicts, bytesToCopy,
+  unreadable, missingSample, conflictSample}`.
+- `mirrors run|check` → `{runs: [Run], dryRun, compares: {mirrorId: lastCompare}}`. A
+  **Run** (also `mirrors history`) is `{mirrorId, mirrorName, startedAt, finishedAt,
+  outcome: ok|checked|failed|skipped|cancelled|running, note, sourceFiles, inSync,
+  missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
+- `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
+- `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
+  raw|image|video, size, modified}]}], otherFiles, foldersRead, unreadable, truncated}`.
+- `thumbnail` → `{path, width, height}`.
+- `settings` → `[{key, value, type, choices?, description, writable}]`.
+- `photos list` → `{total, assets: [Asset]}`. An **Asset** is `{id, filename, created,
+  media: photo|video, subtypes, favorite, width, height, duration?, archive: {status:
+  notImported|partial|imported|waitingForBackup|onBothDrives, kinds, backedUp,
+  removedAt?}}`.
+- `photos show` → `[{asset, details: {id, caption, keywords, rating, favorite, date,
+  location?: {latitude, longitude}, editable}, originals: [{kind, filename, size,
+  isRaw}], edited, archived: [{kind, file}]}]`.
+- `photos edit` → `{dryRun, changed, notEditable, before: [details], after: [details]}`.
+- `photos import` → `{matched, importable, report?}`.
+- `photos check-removal` → `{safe: [{id, name}], leftOut: [{id, name, parts}],
+  skipped: [{id, name, reason, verdict}], edited}`.
+- `photos remove` → `{outcome: removed|dryRun|nothingSafe, removed, review, message}`;
+  cancelled in the window is exit 4 with error code `cancelled`.
+- **Job** (`jobs`, `--no-wait`) → `{id, kind, title, state:
+  running|finished|failed|cancelled, startedAt, finishedAt, progress?, result?,
+  error?}`. A finished job's `result` is what its command prints with `--json`.
+- Progress is `{stage, done, total, bytesDone?, byteCount?, current?, message?}`.

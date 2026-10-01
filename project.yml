@@ -25,6 +25,14 @@ targets:
       - path: PhotoLibrarian
     dependencies:
       - package: PhotoLibrarianCore
+        product: PhotoLibrarianCore
+      # The command line, in Contents/Helpers: it talks to the app it ships in.
+      - target: photolib
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     info:
       path: PhotoLibrarian/Info.plist
       properties:
@@ -46,3 +54,19 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.ardennl.PhotoLibrarian
         ENABLE_HARDENED_RUNTIME: YES
     scheme: {}
+  # `photolib`, the command line (PhotoLibrarianCore/Sources/PhotolibCLI). It asks the
+  # running app to do things over a Unix socket; see docs/CLI.md.
+  photolib:
+    type: tool
+    platform: macOS
+    sources:
+      - path: PhotoLibrarianCore/Sources/photolib
+    dependencies:
+      - package: PhotoLibrarianCore
+        product: PhotolibCLI
+    settings:
+      base:
+        PRODUCT_NAME: photolib
+        PRODUCT_BUNDLE_IDENTIFIER: com.ardennl.PhotoLibrarian.photolib
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES

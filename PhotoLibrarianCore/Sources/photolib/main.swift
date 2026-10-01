@@ -1,0 +1,3 @@
+import PhotolibCLI
+
+Photolib.main()

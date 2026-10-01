@@ -88,6 +88,8 @@ final class ImportModel: Identifiable {
     private(set) var ejectError: String?
 
     @ObservationIgnored private var scanned: [CardItem] = []
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var planTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var replanTask: Task<Void, Never>?
     private let settings: ImportSettings
@@ -190,7 +192,7 @@ final class ImportModel: Identifiable {
 
     func load() {
         phase = .scanning
-        Task {
+        loadTask = Task {
             do {
                 scanned = try await CardScanner.scan(source.url)
                 rolls = FilmRoll.rolls(in: scanned)
@@ -211,7 +213,7 @@ final class ImportModel: Identifiable {
     func replan() {
         guard phase == .ready || phase == .finished else { return }
         let reset = phase == .ready
-        Task { await plan(resetSelection: reset) }
+        planTask = Task { await plan(resetSelection: reset) }
     }
 
     private var filing: Filing {
@@ -314,6 +316,61 @@ final class ImportModel: Identifiable {
     }
 
     func cancelImport() { importTask?.cancel() }
+
+    // MARK: From the command line
+
+    /// Once the source has been read: ready, or failed.
+    func waitUntilRead() async {
+        await loadTask?.value
+    }
+
+    /// How the source would be filed.
+    struct Preview {
+        let profile: ImportProfile
+        let rolls: [FilmRoll]
+        let items: [PlannedItem]
+    }
+
+    /// The source filed as `profile`, with `edit` made to a copy of its rolls, planned
+    /// against what the drives hold now. Nothing here changes: the window, its profile, its
+    /// rolls and what's picked stay as they are.
+    func preview(profile: ImportProfile?, rolls edit: (inout [FilmRoll]) throws -> Void) async throws -> Preview {
+        let profile = profile ?? self.profile
+        var rolls = self.rolls
+        try edit(&rolls)
+        guard let primary = settings.primary(for: profile) else { return Preview(profile: profile, rolls: rolls, items: []) }
+        let filing: Filing = profile == .film
+            ? .byRoll(Dictionary(uniqueKeysWithValues: rolls.map { ($0.id, $0) }))
+            : .byCaptureDate
+        let items = await ImportPlanner.plan(scanned, primary: primary, backup: settings.backup(for: profile), filing: filing)
+        return Preview(profile: profile, rolls: rolls, items: items)
+    }
+
+    /// Files the source the way `preview` worked out, to import it: what the window shows
+    /// from then on.
+    func prepare(_ preview: Preview) async {
+        if phase == .finished { dismissReport() }
+        guard phase == .ready else { return }
+        replanTask?.cancel()
+        if preview.profile != profile {
+            profile = preview.profile
+            await planTask?.value
+        }
+        rolls = preview.rolls
+        await plan(resetSelection: false)
+    }
+
+    /// Imports `files` and returns the report once the import is done. Nil when it couldn't
+    /// start: something else is importing from here, or nothing was picked.
+    func importFiles(_ files: Set<URL>) async -> ImportReport? {
+        if phase == .finished { dismissReport() }
+        guard phase == .ready else { return nil }
+        selection = files
+        startImport()
+        guard phase == .importing else { return nil }
+        await importTask?.value
+        return report
+    }
 
     /// Backups that waited for their drive have run. The result on screen should now say
     /// so — including, if it's true, that the card is safe to format.

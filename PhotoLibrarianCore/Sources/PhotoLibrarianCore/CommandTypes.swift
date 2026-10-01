@@ -1,0 +1,1420 @@
+import Foundation
+
+// The parameters each `photolib` method takes and the results it returns. Results are the
+// command line's `--json` output, so field names are part of its interface: `docs/CLI.md`
+// describes them. Paths are absolute, sizes are bytes, instants are ISO 8601, and a day is
+// `yyyy-MM-dd`.
+
+// MARK: - Jobs
+
+/// Something that takes a while — an import, a mirror run, a removal waiting for the
+/// user — kept by the app while it runs, and for a while after.
+public struct JobInfo: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        case running
+        case finished
+        case failed
+        case cancelled
+    }
+
+    /// `j1`, `j2`, … counted from the app's launch.
+    public var id: String
+    /// `import`, `photos.import`, `photos.remove`, `mirrors.run`, `mirrors.check`,
+    /// `backups.resume`.
+    public var kind: String
+    public var title: String
+    public var state: State
+    public var startedAt: Date
+    public var finishedAt: Date?
+    public var progress: JobProgress?
+    /// What the command that started it prints, once it's finished.
+    public var result: JSONValue?
+    public var error: CommandError?
+
+    public init(
+        id: String, kind: String, title: String, state: State, startedAt: Date, finishedAt: Date? = nil,
+        progress: JobProgress? = nil, result: JSONValue? = nil, error: CommandError? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.state = state
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.progress = progress
+        self.result = result
+        self.error = error
+    }
+}
+
+public struct JobRef: Codable, Sendable, Hashable {
+    public var job: String
+
+    public init(job: String) {
+        self.job = job
+    }
+}
+
+/// A plain answer: "Ejected FUJI_X".
+public struct MessageResult: Codable, Sendable, Hashable {
+    public var message: String
+
+    public init(_ message: String) {
+        self.message = message
+    }
+}
+
+// MARK: - Status
+
+public struct AppInfo: Codable, Sendable, Hashable {
+    public var version: String
+    public var build: String
+    /// A development build: it writes to Photos and runs mirrors only when launched to.
+    public var isDevelopmentBuild: Bool
+    public var pid: Int32
+    public var socketPath: String
+    /// The import history's database.
+    public var libraryPath: String
+    /// Whether edits and removals reach the Photos library. False in a development build
+    /// without `-debugAllowPhotoEdits YES`: they're logged as dry runs.
+    public var writesToPhotos: Bool
+    /// Whether mirrors copy. False in a development build without `-mirrorsFile`: a run only
+    /// compares.
+    public var mirrorsCopy: Bool
+
+    public init(
+        version: String, build: String, isDevelopmentBuild: Bool, pid: Int32, socketPath: String,
+        libraryPath: String, writesToPhotos: Bool, mirrorsCopy: Bool
+    ) {
+        self.version = version
+        self.build = build
+        self.isDevelopmentBuild = isDevelopmentBuild
+        self.pid = pid
+        self.socketPath = socketPath
+        self.libraryPath = libraryPath
+        self.writesToPhotos = writesToPhotos
+        self.mirrorsCopy = mirrorsCopy
+    }
+}
+
+/// An import root: where it is, and whether it's there.
+public struct RootInfo: Codable, Sendable, Hashable {
+    public var path: String
+    /// `Extreme SSD`, `photography`, `This Mac`.
+    public var drive: String
+    public var online: Bool
+    /// For the backup: whether imports make a second copy at all.
+    public var enabled: Bool
+
+    public init(path: String, drive: String, online: Bool, enabled: Bool = true) {
+        self.path = path
+        self.drive = drive
+        self.online = online
+        self.enabled = enabled
+    }
+}
+
+public struct BackupActivityInfo: Codable, Sendable, Hashable {
+    /// `idle`, `checking` or `copying`.
+    public var activity: String
+    /// The mirror it's on.
+    public var mirror: String?
+    public var progress: JobProgress?
+    /// Mirrors waiting their turn, by name.
+    public var queued: [String]
+    /// Enabled mirrors that are stale, failed last time, or have conflicts.
+    public var problems: Int
+
+    public init(activity: String, mirror: String?, progress: JobProgress?, queued: [String], problems: Int) {
+        self.activity = activity
+        self.mirror = mirror
+        self.progress = progress
+        self.queued = queued
+        self.problems = problems
+    }
+}
+
+public struct StatusResult: Codable, Sendable, Hashable {
+    public var app: AppInfo
+    public var importFolder: RootInfo?
+    public var backupFolder: RootInfo?
+    /// Copies waiting for the backup drive.
+    public var pendingBackups: Int
+    public var importing: Bool
+    public var backingUp: Bool
+    /// Cards, and folders opened for import.
+    public var sources: [SourceInfo]
+    public var backup: BackupActivityInfo
+    public var photos: PhotosActivityInfo
+    /// Jobs still running.
+    public var jobs: [JobInfo]
+
+    public init(
+        app: AppInfo, importFolder: RootInfo?, backupFolder: RootInfo?, pendingBackups: Int, importing: Bool,
+        backingUp: Bool, sources: [SourceInfo], backup: BackupActivityInfo, photos: PhotosActivityInfo, jobs: [JobInfo]
+    ) {
+        self.app = app
+        self.importFolder = importFolder
+        self.backupFolder = backupFolder
+        self.pendingBackups = pendingBackups
+        self.importing = importing
+        self.backingUp = backingUp
+        self.sources = sources
+        self.backup = backup
+        self.photos = photos
+        self.jobs = jobs
+    }
+}
+
+/// Shows a place in the app's window: `photos`, `backup`, `history`, `settings`, or a
+/// folder (`path`) — a source if it's open, a location if it's in one.
+public struct OpenParams: Codable, Sendable, Hashable {
+    public var place: String?
+    public var path: String?
+
+    public init(place: String?, path: String?) {
+        self.place = place
+        self.path = path
+    }
+}
+
+// MARK: - Sources: cards and folders
+
+/// A card by its volume name or path, or a folder by its path.
+public struct SourceRef: Codable, Sendable, Hashable {
+    public var source: String
+
+    public init(source: String) {
+        self.source = source
+    }
+}
+
+/// Whether a card can be formatted without losing anything.
+public struct SafetyInfo: Codable, Sendable, Hashable {
+    /// `safeToFormat`, `waitingForBackup`, `notImported` or `noBackup`.
+    public var state: String
+    /// Files that keep it from being safe.
+    public var files: Int
+    public var message: String
+
+    public init(_ safety: CardSafety) {
+        switch safety {
+        case .safeToFormat:
+            state = "safeToFormat"
+            files = 0
+            message = "Everything on the card is on both drives. It's safe to format in the camera."
+        case .waitingForBackup(let count):
+            state = "waitingForBackup"
+            files = count
+            message = "\(count) \(count == 1 ? "file is" : "files are") only on one drive so far; the backup waits for its drive."
+        case .notImported(let count):
+            state = "notImported"
+            files = count
+            message = "\(count) \(count == 1 ? "file isn't" : "files aren't") imported. Don't format the card."
+        case .noBackup:
+            state = "noBackup"
+            files = 0
+            message = "Everything is imported, but no backup is set up: the card is the only second copy."
+        }
+    }
+}
+
+/// A film roll: one source folder of scans.
+public struct RollInfo: Codable, Sendable, Hashable {
+    /// The roll's source folder: what `--roll` takes, besides the name.
+    public var id: String
+    public var name: String
+    public var developed: String
+    public var camera: String?
+    public var stock: String?
+    public var shotFrom: String?
+    public var shotTo: String?
+    public var frames: Int
+    /// Where it goes, under both roots: `film/2026/Roll8264 G200 2343`.
+    public var folder: String?
+
+    public init(_ roll: FilmRoll, frames: Int, folder: String?) {
+        id = roll.id
+        name = roll.name
+        developed = roll.developed.description
+        camera = roll.camera
+        stock = roll.stock
+        shotFrom = roll.shotFrom?.description
+        shotTo = roll.shotTo?.description
+        self.frames = frames
+        self.folder = folder
+    }
+}
+
+/// A card or folder open for import.
+public struct SourceInfo: Codable, Sendable, Hashable {
+    /// Its path: what every command that takes a source accepts, besides a card's name.
+    public var id: String
+    public var name: String
+    /// `card` or `folder`.
+    public var kind: String
+    /// `scanning`, `ready`, `importing`, `finished` or `failed`.
+    public var phase: String
+    public var error: String?
+    /// `camera` or `film`.
+    public var profile: String
+    /// Shots: a RAW+JPEG pair is one.
+    public var items: Int
+    public var files: Int
+    public var bytes: Int64
+    /// Shots not imported yet: what an import picks by default.
+    public var notImported: Int
+    /// Shots with a name clash at a destination: never imported over.
+    public var conflicts: Int
+    public var rolls: [RollInfo]?
+    /// Cards only.
+    public var safety: SafetyInfo?
+    public var progress: JobProgress?
+
+    public init(
+        id: String, name: String, kind: String, phase: String, error: String?, profile: String, items: Int,
+        files: Int, bytes: Int64, notImported: Int, conflicts: Int, rolls: [RollInfo]?, safety: SafetyInfo?,
+        progress: JobProgress?
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.phase = phase
+        self.error = error
+        self.profile = profile
+        self.items = items
+        self.files = files
+        self.bytes = bytes
+        self.notImported = notImported
+        self.conflicts = conflicts
+        self.rolls = rolls
+        self.safety = safety
+        self.progress = progress
+    }
+}
+
+/// Changes to a film roll before it's imported. `roll` names one by name or folder;
+/// without it, the change is to every roll.
+public struct RollEdit: Codable, Sendable, Hashable {
+    public var roll: String?
+    public var name: String?
+    public var developed: String?
+    public var camera: String?
+    public var stock: String?
+    public var shotFrom: String?
+    public var shotTo: String?
+
+    public init(
+        roll: String? = nil, name: String? = nil, developed: String? = nil, camera: String? = nil,
+        stock: String? = nil, shotFrom: String? = nil, shotTo: String? = nil
+    ) {
+        self.roll = roll
+        self.name = name
+        self.developed = developed
+        self.camera = camera
+        self.stock = stock
+        self.shotFrom = shotFrom
+        self.shotTo = shotTo
+    }
+
+    public var isEmpty: Bool {
+        [name, developed, camera, stock, shotFrom, shotTo].allSatisfy { $0 == nil }
+    }
+}
+
+/// Which shots an import takes, or a plan lists.
+public struct SelectionSpec: Codable, Sendable, Hashable {
+    /// `new`: what isn't imported yet, the way the app picks when a card is read. `all`:
+    /// everything, including what's there already — those are verified, not copied again.
+    public var mode: String
+    /// Only shots taken on these days (`yyyy-MM-dd`).
+    public var days: [String]
+    /// Only these rolls, by name or folder.
+    public var rolls: [String]
+    /// Only these shots or files, by name: `DSCF1234` takes a pair, `DSCF1234.RAF` its RAW.
+    public var files: [String]
+    /// Only shots with these statuses: `new`, `partial`, `imported`, `archived`, `conflict`.
+    public var statuses: [String]
+
+    public init(mode: String = "new", days: [String] = [], rolls: [String] = [], files: [String] = [], statuses: [String] = []) {
+        self.mode = mode
+        self.days = days
+        self.rolls = rolls
+        self.files = files
+        self.statuses = statuses
+    }
+}
+
+public struct PlanParams: Codable, Sendable, Hashable {
+    public var source: String
+    /// `camera` or `film`; the app's suggestion when nil.
+    public var profile: String?
+    public var rolls: [RollEdit]
+    public var filter: SelectionSpec
+    public var limit: Int?
+
+    public init(source: String, profile: String?, rolls: [RollEdit], filter: SelectionSpec, limit: Int?) {
+        self.source = source
+        self.profile = profile
+        self.rolls = rolls
+        self.filter = filter
+        self.limit = limit
+    }
+}
+
+public struct PlannedFileInfo: Codable, Sendable, Hashable {
+    public var name: String
+    /// `raw`, `image` or `video`.
+    public var kind: String
+    public var size: Int64
+    public var path: String
+    public var primaryPath: String
+    /// `absent`, `sameSize` (there already) or `different` (a name clash: left alone).
+    public var primaryExisting: String
+    public var backupPath: String?
+    public var backupExisting: String?
+
+    public init(_ file: PlannedFile) {
+        name = file.source.name
+        kind = file.source.kind.rawValue
+        size = file.source.size
+        path = file.source.url.path(percentEncoded: false)
+        primaryPath = file.primary.path(percentEncoded: false)
+        primaryExisting = file.primaryExisting.name
+        backupPath = file.backup?.path(percentEncoded: false)
+        backupExisting = file.backupExisting?.name
+    }
+}
+
+public struct PlannedItemInfo: Codable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+    /// `new`, `partial`, `imported`, `archived` (only on the backup) or `conflict`.
+    public var status: String
+    /// The camera's clock, with no time zone: `2026-09-25 14:03:07`.
+    public var captured: String
+    /// Where the date came from: `exif`, `movie` (a QuickTime creation date), `fileDate` or
+    /// `assigned` (a film roll's development day).
+    public var capturedFrom: String
+    public var day: String
+    /// Under both roots: `2026/09/25`.
+    public var folder: String
+    public var roll: String?
+    public var camera: String?
+    public var bytes: Int64
+    public var files: [PlannedFileInfo]
+
+    public init(_ item: PlannedItem, roll: String?) {
+        id = item.item.id
+        name = item.item.name
+        status = item.status.rawValue
+        captured = item.item.capture.isoText
+        capturedFrom = item.item.capture.source.rawValue
+        day = item.item.capture.dayKey.description
+        folder = item.folder
+        self.roll = roll
+        camera = item.item.metadata.cameraModel
+        bytes = item.item.totalSize
+        files = item.files.map(PlannedFileInfo.init)
+    }
+}
+
+/// A destination folder's share of a plan.
+public struct PlanFolderInfo: Codable, Sendable, Hashable {
+    public var folder: String
+    public var items: Int
+    public var bytes: Int64
+    /// Shots by status.
+    public var statuses: [String: Int]
+
+    public init(folder: String, items: Int, bytes: Int64, statuses: [String: Int]) {
+        self.folder = folder
+        self.items = items
+        self.bytes = bytes
+        self.statuses = statuses
+    }
+}
+
+public struct PlanResult: Codable, Sendable, Hashable {
+    public var source: SourceInfo
+    public var importFolder: String?
+    public var backupFolder: String?
+    public var folders: [PlanFolderInfo]
+    /// The shots matching the filter, up to `limit`.
+    public var items: [PlannedItemInfo]
+    /// How many matched, before the limit.
+    public var matched: Int
+    public var truncated: Bool
+
+    public init(
+        source: SourceInfo, importFolder: String?, backupFolder: String?, folders: [PlanFolderInfo],
+        items: [PlannedItemInfo], matched: Int, truncated: Bool
+    ) {
+        self.source = source
+        self.importFolder = importFolder
+        self.backupFolder = backupFolder
+        self.folders = folders
+        self.items = items
+        self.matched = matched
+        self.truncated = truncated
+    }
+}
+
+public struct ImportParams: Codable, Sendable, Hashable {
+    public var source: String
+    public var profile: String?
+    public var rolls: [RollEdit]
+    public var select: SelectionSpec
+    /// Work out what would be copied, and copy nothing.
+    public var dryRun: Bool
+
+    public init(source: String, profile: String?, rolls: [RollEdit], select: SelectionSpec, dryRun: Bool) {
+        self.source = source
+        self.profile = profile
+        self.rolls = rolls
+        self.select = select
+        self.dryRun = dryRun
+    }
+}
+
+public struct FailureInfo: Codable, Sendable, Hashable {
+    public var file: String
+    /// The file's path, or a Photos asset's id.
+    public var id: String
+    public var message: String
+
+    public init(_ failure: FileFailure) {
+        file = failure.fileName
+        id = failure.id
+        message = failure.message
+    }
+}
+
+public struct ImportReportInfo: Codable, Sendable, Hashable {
+    /// The import's record in the history.
+    public var session: String?
+    /// New, verified copies in the import folder.
+    public var copied: Int
+    /// There already, and verified identical.
+    public var alreadyThere: Int
+    public var backedUp: Int
+    public var alreadyBackedUp: Int
+    /// Backups waiting for the backup drive.
+    public var backupPending: Int
+    public var bytesCopied: Int64
+    public var failures: [FailureInfo]
+    public var cancelled: Bool
+    /// Folders in the import folder that received files.
+    public var folders: [String]
+
+    public init(_ report: ImportReport) {
+        session = report.sessionID
+        copied = report.copied
+        alreadyThere = report.alreadyThere
+        backedUp = report.backedUp
+        alreadyBackedUp = report.alreadyBackedUp
+        backupPending = report.backupPending
+        bytesCopied = report.bytesCopied
+        failures = report.failures.map(FailureInfo.init)
+        cancelled = report.cancelled
+        folders = report.folders.map { $0.path(percentEncoded: false) }
+    }
+}
+
+public struct ImportResult: Codable, Sendable, Hashable {
+    public var source: String
+    public var dryRun: Bool
+    /// Shots and files picked.
+    public var items: Int
+    public var files: Int
+    public var bytes: Int64
+    /// Where they go, under both roots.
+    public var folders: [String]
+    /// With `dryRun`, the shots it would import.
+    public var planned: [PlannedItemInfo]?
+    public var report: ImportReportInfo?
+    /// For a card, after the import.
+    public var safety: SafetyInfo?
+
+    public init(
+        source: String, dryRun: Bool, items: Int, files: Int, bytes: Int64, folders: [String],
+        planned: [PlannedItemInfo]?, report: ImportReportInfo?, safety: SafetyInfo?
+    ) {
+        self.source = source
+        self.dryRun = dryRun
+        self.items = items
+        self.files = files
+        self.bytes = bytes
+        self.folders = folders
+        self.planned = planned
+        self.report = report
+        self.safety = safety
+    }
+}
+
+// MARK: - History and backups owed
+
+public struct LimitParams: Codable, Sendable, Hashable {
+    public var limit: Int?
+
+    public init(limit: Int?) {
+        self.limit = limit
+    }
+}
+
+public struct SessionInfo: Codable, Sendable, Hashable {
+    public var id: String
+    public var startedAt: Date
+    public var finishedAt: Date?
+    public var source: String
+    /// `card`, `folder` or `photos`; nil for imports made before it was recorded.
+    public var origin: String?
+    public var profile: String
+    public var importFolder: String
+    public var backupFolder: String?
+    public var files: Int
+    public var bytes: Int64
+    public var pendingBackups: Int
+    public var rolls: [String]
+
+    public init(_ summary: SessionSummary) {
+        id = summary.session.id
+        startedAt = summary.session.startedAt
+        finishedAt = summary.session.finishedAt
+        source = summary.session.sourceName
+        origin = summary.session.origin?.rawValue
+        profile = summary.session.profile.rawValue
+        importFolder = summary.session.primaryRoot
+        backupFolder = summary.session.backupRoot
+        files = summary.fileCount
+        bytes = summary.byteCount
+        pendingBackups = summary.pendingBackups
+        rolls = summary.rollNames
+    }
+}
+
+public struct ImportedFileInfo: Codable, Sendable, Hashable {
+    public var name: String
+    public var size: Int64
+    /// SHA-256 of the file as it was read from the source.
+    public var sha256: String
+    public var captured: String?
+    public var camera: String?
+    public var primaryPath: String
+    public var primaryVerifiedAt: Date
+    /// Set with no `backupVerifiedAt`: the backup is still owed.
+    public var backupPath: String?
+    public var backupVerifiedAt: Date?
+    public var session: String
+
+    public init(_ file: ImportedFile) {
+        name = file.fileName
+        size = file.size
+        sha256 = file.sha256
+        captured = file.captureTime
+        camera = file.cameraModel
+        primaryPath = file.primaryPath
+        primaryVerifiedAt = file.primaryVerifiedAt
+        backupPath = file.backupPath
+        backupVerifiedAt = file.backupVerifiedAt
+        session = file.sessionId
+    }
+}
+
+public struct FilmRollRecordInfo: Codable, Sendable, Hashable {
+    public var name: String
+    public var developed: String
+    public var camera: String?
+    public var stock: String?
+    public var shotFrom: String?
+    public var shotTo: String?
+    public var folder: String
+
+    public init(_ roll: FilmRollRecord) {
+        name = roll.name
+        developed = roll.developed
+        camera = roll.camera
+        stock = roll.stock
+        shotFrom = roll.shotFrom
+        shotTo = roll.shotTo
+        folder = roll.folder
+    }
+}
+
+public struct SessionParams: Codable, Sendable, Hashable {
+    /// The session's id, or the start of it.
+    public var session: String
+    public var limit: Int?
+
+    public init(session: String, limit: Int?) {
+        self.session = session
+        self.limit = limit
+    }
+}
+
+public struct SessionDetail: Codable, Sendable, Hashable {
+    public var session: SessionInfo
+    public var folders: [String]
+    public var rolls: [FilmRollRecordInfo]
+    public var files: [ImportedFileInfo]
+    public var truncated: Bool
+
+    public init(session: SessionInfo, folders: [String], rolls: [FilmRollRecordInfo], files: [ImportedFileInfo], truncated: Bool) {
+        self.session = session
+        self.folders = folders
+        self.rolls = rolls
+        self.files = files
+        self.truncated = truncated
+    }
+}
+
+public struct PendingBackupsResult: Codable, Sendable, Hashable {
+    public var count: Int
+    public var backupFolderOnline: Bool
+    public var files: [ImportedFileInfo]
+    public var truncated: Bool
+
+    public init(count: Int, backupFolderOnline: Bool, files: [ImportedFileInfo], truncated: Bool) {
+        self.count = count
+        self.backupFolderOnline = backupFolderOnline
+        self.files = files
+        self.truncated = truncated
+    }
+}
+
+// MARK: - Mirrors
+
+/// A mirror by its id, the start of its id, or its name.
+public struct MirrorRef: Codable, Sendable, Hashable {
+    public var mirror: String
+
+    public init(mirror: String) {
+        self.mirror = mirror
+    }
+}
+
+public struct MirrorPlanInfo: Codable, Sendable, Hashable {
+    public var checkedAt: Date
+    public var sourceFiles: Int
+    public var sourceBytes: Int64
+    public var inSync: Int
+    /// Not at the destination yet.
+    public var missing: Int
+    /// Newer at the source, under "replace with newer".
+    public var changed: Int
+    /// Different at the destination, under "keep": reported, never replaced.
+    public var conflicts: Int
+    public var bytesToCopy: Int64
+    /// Folders it couldn't read, relative to the source.
+    public var unreadable: [String]
+    /// The first of what's missing, by relative path.
+    public var missingSample: [String]
+    public var conflictSample: [String]
+
+    public init(_ plan: MirrorPlan, sample: Int = 20) {
+        checkedAt = plan.checkedAt
+        sourceFiles = plan.sourceFileCount
+        sourceBytes = plan.sourceBytes
+        inSync = plan.inSync
+        missing = plan.missing.count
+        changed = plan.changed.count
+        conflicts = plan.conflicts.count
+        bytesToCopy = plan.bytesToCopy
+        unreadable = plan.unreadable
+        missingSample = plan.missing.prefix(sample).map(\.relativePath)
+        conflictSample = plan.conflicts.prefix(sample).map(\.source.relativePath)
+    }
+}
+
+public struct MirrorInfo: Codable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+    public var source: String
+    public var destination: String
+    public var include: [String]
+    public var exclude: [String]
+    /// `keep` or `replaceWithNewer`.
+    public var changed: String
+    public var pausedWhileRunning: [String]
+    public var waitWhilePresent: [String]
+    public var enabled: Bool
+    /// Nil until looked at.
+    public var sourceOnline: Bool?
+    public var destinationOnline: Bool?
+    /// `idle`, `queued`, `checking` or `copying`.
+    public var state: String
+    /// Why it isn't running when it otherwise would: "Lightroom Classic is open".
+    public var blockedReason: String?
+    /// No successful run in 48 hours.
+    public var stale: Bool
+    public var lastSuccess: Date?
+    public var latestRun: MirrorRun?
+    /// The latest compare since the app started.
+    public var lastCompare: MirrorPlanInfo?
+
+    public init(
+        _ mirror: Mirror, sourceOnline: Bool?, destinationOnline: Bool?, state: String, blockedReason: String?,
+        stale: Bool, lastSuccess: Date?, latestRun: MirrorRun?, lastCompare: MirrorPlanInfo?
+    ) {
+        id = mirror.id.uuidString
+        name = mirror.name
+        source = mirror.source
+        destination = mirror.destination
+        include = mirror.include
+        exclude = mirror.exclude
+        changed = mirror.changed.rawValue
+        pausedWhileRunning = mirror.pausedWhileRunning
+        waitWhilePresent = mirror.waitWhilePresent
+        enabled = mirror.isEnabled
+        self.sourceOnline = sourceOnline
+        self.destinationOnline = destinationOnline
+        self.state = state
+        self.blockedReason = blockedReason
+        self.stale = stale
+        self.lastSuccess = lastSuccess
+        self.latestRun = latestRun
+        self.lastCompare = lastCompare
+    }
+}
+
+/// A new mirror, or changes to one: only what's set changes.
+public struct MirrorSpec: Codable, Sendable, Hashable {
+    /// For a new one, start from `photos`, `yearFolders` or `lightroomCatalog`.
+    public var preset: String?
+    public var name: String?
+    public var source: String?
+    public var destination: String?
+    public var include: [String]?
+    public var exclude: [String]?
+    public var addExclude: [String]?
+    public var removeExclude: [String]?
+    public var changed: String?
+    public var pausedWhileRunning: [String]?
+    public var waitWhilePresent: [String]?
+    public var enabled: Bool?
+
+    public init(
+        preset: String? = nil, name: String? = nil, source: String? = nil, destination: String? = nil,
+        include: [String]? = nil, exclude: [String]? = nil, addExclude: [String]? = nil, removeExclude: [String]? = nil,
+        changed: String? = nil, pausedWhileRunning: [String]? = nil, waitWhilePresent: [String]? = nil, enabled: Bool? = nil
+    ) {
+        self.preset = preset
+        self.name = name
+        self.source = source
+        self.destination = destination
+        self.include = include
+        self.exclude = exclude
+        self.addExclude = addExclude
+        self.removeExclude = removeExclude
+        self.changed = changed
+        self.pausedWhileRunning = pausedWhileRunning
+        self.waitWhilePresent = waitWhilePresent
+        self.enabled = enabled
+    }
+}
+
+public struct MirrorAddParams: Codable, Sendable, Hashable {
+    public var spec: MirrorSpec
+    /// Add the app's suggestions instead — the import folder's backup and `~/Pictures`' year
+    /// folders — those not on the list already.
+    public var suggested: Bool
+
+    public init(spec: MirrorSpec, suggested: Bool) {
+        self.spec = spec
+        self.suggested = suggested
+    }
+}
+
+public struct MirrorEditParams: Codable, Sendable, Hashable {
+    public var mirror: String
+    public var spec: MirrorSpec
+
+    public init(mirror: String, spec: MirrorSpec) {
+        self.mirror = mirror
+        self.spec = spec
+    }
+}
+
+/// One mirror, or every enabled one.
+public struct MirrorsParams: Codable, Sendable, Hashable {
+    public var mirror: String?
+    public var limit: Int?
+
+    public init(mirror: String?, limit: Int? = nil) {
+        self.mirror = mirror
+        self.limit = limit
+    }
+}
+
+public struct MirrorRunsResult: Codable, Sendable, Hashable {
+    /// Each mirror's record of what it did. Missing for a mirror that never started:
+    /// cancelled while it waited.
+    public var runs: [MirrorRun]
+    /// A development build without `-mirrorsFile`: it compared, and copied nothing.
+    public var dryRun: Bool
+    /// The latest compare of each, by mirror id.
+    public var compares: [String: MirrorPlanInfo]
+
+    public init(runs: [MirrorRun], dryRun: Bool, compares: [String: MirrorPlanInfo]) {
+        self.runs = runs
+        self.dryRun = dryRun
+        self.compares = compares
+    }
+}
+
+// MARK: - Locations and folders
+
+public struct LocationInfo: Codable, Sendable, Hashable {
+    public var path: String
+    public var name: String
+    /// `importFolder`, `backup` or `added`.
+    public var role: String
+    public var online: Bool
+
+    public init(path: String, name: String, role: String, online: Bool) {
+        self.path = path
+        self.name = name
+        self.role = role
+        self.online = online
+    }
+}
+
+public struct PathParams: Codable, Sendable, Hashable {
+    public var path: String
+
+    public init(path: String) {
+        self.path = path
+    }
+}
+
+public struct FolderListParams: Codable, Sendable, Hashable {
+    public var path: String
+    /// Every folder beneath it too, the way "Show Photos in Subfolders" does.
+    public var recursive: Bool
+    /// Shots at most; the default is 500.
+    public var limit: Int?
+
+    public init(path: String, recursive: Bool, limit: Int?) {
+        self.path = path
+        self.recursive = recursive
+        self.limit = limit
+    }
+}
+
+public struct MediaFileInfo: Codable, Sendable, Hashable {
+    public var name: String
+    public var path: String
+    /// `raw`, `image` or `video`.
+    public var kind: String
+    public var size: Int64
+    public var modified: Date
+
+    public init(_ file: CardFile) {
+        name = file.name
+        path = file.url.path(percentEncoded: false)
+        kind = file.kind.rawValue
+        size = file.size
+        modified = file.modificationDate
+    }
+}
+
+public struct FolderItemInfo: Codable, Sendable, Hashable {
+    /// The shared base name: `DSCF1234` for a RAW+JPEG pair.
+    public var name: String
+    public var folder: String
+    public var files: [MediaFileInfo]
+
+    public init(_ item: FolderItem, folder: URL) {
+        name = item.name
+        self.folder = folder.path(percentEncoded: false)
+        files = item.files.map(MediaFileInfo.init)
+    }
+}
+
+public struct FolderListResult: Codable, Sendable, Hashable {
+    public var path: String
+    public var online: Bool
+    /// Its own folders; with `recursive`, every folder read beneath it.
+    public var subfolders: [String]
+    public var items: [FolderItemInfo]
+    /// Sidecars, catalogs and anything else that isn't a photo or video.
+    public var otherFiles: Int
+    public var foldersRead: Int
+    /// Folders that couldn't be read.
+    public var unreadable: [String]
+    public var truncated: Bool
+
+    public init(
+        path: String, online: Bool, subfolders: [String], items: [FolderItemInfo], otherFiles: Int,
+        foldersRead: Int, unreadable: [String], truncated: Bool
+    ) {
+        self.path = path
+        self.online = online
+        self.subfolders = subfolders
+        self.items = items
+        self.otherFiles = otherFiles
+        self.foldersRead = foldersRead
+        self.unreadable = unreadable
+        self.truncated = truncated
+    }
+}
+
+public struct ThumbnailParams: Codable, Sendable, Hashable {
+    /// A file's path, or a Photos asset's id.
+    public var target: String
+    /// The longest side, in pixels.
+    public var size: Int
+    /// Where to write the JPEG. Never over an existing file; a new file in the temporary
+    /// folder when nil.
+    public var output: String?
+
+    public init(target: String, size: Int, output: String?) {
+        self.target = target
+        self.size = size
+        self.output = output
+    }
+}
+
+public struct ThumbnailResult: Codable, Sendable, Hashable {
+    /// The JPEG written.
+    public var path: String
+    public var width: Int
+    public var height: Int
+
+    public init(path: String, width: Int, height: Int) {
+        self.path = path
+        self.width = width
+        self.height = height
+    }
+}
+
+// MARK: - Settings
+
+public struct SettingInfo: Codable, Sendable, Hashable {
+    public var key: String
+    public var value: JSONValue
+    /// `path`, `bool`, `string`, `template`, `choice` or `paths`.
+    public var type: String
+    public var choices: [String]?
+    public var description: String
+    /// Whether `settings set` can change it.
+    public var writable: Bool
+
+    public init(key: String, value: JSONValue, type: String, choices: [String]?, description: String, writable: Bool) {
+        self.key = key
+        self.value = value
+        self.type = type
+        self.choices = choices
+        self.description = description
+        self.writable = writable
+    }
+}
+
+public struct SettingParams: Codable, Sendable, Hashable {
+    public var key: String?
+    /// For `settings set`: the new value, as typed. `true`/`false` for a switch.
+    public var value: String?
+
+    public init(key: String?, value: String?) {
+        self.key = key
+        self.value = value
+    }
+}
+
+// MARK: - iCloud Photos
+
+/// Which assets of the Photos library a command acts on. Everything set narrows it.
+public struct PhotosQuery: Codable, Sendable, Hashable {
+    /// Local identifiers, as `photos list` prints them.
+    public var ids: [String]
+    /// Taken on or after this day (`yyyy-MM-dd`), by this Mac's calendar.
+    public var from: String?
+    /// Taken on or before this day.
+    public var to: String?
+    /// `photo` or `video`.
+    public var media: String?
+    /// `notImported`, `imported`, `onBothDrives`, `waitingForBackup` or `withoutBackup`.
+    public var archive: String?
+    public var favorites: Bool
+    /// The file name it was taken with, e.g. `IMG_1234` or `IMG_1234.HEIC`; `*` and `?` work.
+    public var name: String?
+    public var oldestFirst: Bool
+    public var limit: Int?
+    public var offset: Int?
+
+    public init(
+        ids: [String] = [], from: String? = nil, to: String? = nil, media: String? = nil, archive: String? = nil,
+        favorites: Bool = false, name: String? = nil, oldestFirst: Bool = false, limit: Int? = nil, offset: Int? = nil
+    ) {
+        self.ids = ids
+        self.from = from
+        self.to = to
+        self.media = media
+        self.archive = archive
+        self.favorites = favorites
+        self.name = name
+        self.oldestFirst = oldestFirst
+        self.limit = limit
+        self.offset = offset
+    }
+
+    /// Whether it picks out particular assets — by id, date, name or a count — rather than
+    /// a kind of asset across the whole library. An edit has to.
+    public var picksAssets: Bool {
+        !ids.isEmpty || from != nil || to != nil || name != nil || limit != nil
+    }
+
+    /// Whether it narrows the library at all. An import, a removal check or a removal can go
+    /// by what the archive holds — everything not imported yet — but not by nothing.
+    public var isNarrowed: Bool {
+        picksAssets || archive != nil
+    }
+}
+
+/// What the archive holds of an asset.
+public struct PhotosArchiveInfo: Codable, Sendable, Hashable {
+    /// `notImported`, `partial`, `imported` (no backup), `waitingForBackup` or
+    /// `onBothDrives`.
+    public var status: String
+    /// Originals in the import folder: `photo`, `alternatePhoto`, `video`, `liveMovie`.
+    public var kinds: [String]
+    /// Of those, verified at the backup.
+    public var backedUp: [String]
+    public var removedAt: Date?
+
+    public init(status: String, kinds: [String], backedUp: [String], removedAt: Date?) {
+        self.status = status
+        self.kinds = kinds
+        self.backedUp = backedUp
+        self.removedAt = removedAt
+    }
+}
+
+public struct CoordinateInfo: Codable, Sendable, Hashable {
+    public var latitude: Double
+    public var longitude: Double
+
+    public init(latitude: Double, longitude: Double) {
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+}
+
+public struct PhotosAssetInfo: Codable, Sendable, Hashable {
+    /// Its local identifier: what every `photos` command takes.
+    public var id: String
+    /// The name it was taken with.
+    public var filename: String?
+    /// An instant: PhotoKit has no wall clock.
+    public var created: Date?
+    /// `photo` or `video`.
+    public var media: String
+    /// `live`, `raw`, `panorama`, `hdr`, `screenshot`, `portrait`, `slomo`, `timelapse`,
+    /// `cinematic`.
+    public var subtypes: [String]
+    public var favorite: Bool
+    public var width: Int
+    public var height: Int
+    /// Seconds, for a video.
+    public var duration: Double?
+    public var archive: PhotosArchiveInfo
+
+    public init(
+        id: String, filename: String?, created: Date?, media: String, subtypes: [String], favorite: Bool,
+        width: Int, height: Int, duration: Double?, archive: PhotosArchiveInfo
+    ) {
+        self.id = id
+        self.filename = filename
+        self.created = created
+        self.media = media
+        self.subtypes = subtypes
+        self.favorite = favorite
+        self.width = width
+        self.height = height
+        self.duration = duration
+        self.archive = archive
+    }
+}
+
+public struct PhotosListResult: Codable, Sendable, Hashable {
+    /// How many matched, before `limit` and `offset`.
+    public var total: Int
+    public var assets: [PhotosAssetInfo]
+
+    public init(total: Int, assets: [PhotosAssetInfo]) {
+        self.total = total
+        self.assets = assets
+    }
+}
+
+/// An asset's details: what the inspector shows and edits.
+public struct PhotosMetadataInfo: Codable, Sendable, Hashable {
+    public var id: String
+    public var caption: String
+    public var keywords: [String]
+    /// 0 for none, up to 5.
+    public var rating: Int
+    public var favorite: Bool
+    public var date: Date?
+    public var location: CoordinateInfo?
+    /// Whether Photos lets its details change. A shared asset may not.
+    public var editable: Bool
+
+    public init(
+        id: String, caption: String, keywords: [String], rating: Int, favorite: Bool, date: Date?,
+        location: CoordinateInfo?, editable: Bool
+    ) {
+        self.id = id
+        self.caption = caption
+        self.keywords = keywords
+        self.rating = rating
+        self.favorite = favorite
+        self.date = date
+        self.location = location
+        self.editable = editable
+    }
+}
+
+public struct PhotosOriginalInfo: Codable, Sendable, Hashable {
+    /// `photo`, `alternatePhoto`, `video` or `liveMovie`.
+    public var kind: String
+    public var filename: String
+    /// Nil before macOS 27.
+    public var size: Int64?
+    public var isRaw: Bool
+
+    public init(_ resource: PhotosResource) {
+        kind = resource.kind.rawValue
+        filename = resource.filename
+        size = resource.size
+        isRaw = resource.isRaw
+    }
+}
+
+public struct PhotosArchivedFileInfo: Codable, Sendable, Hashable {
+    public var kind: String
+    public var file: ImportedFileInfo
+
+    public init(_ archived: PhotosArchivedFile) {
+        kind = archived.kind.rawValue
+        file = ImportedFileInfo(archived.file)
+    }
+}
+
+public struct PhotosAssetDetail: Codable, Sendable, Hashable {
+    public var asset: PhotosAssetInfo
+    public var details: PhotosMetadataInfo
+    /// What Photos holds of it: the originals the app copies.
+    public var originals: [PhotosOriginalInfo]
+    /// Edited in Photos: the archive keeps the original, not the edit.
+    public var edited: Bool
+    /// Where the archive's copies are, as the import history has them.
+    public var archived: [PhotosArchivedFileInfo]
+
+    public init(
+        asset: PhotosAssetInfo, details: PhotosMetadataInfo, originals: [PhotosOriginalInfo], edited: Bool,
+        archived: [PhotosArchivedFileInfo]
+    ) {
+        self.asset = asset
+        self.details = details
+        self.originals = originals
+        self.edited = edited
+        self.archived = archived
+    }
+}
+
+public struct PhotosStatusResult: Codable, Sendable, Hashable {
+    /// `authorized`, `limited`, `denied`, `restricted` or `notDetermined`.
+    public var access: String
+    public var photos: Int?
+    public var videos: Int?
+    /// Assets with anything in the archive, by the import history.
+    public var archived: Int
+    public var onBothDrives: Int
+    public var activity: PhotosActivityInfo
+
+    public init(access: String, photos: Int?, videos: Int?, archived: Int, onBothDrives: Int, activity: PhotosActivityInfo) {
+        self.access = access
+        self.photos = photos
+        self.videos = videos
+        self.archived = archived
+        self.onBothDrives = onBothDrives
+        self.activity = activity
+    }
+}
+
+public struct PhotosActivityInfo: Codable, Sendable, Hashable {
+    /// `ready`, `preparing`, `importing` or `finished`.
+    public var importPhase: String
+    public var progress: JobProgress?
+    /// Whether the removal sheet is open in the app.
+    public var removalOpen: Bool
+
+    public init(importPhase: String, progress: JobProgress?, removalOpen: Bool) {
+        self.importPhase = importPhase
+        self.progress = progress
+        self.removalOpen = removalOpen
+    }
+}
+
+/// Changes to assets' details. Only what's set changes.
+public struct PhotosEditParams: Codable, Sendable, Hashable {
+    public var query: PhotosQuery
+    /// Empty clears it.
+    public var caption: String?
+    public var addKeywords: [String]
+    public var removeKeywords: [String]
+    /// 0 to 5.
+    public var rating: Int?
+    public var favorite: Bool?
+    /// An exact date and time, for one asset only.
+    public var date: Date?
+    /// Seconds to move every date by, keeping their spacing.
+    public var shift: Double?
+    public var location: CoordinateInfo?
+    public var clearLocation: Bool
+
+    public init(
+        query: PhotosQuery, caption: String? = nil, addKeywords: [String] = [], removeKeywords: [String] = [],
+        rating: Int? = nil, favorite: Bool? = nil, date: Date? = nil, shift: Double? = nil,
+        location: CoordinateInfo? = nil, clearLocation: Bool = false
+    ) {
+        self.query = query
+        self.caption = caption
+        self.addKeywords = addKeywords
+        self.removeKeywords = removeKeywords
+        self.rating = rating
+        self.favorite = favorite
+        self.date = date
+        self.shift = shift
+        self.location = location
+        self.clearLocation = clearLocation
+    }
+
+    public var hasChanges: Bool {
+        caption != nil || !addKeywords.isEmpty || !removeKeywords.isEmpty || rating != nil || favorite != nil
+            || date != nil || shift != nil || location != nil || clearLocation
+    }
+}
+
+public struct PhotosEditResult: Codable, Sendable, Hashable {
+    /// A development build without `-debugAllowPhotoEdits`: logged, not written.
+    public var dryRun: Bool
+    /// Assets that changed.
+    public var changed: Int
+    /// Ids Photos doesn't let change.
+    public var notEditable: [String]
+    /// Every asset's details before, so a change can be put back.
+    public var before: [PhotosMetadataInfo]
+    /// As Photos has them now: what took, even when part of the change didn't.
+    public var after: [PhotosMetadataInfo]
+    /// What Photos refused, if it refused anything.
+    public var error: String?
+
+    public init(
+        dryRun: Bool, changed: Int, notEditable: [String], before: [PhotosMetadataInfo], after: [PhotosMetadataInfo],
+        error: String? = nil
+    ) {
+        self.dryRun = dryRun
+        self.changed = changed
+        self.notEditable = notEditable
+        self.before = before
+        self.after = after
+        self.error = error
+    }
+}
+
+public struct PhotosImportSummary: Codable, Sendable, Hashable {
+    /// Assets matched.
+    public var matched: Int
+    /// Of those, assets with anything to import or back up.
+    public var importable: Int
+    public var report: ImportReportInfo?
+
+    public init(matched: Int, importable: Int, report: ImportReportInfo?) {
+        self.matched = matched
+        self.importable = importable
+        self.report = report
+    }
+}
+
+public struct RemovalItemInfo: Codable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+    /// Why it stays; parts that removing it loses, for `leftOut`.
+    public var reason: String?
+    public var verdict: String?
+    public var parts: [String]?
+
+    public init(id: String, name: String, reason: String? = nil, verdict: String? = nil, parts: [String]? = nil) {
+        self.id = id
+        self.name = name
+        self.reason = reason
+        self.verdict = verdict
+        self.parts = parts
+    }
+}
+
+/// What removing assets from iCloud Photos would do, from a fresh look at both drives.
+public struct RemovalReviewInfo: Codable, Sendable, Hashable {
+    /// Every original verified on both drives, there now, at the size Photos has.
+    public var safe: [RemovalItemInfo]
+    /// Safe but for a part left out on purpose — a Live Photo's movie, a RAW pair's HEIC —
+    /// which removing it loses. Only with "Also remove" ticked.
+    public var leftOut: [RemovalItemInfo]
+    /// Staying, and why.
+    public var skipped: [RemovalItemInfo]
+    /// Of those that could go, edited in Photos: the edits aren't in the archive.
+    public var edited: [String]
+
+    public init(safe: [RemovalItemInfo], leftOut: [RemovalItemInfo], skipped: [RemovalItemInfo], edited: [String]) {
+        self.safe = safe
+        self.leftOut = leftOut
+        self.skipped = skipped
+        self.edited = edited
+    }
+}
+
+public struct RemovalResult: Codable, Sendable, Hashable {
+    /// `removed`, `dryRun`, `nothingSafe`, `cancelled` or `failed`.
+    public var outcome: String
+    /// Moved to Recently Deleted, on every device, for 30 days.
+    public var removed: [String]
+    public var review: RemovalReviewInfo
+    public var message: String?
+
+    public init(outcome: String, removed: [String], review: RemovalReviewInfo, message: String?) {
+        self.outcome = outcome
+        self.removed = removed
+        self.review = review
+        self.message = message
+    }
+}
+
+// MARK: - Core types, as the command line names them
+
+extension Existing {
+    var name: String {
+        switch self {
+        case .absent: "absent"
+        case .sameSize: "sameSize"
+        case .different: "different"
+        }
+    }
+}
+
+extension CaptureTime {
+    /// `2026-09-25 14:03:07`: the camera's clock, no time zone.
+    public var isoText: String {
+        String(format: "%04d-%02d-%02d %02d:%02d:%02d", year, month, day, hour, minute, second)
+    }
+}
+
+extension DayKey {
+    /// Reads `yyyy-MM-dd`.
+    public init?(text: String) {
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]), parts[0] > 1800 else { return nil }
+        self.init(year: parts[0], month: parts[1], day: parts[2])
+    }
+}

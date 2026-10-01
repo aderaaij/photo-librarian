@@ -50,15 +50,16 @@ actor PhotosImageLoader {
         return thumbnail
     }
 
-    func details(for asset: PHAsset) async -> PhotosAssetDetails {
+    /// Nil when the tile went before it was its turn to be read.
+    func details(for asset: PHAsset) async -> PhotosAssetDetails? {
         if let known = knownDetails[asset.localIdentifier] { return known }
-        let found = await Self.readDetails(asset)
+        guard let found = await PhotoKitReads.runUnlessCancelled({ Self.readDetails(asset) }) else { return nil }
         knownDetails[asset.localIdentifier] = found
         return found
     }
 
-    @concurrent
-    private nonisolated static func readDetails(_ asset: PHAsset) async -> PhotosAssetDetails {
+    /// Blocks until Photos answers: only ever through `PhotoKitReads`.
+    private nonisolated static func readDetails(_ asset: PHAsset) -> PhotosAssetDetails {
         let resources = PHAssetResource.assetResources(for: asset)
         let primary = resources.first { $0.type == .photo || $0.type == .video } ?? resources.first
         let alternate = resources.first { $0.type == .alternatePhoto }

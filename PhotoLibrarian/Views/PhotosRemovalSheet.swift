@@ -10,6 +10,9 @@ struct PhotosRemovalSheet: View {
     /// Also remove what has a part left out — a Live Photo's movie, a RAW pair's HEIC.
     /// Never ticked to begin with.
     @State private var includingLeftOut = false
+    /// Whether Remove can be clicked yet. Asked for from `photolib`, the sheet comes up over
+    /// whatever the user is doing; a click meant for that mustn't land on Remove.
+    @State private var isArmed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -97,6 +100,12 @@ struct PhotosRemovalSheet: View {
                 .frame(height: min(220, CGFloat(review.skipped.count) * 52 + 12))
             }
         }
+        if removal.askedFromCommandLine {
+            Label("Asked for from the command line (photolib). Nothing is removed unless you click Remove.", systemImage: "terminal")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         HStack {
             Spacer()
             Button(canGo ? "Cancel" : "OK", role: .cancel) { removal.dismiss() }
@@ -106,7 +115,12 @@ struct PhotosRemovalSheet: View {
                 Button("Remove ^[\(removing.count) Item](inflect: true)", role: .destructive) {
                     removal.confirm(includingLeftOut: includingLeftOut)
                 }
-                .disabled(removing.isEmpty)
+                .disabled(removing.isEmpty || !isArmed)
+                .task(id: review.id) {
+                    isArmed = false
+                    if removal.askedFromCommandLine { try? await Task.sleep(for: .seconds(1.5)) }
+                    isArmed = true
+                }
             }
         }
     }

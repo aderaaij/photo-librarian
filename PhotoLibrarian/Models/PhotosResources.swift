@@ -111,28 +111,39 @@ enum PhotosResources {
     }
 
     /// Which of these assets are RAW pairs: a RAW, and a picture rendered from it.
-    @concurrent
     nonisolated static func rawPairs(_ ids: [String]) async -> Set<String> {
-        var found = Set<String>()
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
-            let stills = originals(of: asset).resources.filter(\.kind.isStill)
-            if stills.contains(where: \.isRaw) && stills.contains(where: { !$0.isRaw }) {
-                found.insert(asset.localIdentifier)
+        await PhotoKitReads.run {
+            var found = Set<String>()
+            PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
+                let stills = originals(of: asset).resources.filter(\.kind.isStill)
+                if stills.contains(where: \.isRaw) && stills.contains(where: { !$0.isRaw }) {
+                    found.insert(asset.localIdentifier)
+                }
             }
+            return found
         }
-        return found
     }
 
     /// Works out what importing `picks` copies: each asset's picked originals that the
     /// archive doesn't hold yet — or, with a backup set up, holds without a backup, so
     /// importing again makes one. Off the main actor, and nothing downloads.
-    @concurrent
     nonisolated static func plan(
         _ picks: [PhotosPick],
         copyLiveMovies: Bool,
         backupConfigured: Bool,
         archive: [String: PhotosArchiveState]
     ) async -> [PhotosAssetPlan] {
+        await PhotoKitReads.run {
+            planNow(picks, copyLiveMovies: copyLiveMovies, backupConfigured: backupConfigured, archive: archive)
+        }
+    }
+
+    private nonisolated static func planNow(
+        _ picks: [PhotosPick],
+        copyLiveMovies: Bool,
+        backupConfigured: Bool,
+        archive: [String: PhotosArchiveState]
+    ) -> [PhotosAssetPlan] {
         let parts = Dictionary(grouping: picks, by: \.assetID).mapValues { Set($0.map(\.part)) }
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
@@ -182,7 +193,8 @@ struct PhotosLibraryReader: PhotosResourceReader {
         into write: @escaping @Sendable (Data) throws -> Void,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws {
-        guard let original = Self.original(for: resource) else { throw PhotosReadError.gone(resource.filename) }
+        let found = await PhotoKitReads.run { Self.original(for: resource).map(Original.init) }
+        guard let original = found?.resource else { throw PhotosReadError.gone(resource.filename) }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         options.progressHandler = { progress($0) }
@@ -202,7 +214,14 @@ struct PhotosLibraryReader: PhotosResourceReader {
         }
     }
 
-    /// The PhotoKit resource behind `resource`, if the asset is still there.
+    /// Carries a resource out of `PhotoKitReads`. PhotoKit's objects are safe to pass
+    /// between threads once read.
+    private struct Original: @unchecked Sendable {
+        let resource: PHAssetResource
+    }
+
+    /// The PhotoKit resource behind `resource`, if the asset is still there. Blocks until
+    /// Photos answers: only ever through `PhotoKitReads`.
     private static func original(for resource: PhotosResource) -> PHAssetResource? {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [resource.assetID], options: nil).firstObject
         else { return nil }
