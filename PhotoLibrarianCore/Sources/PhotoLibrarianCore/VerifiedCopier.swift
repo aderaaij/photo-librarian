@@ -300,20 +300,10 @@ public struct VerifiedCopier: Sendable {
         }
     }
 
-    /// SHA-256 of a file as it is on disk. `F_NOCACHE` asks for the disk rather than the
-    /// cache a write just filled. On a network share the server may still answer from
-    /// its own cache.
+    /// SHA-256 of a file as it is on disk: `ContentHash.sha256(of:)`, the same hash the
+    /// library index keeps.
     public static func sha256(of url: URL, chunkSize: Int = 8 << 20) throws -> String {
-        let descriptor = open(url.path(percentEncoded: false), O_RDONLY)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? handle.close() }
-        _ = fcntl(descriptor, F_NOCACHE, 1)
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hex(hasher.finalize())
+        try ContentHash.sha256(of: url, chunkSize: chunkSize)
     }
 
     /// Renames a finished copy to its name, unless the name is taken: then it throws, and
@@ -369,9 +359,7 @@ public struct VerifiedCopier: Sendable {
         name.hasPrefix(".") && name.hasSuffix(temporarySuffix)
     }
 
-    static func hex(_ digest: SHA256.Digest) -> String {
-        digest.map { String(format: "%02x", $0) }.joined()
-    }
+    static func hex(_ digest: SHA256.Digest) -> String { ContentHash.hex(digest) }
 
     /// A copy in progress, under a hidden temporary name next to where it will end up.
     ///
