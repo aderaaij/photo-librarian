@@ -70,10 +70,13 @@ public struct CardItem: Shot, Sendable, Hashable, Identifiable {
 
 /// Finds what can be imported on a card, or in any folder.
 public enum CardScanner {
-    /// Folders cameras, Windows, macOS and Synology put on volumes. None of them hold photos.
+    /// Folders cameras, Windows, macOS and Synology put on volumes, and Lightroom in its sync
+    /// folders. None of them hold photos. The folders in `Mirror.defaultExcludes` are here
+    /// too, so Locations shows what a backup copies.
     static let ignoredFolders: Set<String> = [
         ".Spotlight-V100", ".fseventsd", ".Trashes", ".TemporaryItems", ".DocumentRevisions-V100",
         "System Volume Information", "$RECYCLE.BIN", "@eaDir", "#recycle",
+        "SynologyDrive", "downloaded-smart-previews",
     ]
 
     /// A volume is a camera card when it has a `DCIM` folder at its root — the DCF layout

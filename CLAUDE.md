@@ -32,7 +32,9 @@ to the archive, and keep personal details there, never in this file or in code.
   `ImporterTests.refusesWhenThePrimaryIsUnplugged` pins it.
 - The only files the app ever deletes are its own leftovers, by exact name pattern, and only
   once nothing has written to them for an hour (`VerifiedCopier.removeStalePartials`): an
-  import's backup and a mirror can be copying into one folder at the same time.
+  import's backup and a mirror can be copying into one folder at the same time. And its
+  own thumbnail cache (`ThumbnailCache.evict`): only names it writes, in the folders it
+  writes them to, never following a link, in a folder it has marked as its own.
 - **The one exception: removing a photo from iCloud Photos once it's archived.** Only on
   the user's action, only after `PhotosRemoval.check` has just found the photo or video
   itself (of a RAW pair, the RAW) and every copy made of the asset verified on both drives,
@@ -266,7 +268,20 @@ the list.
 - A location whose root isn't there is offline: dimmed, not an error, and it doesn't
   expand. `AppModel` checks off the main actor whenever it checks the destinations, and an
   offline location reads itself again when its drive comes back. Nothing watches folders;
-  Reload re-reads.
+  Reload re-reads. "Offline" is `isAvailableFolder`: a folder left at an unplugged drive's
+  mount point is offline, not an empty location.
+- **Thumbnails are kept on disk** (`ThumbnailCache`, in
+  `~/Library/Caches/com.ardennl.PhotoLibrarian/Thumbnails`), so a NAS folder opened a second
+  time reads no originals. The key is the path, size and date the listing gave
+  (`ThumbnailKey`), so a hit never touches the original and a changed file is a new key.
+  Files only, no database: a file that isn't a picture is an empty `.none` marker (tried
+  again after 30 days), and when a thumbnail was last used is its modification date. Kept
+  under 4 GB (`thumbnailCacheLimitGB`), least recently used out first. Bump
+  `ThumbnailCache.version` when thumbnails would come out differently. Reading the cache
+  never waits behind a share; making one waits its turn on the original's drive (two at a
+  time from a network share, four otherwise). Card grids keep thumbnails in memory only.
+  **A development build uses a disk cache only with `-thumbnailCachePath <dir>`**, so a
+  test instance neither writes into the user's cache nor shows pictures from it.
 
 ## Layout rules
 
@@ -361,7 +376,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
   photos: delete them when done.
 - `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
   the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
-  of a walk, the way a network share does, to watch the grid fill.
+  of a walk, the way a network share does, to watch the grid fill. Add
+  `-thumbnailCachePath <scratch dir>` to test the disk cache; the `thumbnails` log category
+  says, at debug level, which tiles came from it.
 - The sidebar tree's rows are `AXRow`s holding an `AXHeading` (the name) and an
   `AXDisclosureTriangle`: select a row by setting `AXSelected`, expand it by pressing the
   triangle.

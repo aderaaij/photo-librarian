@@ -507,10 +507,11 @@ final class LocationModel: Identifiable {
         case failed(String)
     }
 
-    /// Off the main actor: an asleep NAS can take seconds to answer.
+    /// Off the main actor: an asleep NAS can take seconds to answer. A root left behind at
+    /// an unplugged drive's mount point is offline, not empty.
     @concurrent
     nonisolated static func read(_ folder: URL, root: URL) async -> ReadResult {
-        guard root.isExistingFolder else { return .offline }
+        guard root.isAvailableFolder else { return .offline }
         do {
             return .read(try await FolderContents.read(folder))
         } catch {
@@ -520,6 +521,6 @@ final class LocationModel: Identifiable {
 
     @concurrent
     nonisolated static func isOnline(_ root: URL) async -> Bool {
-        root.isExistingFolder
+        root.isAvailableFolder
     }
 }

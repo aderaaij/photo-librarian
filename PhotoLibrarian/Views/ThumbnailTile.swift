@@ -39,7 +39,8 @@ struct ThumbnailTile: View {
         .frame(width: size)
         .contentShape(.rect)
         .onHover { isHovering = $0 }
-        .task(id: item.thumbnailFile.url) {
+        // Memory only: a card's thumbnails are wanted until it's imported, not next week.
+        .task(id: item.thumbnailFile) {
             thumbnail = await ThumbnailLoader.shared.thumbnail(for: item.thumbnailFile, maxPixelSize: 640)
         }
         .accessibilityElement(children: .ignore)

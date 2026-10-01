@@ -39,6 +39,22 @@ struct FolderContentsTests {
         #expect(contents.otherFileCount == 2)
     }
 
+    /// Locations shows what a backup copies: a folder every mirror leaves out by default
+    /// isn't listed either.
+    @Test func skipsTheFoldersABackupLeavesOut() async throws {
+        let scratch = try Scratch()
+        let folders = Mirror.defaultExcludes.filter { $0 != "Icon\r" }
+        for name in folders {
+            try Fixture.jpeg(at: scratch.path("\(name)/DSCF0001.JPG"))
+        }
+        _ = try scratch.folder("2026")
+
+        let contents = try await FolderContents.read(scratch.url)
+
+        #expect(folders.contains("SynologyDrive") && folders.contains("downloaded-smart-previews"))
+        #expect(contents.subfolders.map(\.lastPathComponent) == ["2026"])
+    }
+
     @Test func stacksARawWithItsJpegAndCanUnstackThem() async throws {
         let scratch = try Scratch()
         try Fixture.jpeg(at: scratch.path("DSCF0001.JPG"))

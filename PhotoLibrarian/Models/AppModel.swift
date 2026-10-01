@@ -80,6 +80,7 @@ final class AppModel {
         refreshDestinations()
         refreshCards(bringForward: false)
         backup.start()
+        Task { await ThumbnailLoader.shared.keepWithinBudget() }
         #if DEBUG
         DebugMirrors.runIfRequested(backup)
         DebugSnapshots.startIfRequested(windows: windows)

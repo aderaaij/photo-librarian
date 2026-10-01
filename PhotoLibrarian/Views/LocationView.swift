@@ -435,11 +435,13 @@ struct FolderItemTile: View {
         .frame(width: size)
         .contentShape(.rect)
         .onHover { isHovering = $0 }
-        .task(id: item.thumbnailFile.url) {
-            var loaded = await ThumbnailLoader.shared.thumbnail(for: item.thumbnailFile, maxPixelSize: 640)
+        // By the file, not its URL: a file that changed since (⌘R) is a new thumbnail.
+        .task(id: item.thumbnailFile) {
+            let loader = ThumbnailLoader.shared
+            var loaded = await loader.thumbnail(for: item.thumbnailFile, maxPixelSize: 640, keepsOnDisk: true)
             // A RAW with no usable preview: the JPEG beside it shows the same picture.
             if loaded == nil, item.previewFile != item.thumbnailFile, !Task.isCancelled {
-                loaded = await ThumbnailLoader.shared.thumbnail(for: item.previewFile, maxPixelSize: 640)
+                loaded = await loader.thumbnail(for: item.previewFile, maxPixelSize: 640, keepsOnDisk: true)
             }
             thumbnail = loaded
         }
