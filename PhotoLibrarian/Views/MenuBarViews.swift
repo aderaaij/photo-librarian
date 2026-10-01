@@ -29,11 +29,14 @@ struct MenuBarIcon: View {
             }
     }
 
-    /// Busy, then a card in, then backups owed, then nothing.
+    /// Busy, then a card in, then backups owed, then a mirror running, then mirrors that
+    /// need attention, then nothing.
     private var symbol: String {
-        if app.sources.contains(where: \.isImporting) || app.backupProgress != nil { return "photo.badge.arrow.down" }
+        if app.isImporting || app.backupProgress != nil { return "photo.badge.arrow.down" }
         if !app.cards.isEmpty { return "sdcard" }
         if app.pendingBackups > 0 { return "photo.badge.exclamationmark" }
+        if app.backup.isBusy { return "photo.badge.arrow.down" }
+        if app.backup.problemCount > 0 { return "photo.badge.exclamationmark" }
         return "photo.stack"
     }
 }
@@ -63,6 +66,20 @@ struct MenuBarMenu: View {
                 systemImage: "clock.badge.exclamationmark"
             )
         }
+        if !app.backup.mirrors.isEmpty {
+            Section("Backup") {
+                if app.backup.problemCount > 0 {
+                    Button {
+                        app.selection = .backup
+                        app.windows.showMain()
+                    } label: {
+                        Label(BackupWording.attention(app.backup.problemCount), systemImage: "exclamationmark.triangle")
+                    }
+                }
+                Button("Back Up Now") { app.backup.runAll(reason: "menu") }
+                    .disabled(app.backup.isBusy || !app.backup.mirrors.contains(where: \.isEnabled))
+            }
+        }
         Divider()
         Button("Open Photo Librarian") { app.windows.showMain() }
         Divider()
@@ -89,10 +106,27 @@ struct MenuBarMenu: View {
             let action = progress.stage == .copying ? "Importing from \(model.source.name)" : "Backing up \(model.source.name)"
             return "\(action) — \(Self.position(progress))"
         }
+        let photos = app.photos.importer
+        if photos.isBusy {
+            guard let progress = photos.progress else { return "Importing from iCloud Photos…" }
+            let action = progress.stage == .copying ? "Importing from iCloud Photos" : "Backing up iCloud Photos"
+            return "\(action) — \(Self.position(progress))"
+        }
         if let progress = app.backupProgress {
             return "Backing up to \(backupDrive) — \(Self.position(progress))"
         }
-        return "Watching for cards"
+        let backup = app.backup
+        switch backup.activity {
+        case .copying(let id):
+            let name = BackupWording.name(of: id, in: backup)
+            guard let progress = backup.copyProgress else { return "Backing up \(name)…" }
+            return "Backing up \(name) — \(Self.position(progress))"
+        case .checking:
+            guard let progress = backup.checkProgress, progress.folderCount > 0 else { return "Checking backups…" }
+            return "Checking backups — folder \(min(progress.foldersDone + 1, progress.folderCount)) of \(progress.folderCount)"
+        case .idle:
+            return "Watching for cards"
+        }
     }
 
     private func subtitle(for model: ImportModel) -> String {

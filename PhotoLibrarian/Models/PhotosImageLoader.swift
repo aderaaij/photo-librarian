@@ -10,6 +10,11 @@ struct PhotosAssetDetails: Sendable {
     let filename: String
     /// "HEIC", or "JPG + DNG" for a pair.
     let formatLabel: String
+    /// A Live Photo's movie, e.g. `IMG_1234.MOV`.
+    let movieFilename: String?
+    /// For a RAW pair, the RAW, e.g. `IMG_2285.DNG`, and the picture rendered from it.
+    let rawFilename: String?
+    let renderedFilename: String?
 }
 
 /// Thumbnails and names from the Photos library, kept in memory once loaded.
@@ -57,11 +62,20 @@ actor PhotosImageLoader {
         let resources = PHAssetResource.assetResources(for: asset)
         let primary = resources.first { $0.type == .photo || $0.type == .video } ?? resources.first
         let alternate = resources.first { $0.type == .alternatePhoto }
+        let movie = resources.first { $0.type == .pairedVideo }
         let names = [primary, alternate].compactMap { $0?.originalFilename }
+        let isRaw = { (name: String) in MediaKind.of(extension: (name as NSString).pathExtension) == .raw }
+        let raw = names.count == 2 ? names.first(where: isRaw) : nil
+        let rendered = raw == nil ? nil : names.first { !isRaw($0) }
+        // The RAW first: it's what's edited, and what's copied.
+        let ordered = raw.map { [$0] + names.filter { !isRaw($0) } } ?? names
         let fallback = asset.contentType.preferredFilenameExtension?.uppercased() ?? ""
         return PhotosAssetDetails(
             filename: names.first ?? "",
-            formatLabel: names.isEmpty ? fallback : names.map { ($0 as NSString).pathExtension.uppercased() }.joined(separator: " + ")
+            formatLabel: ordered.isEmpty ? fallback : ordered.map { ($0 as NSString).pathExtension.uppercased() }.joined(separator: " + "),
+            movieFilename: movie?.originalFilename,
+            rawFilename: rendered == nil ? nil : raw,
+            renderedFilename: rendered
         )
     }
 

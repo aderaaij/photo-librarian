@@ -9,6 +9,7 @@ import SwiftUI
 /// don't shows as mixed, and a change applies to all of them.
 struct PhotosInspector: View {
     let editor: PhotosEditor
+    let library: PhotosLibraryModel
     @Environment(\.undoManager) private var undoManager
 
     private var summary: PhotosEditor.Summary { editor.summary }
@@ -44,40 +45,11 @@ struct PhotosInspector: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Section {
-                if PhotosMetadata.hasExtendedFields {
-                    RatingRow(rating: summary.rating) { editor.setRating($0, undo: undoManager) }
-                }
-                FavoriteRow(isFavorite: summary.isFavorite) { editor.setFavorite($0, undo: undoManager) }
+            PhotosArchiveSection(library: library)
+            Group {
+                editing
             }
-            if PhotosMetadata.hasExtendedFields {
-                Section("Caption") {
-                    CaptionField(caption: summary.caption, loadedIDs: editor.items.map(\.id)) {
-                        editor.setCaption($0, undo: undoManager)
-                    }
-                }
-                Section("Keywords") {
-                    KeywordsEditor(keywords: summary.keywords, total: summary.count) {
-                        editor.addKeyword($0, undo: undoManager)
-                    } remove: {
-                        editor.removeKeyword($0, undo: undoManager)
-                    }
-                }
-            }
-            Section {
-                DateEditor(summary: summary) {
-                    editor.setDate($0, undo: undoManager)
-                } shift: {
-                    editor.shiftDates(by: $0, undo: undoManager)
-                }
-            } header: {
-                Text("Date")
-            } footer: {
-                Text("Shown in this Mac's time zone (\(TimeZone.current.identifier)).")
-            }
-            Section("Location") {
-                LocationEditor(summary: summary) { editor.setLocation($0, undo: undoManager) }
-            }
+            .disabled(summary.editableCount == 0)
             Section {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -90,7 +62,165 @@ struct PhotosInspector: View {
             }
         }
         .formStyle(.grouped)
-        .disabled(summary.editableCount == 0)
+    }
+
+    @ViewBuilder private var editing: some View {
+        Section {
+            if PhotosMetadata.hasExtendedFields {
+                RatingRow(rating: summary.rating) { editor.setRating($0, undo: undoManager) }
+            }
+            FavoriteRow(isFavorite: summary.isFavorite) { editor.setFavorite($0, undo: undoManager) }
+        }
+        if PhotosMetadata.hasExtendedFields {
+            Section("Caption") {
+                CaptionField(caption: summary.caption, loadedIDs: editor.items.map(\.id)) {
+                    editor.setCaption($0, undo: undoManager)
+                }
+            }
+            Section("Keywords") {
+                KeywordsEditor(keywords: summary.keywords, total: summary.count) {
+                    editor.addKeyword($0, undo: undoManager)
+                } remove: {
+                    editor.removeKeyword($0, undo: undoManager)
+                }
+            }
+        }
+        Section {
+            DateEditor(summary: summary) {
+                editor.setDate($0, undo: undoManager)
+            } shift: {
+                editor.shiftDates(by: $0, undo: undoManager)
+            }
+        } header: {
+            Text("Date")
+        } footer: {
+            Text("Shown in this Mac's time zone (\(TimeZone.current.identifier)).")
+        }
+        Section("Location") {
+            LocationEditor(summary: summary) { editor.setLocation($0, undo: undoManager) }
+        }
+    }
+}
+
+/// Where the selection is in the archive, and what can be done about it: import what isn't
+/// there yet, or remove from iCloud what's safely on both drives.
+struct PhotosArchiveSection: View {
+    let library: PhotosLibraryModel
+    @Environment(AppModel.self) private var app
+    @State private var files: [PhotosArchivedFile] = []
+
+    private var importer: PhotosImportModel { library.importer }
+    private var single: String? { library.selectedIDs.count == 1 ? library.selectedIDs.first : nil }
+
+    var body: some View {
+        Section("Archive") {
+            if let id = single {
+                if files.isEmpty {
+                    Text(importer.archive[id] == nil ? "Not in the archive yet." : "Reading…")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(files, id: \.file.primaryPath) { archived in
+                        ArchivedFileRow(archived: archived, root: app.settings.photosPrimary?.root)
+                    }
+                }
+            } else {
+                let ids = library.selectedIDs
+                let imported = ids.count { importer.isArchived($0, part: .main) }
+                let safe = ids.count { importer.archive[$0]?.isOnBothDrives == true }
+                Text("\(imported) of \(ids.count) imported · \(safe) on both drives")
+                    .monospacedDigit()
+            }
+            if library.importableCount > 0 {
+                Button("Import ^[\(library.importableCount) Item](inflect: true)") { library.importSelection() }
+                    .disabled(importer.isBusy || !app.primaryOnline || app.settings.photosPrimary == nil)
+            }
+            if library.removableCount > 0 {
+                if app.settings.photosBackup == nil {
+                    Text("Choose a Backup folder in Settings: a photo only leaves iCloud once it's on two drives.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Remove from iCloud…") { library.removeSelectionFromPhotos() }
+                    .help("Check both drives, then remove what's safely there from iCloud Photos")
+            }
+        }
+        .task(id: FilesKey(id: single, state: single.flatMap { importer.archive[$0] })) {
+            guard let id = single, importer.archive[id] != nil else {
+                files = []
+                return
+            }
+            files = await Self.files(id, store: importer.store)
+        }
+    }
+
+    /// Read again when the selection changes, or what the archive holds of it does.
+    private struct FilesKey: Hashable {
+        let id: String?
+        let state: PhotosArchiveState?
+    }
+
+    @concurrent
+    nonisolated static func files(_ id: String, store: LibraryStore?) async -> [PhotosArchivedFile] {
+        (try? store?.photosFiles(for: [id])[id]) ?? []
+    }
+}
+
+/// One original in the archive: its name, its folder, and which drives have it.
+struct ArchivedFileRow: View {
+    let archived: PhotosArchivedFile
+    let root: URL?
+
+    private var file: ImportedFile { archived.file }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(file.fileName)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: file.primaryPath)])
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(.borderless)
+                .help("Show in Finder")
+            }
+            Text(folder)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+            HStack(spacing: 10) {
+                Label(URL(filePath: file.primaryPath).driveName, systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                if let backupPath = file.backupPath {
+                    let drive = URL(filePath: backupPath).driveName
+                    if file.backupVerifiedAt != nil {
+                        Label(drive, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Label("\(drive) waiting", systemImage: "clock")
+                            .foregroundStyle(.orange)
+                    }
+                } else {
+                    Label("No backup", systemImage: "shield")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+        }
+        .help(file.primaryPath)
+    }
+
+    /// `2025/08/04` under the import folder; the whole path anywhere else.
+    private var folder: String {
+        let parent = URL(filePath: file.primaryPath).deletingLastPathComponent().path(percentEncoded: false)
+        guard let root = root?.path(percentEncoded: false) else { return parent }
+        let base = root.hasSuffix("/") ? root : root + "/"
+        return parent.hasPrefix(base) ? String(parent.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/")) : parent
     }
 }
 

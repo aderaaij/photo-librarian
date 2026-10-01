@@ -157,30 +157,13 @@ struct ImportProgressView: View {
 struct ImportResultView: View {
     @Bindable var model: ImportModel
     @Environment(AppModel.self) private var app
-    @State private var showingFailures = false
 
     var body: some View {
         if let report = model.report {
             HStack(alignment: .center, spacing: 16) {
-                Image(systemName: symbol(for: report))
-                    .font(.system(size: 30))
-                    .foregroundStyle(tint(for: report))
-                    .frame(width: 36)
-                VStack(alignment: .leading, spacing: 3) {
-                    headline(for: report)
-                        .font(.headline)
-                    if let backupLine = backupLine(for: report) {
-                        Text(backupLine)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
+                ImportReportSummary(report: report, backup: app.settings.backup) {
                     if let safety = model.safety {
                         SafetyLine(safety: safety)
-                    }
-                    if !report.failures.isEmpty {
-                        Button("^[\(report.failures.count) file](inflect: true) failed — show why") { showingFailures = true }
-                            .buttonStyle(.link)
-                            .popover(isPresented: $showingFailures) { FailureList(failures: report.failures) }
                     }
                 }
                 Spacer(minLength: 16)
@@ -195,20 +178,52 @@ struct ImportResultView: View {
             }
         }
     }
+}
 
-    private func symbol(for report: ImportReport) -> String {
+/// What an import did: how many files, where the backup stands, and what failed.
+struct ImportReportSummary<Extra: View>: View {
+    let report: ImportReport
+    let backup: Destination?
+    @ViewBuilder var extra: Extra
+    @State private var showingFailures = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            Image(systemName: symbol)
+                .font(.system(size: 30))
+                .foregroundStyle(tint)
+                .frame(width: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                headline
+                    .font(.headline)
+                if let backupLine {
+                    Text(backupLine)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                extra
+                if !report.failures.isEmpty {
+                    Button("^[\(report.failures.count) file](inflect: true) failed — show why") { showingFailures = true }
+                        .buttonStyle(.link)
+                        .popover(isPresented: $showingFailures) { FailureList(failures: report.failures) }
+                }
+            }
+        }
+    }
+
+    private var symbol: String {
         if report.cancelled { return "stop.circle.fill" }
         if !report.failures.isEmpty { return "exclamationmark.triangle.fill" }
         return "checkmark.circle.fill"
     }
 
-    private func tint(for report: ImportReport) -> Color {
+    private var tint: Color {
         if report.cancelled { return .secondary }
         if !report.failures.isEmpty { return .orange }
         return .green
     }
 
-    private func headline(for report: ImportReport) -> Text {
+    private var headline: Text {
         let imported = report.copied + report.alreadyThere
         if report.cancelled {
             return Text("Stopped — ^[\(imported) file](inflect: true) imported before that, all verified")
@@ -222,8 +237,8 @@ struct ImportResultView: View {
         return Text("^[\(report.copied) file](inflect: true) imported and verified")
     }
 
-    private func backupLine(for report: ImportReport) -> String? {
-        guard let backup = app.settings.backup else { return "No backup copy is set up." }
+    private var backupLine: String? {
+        guard let backup else { return "No backup copy is set up." }
         if report.backupPending > 0 {
             return "\(backup.driveName) isn't connected. The \(report.backupPending) backups run as soon as it is."
         }

@@ -19,7 +19,7 @@ struct PhotoLibrarianApp: App {
         .restorationBehavior(.disabled)
         .commands {
             CommandGroup(after: .toolbar) {
-                Toggle("Stack RAW + JPEG Pairs", isOn: Binding(
+                Toggle("Stack Pairs", isOn: Binding(
                     get: { model.settings.stackPairs },
                     set: { model.settings.stackPairs = $0 }
                 ))

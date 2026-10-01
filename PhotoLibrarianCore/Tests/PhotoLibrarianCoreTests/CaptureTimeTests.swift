@@ -33,6 +33,24 @@ struct CaptureTimeTests {
         #expect(tokyo.source == .fileDate)
     }
 
+    /// An iPhone movie's creation date is its local time plus the offset. The digits are
+    /// what the phone showed, wherever this Mac is.
+    @Test func readsAPhonesMovieDateAsItsLocalTime() throws {
+        let time = try #require(CaptureTime(quickTime: "2025-08-04T23:14:03+0900"))
+        #expect(time.description == "2025-08-04 23:14:03")
+        #expect(time.source == .movie)
+    }
+
+    @Test func readsAMovieDateInUTCOnTheGivenClock() throws {
+        let utcZone = try #require(TimeZone(identifier: "UTC"))
+        let tokyoZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let utc = try #require(CaptureTime(quickTime: "2025-08-04T20:14:03Z", timeZone: utcZone))
+        let tokyo = try #require(CaptureTime(quickTime: "2025-08-04T20:14:03Z", timeZone: tokyoZone))
+        #expect(utc.description == "2025-08-04 20:14:03")
+        #expect(tokyo.description == "2025-08-05 05:14:03")
+        #expect(CaptureTime(quickTime: "not a date") == nil)
+    }
+
     @Test func ordersByTheClock() throws {
         let earlier = try #require(CaptureTime(exif: "2026:09:24 23:59:59"))
         let later = try #require(CaptureTime(exif: "2026:09:25 00:00:00"))

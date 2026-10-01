@@ -32,6 +32,8 @@ struct RootView: View {
             }
         case .photos:
             PhotosLibraryView(model: app.photos)
+        case .backup:
+            BackupView(model: app.backup)
         case .history:
             HistoryView()
         case nil:

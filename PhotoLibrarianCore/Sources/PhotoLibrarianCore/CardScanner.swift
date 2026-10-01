@@ -191,7 +191,7 @@ public enum CardScanner {
 
     /// `/private/var/x` and `/var/x` are the same place — macOS links `/var`, `/tmp` and
     /// `/etc` into `/private`, and the enumerator hands back whichever spelling it likes.
-    private static func withoutPrivatePrefix(_ path: String) -> String {
+    static func withoutPrivatePrefix(_ path: String) -> String {
         for linked in ["/private/var/", "/private/tmp/", "/private/etc/"] where path.hasPrefix(linked) {
             return String(path.dropFirst("/private".count))
         }

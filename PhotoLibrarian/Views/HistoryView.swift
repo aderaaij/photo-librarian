@@ -50,7 +50,7 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: summary.session.profile.symbol)
+            Image(systemName: summary.session.origin == .photos ? "icloud" : summary.session.profile.symbol)
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .frame(width: 30)

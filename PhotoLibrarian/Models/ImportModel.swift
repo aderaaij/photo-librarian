@@ -285,6 +285,7 @@ final class ImportModel: Identifiable {
         let backup = settings.backup(for: profile)
         let importer = Importer(store: store)
         let name = source.name
+        let origin: ImportOrigin = source.isCard ? .card : .folder
         let profile = profile
         let chosenFolders = Set(chosen.map(\.item.folderPath))
         let rolls = profile == .film ? rolls.filter { chosenFolders.contains($0.id) } : []
@@ -296,7 +297,7 @@ final class ImportModel: Identifiable {
         // card mid-import must still end in a report.
         importTask = Task {
             let report = await importer.run(
-                chosen, primary: primary, backup: backup, sourceName: name, profile: profile, rolls: rolls
+                chosen, primary: primary, backup: backup, sourceName: name, origin: origin, profile: profile, rolls: rolls
             ) { progress in
                 Task { @MainActor in
                     guard self.phase == .importing else { return }

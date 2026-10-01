@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import PhotoLibrarianCore
 
 /// Development runs must never touch a real card.
 ///
@@ -41,6 +42,82 @@ enum DebugIsolation {
             let url = URL(filePath: path, directoryHint: .isDirectory)
             insertedCard = MountedCard(url: url, name: url.lastPathComponent)
             inserted()
+        }
+    }
+}
+
+/// Importing from iCloud Photos without a person clicking, in a test instance only (see
+/// `DebugIsolation`). Reading the Photos library is harmless, and a test instance writes to
+/// the scratch folders it was given:
+///
+/// - `-debugImportSelection YES`, with `-debugSelectNewest <n>`, imports the selection once
+///   the library's read.
+/// - `-debugRemoveSelection YES` then checks the selection for removal from iCloud — after
+///   the import, if there is one — and confirms it as a dry run; `-debugRemoveSelection all`
+///   ticks "also remove" for what has parts left out. `-debugRemoveSelection review` only
+///   opens the sheet, and so does anything with `-debugAllowPhotoEdits YES`: a real removal
+///   always waits for a person.
+@MainActor
+enum DebugPhotosImport {
+    static func runIfRequested(_ model: PhotosLibraryModel) {
+        guard DebugIsolation.isTestRun else { return }
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "debugImportSelection") {
+            Log.photos.debug("debug: importing \(model.importablePicks.count) of \(model.picks.count) picks")
+            model.importSelection()
+        }
+        guard defaults.string(forKey: "debugRemoveSelection") != nil else { return }
+        Task {
+            while model.importer.isBusy { try? await Task.sleep(for: .milliseconds(300)) }
+            model.removeSelectionFromPhotos()
+        }
+    }
+}
+
+@MainActor
+enum DebugPhotosRemoval {
+    static func confirmIfRequested(_ removal: PhotosRemovalModel) {
+        let defaults = UserDefaults.standard
+        guard DebugIsolation.isTestRun, defaults.string(forKey: "debugRemoveSelection") != nil, let review = removal.review else { return }
+        let reasons = review.skipped.map { "\($0.id): \(String(describing: $0.verdict))" }.joined(separator: "; ")
+        Log.photos.notice("""
+            debug: removal review: \(review.safe.count) safe, \(review.leftOut.count) with \
+            \(review.leftOutParts, privacy: .public) left out, \(review.edited.count) edited, \
+            skipped \(review.skipped.count): \(reasons, privacy: .public)
+            """)
+        guard defaults.string(forKey: "debugRemoveSelection") != "review",
+              !defaults.bool(forKey: "debugAllowPhotoEdits")
+        else { return }
+        removal.confirm(includingLeftOut: defaults.string(forKey: "debugRemoveSelection") == "all")
+    }
+}
+
+/// Mirrors in a development build. The user's own instance is always running, and backs up
+/// the real archive; a development build mustn't do the same alongside it.
+///
+/// - A development build copies only for mirrors given on the command line
+///   (`-mirrorsFile <json>`), and only then runs them on its own: on the schedule, when a drive
+///   connects, after an import. Without them, a run only compares, and logs a dry run.
+/// - `-debugRunMirrors YES` runs every enabled mirror about 3 seconds after launch, and
+///   `-debugCheckMirrors YES` compares them, copying nothing. Both only in a test instance
+///   (see `DebugIsolation`). `/usr/bin/log stream` with the `backup` category shows each
+///   compare's counts and each run's outcome.
+@MainActor
+enum DebugMirrors {
+    static var fromArguments: Bool {
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        return arguments[ImportSettings.Key.mirrors] != nil || arguments[ImportSettings.Key.mirrorsFile] != nil
+    }
+
+    static func runIfRequested(_ backup: BackupModel) {
+        let defaults = UserDefaults.standard
+        let run = defaults.bool(forKey: "debugRunMirrors")
+        let check = defaults.bool(forKey: "debugCheckMirrors")
+        guard DebugIsolation.isTestRun, run || check else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            Log.backup.debug("debug: \(run ? "running" : "checking", privacy: .public) \(backup.mirrors.count) mirrors")
+            if run { backup.runAll(reason: "debug") } else { backup.checkAll() }
         }
     }
 }

@@ -21,6 +21,45 @@ final class ImportSettings {
         static let libraryPath = "libraryPath"
         static let locationPaths = "locationPaths"
         static let showSubfolders = "showPhotosInSubfolders"
+        static let copyLiveMovies = "copyLiveMovies"
+        static let copyRawOnly = "photosRawOnly"
+        /// JSON. A test run passes its own as a file, `-mirrorsFile <path>`: the command line
+        /// reads values as property lists, and quietly drops a JSON array.
+        static let mirrors = "mirrors"
+        static let mirrorsFile = "mirrorsFile"
+        static let backupSchedule = "backupSchedule"
+        static let backupOnMount = "backupWhenDriveConnects"
+        static let backupAfterImport = "backupAfterImport"
+        static let notifyBackupProblems = "notifyBackupProblems"
+    }
+
+    /// How often the mirrors run on their own.
+    enum BackupSchedule: String, CaseIterable, Identifiable {
+        case hourly
+        case every6Hours
+        case daily
+        /// Only when a drive connects, after an import, or when asked.
+        case manual
+
+        var id: Self { self }
+
+        var interval: Duration? {
+            switch self {
+            case .hourly: .seconds(3600)
+            case .every6Hours: .seconds(6 * 3600)
+            case .daily: .seconds(24 * 3600)
+            case .manual: nil
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .hourly: "Every hour"
+            case .every6Hours: "Every 6 hours"
+            case .daily: "Once a day"
+            case .manual: "Only when asked"
+            }
+        }
     }
 
     var primaryRootPath: String { didSet { defaults.set(primaryRootPath, forKey: Key.primaryRoot) } }
@@ -38,6 +77,20 @@ final class ImportSettings {
     /// Whether a location's folder shows the photos in every folder beneath it too, the way
     /// Lightroom's "Show Photos in Subfolders" does.
     var showSubfolders: Bool { didSet { defaults.set(showSubfolders, forKey: Key.showSubfolders) } }
+    /// Whether an import from iCloud Photos copies a Live Photo's movie as well as its still.
+    var copyLiveMovies: Bool { didSet { defaults.set(copyLiveMovies, forKey: Key.copyLiveMovies) } }
+    /// Whether an import from iCloud Photos copies only the RAW of a RAW pair — Halide's DNG
+    /// without the HEIC it rendered. Unstacked, the HEIC can still be picked on its own.
+    var copyRawOnly: Bool { didSet { defaults.set(copyRawOnly, forKey: Key.copyRawOnly) } }
+    /// Folders kept copied into others: the archive's backup (`Mirror`).
+    var mirrors: [Mirror] { didSet { saveMirrors() } }
+    var backupSchedule: BackupSchedule { didSet { defaults.set(backupSchedule.rawValue, forKey: Key.backupSchedule) } }
+    /// Run the mirrors when a drive they use connects.
+    var backupOnMount: Bool { didSet { defaults.set(backupOnMount, forKey: Key.backupOnMount) } }
+    /// Run the mirrors after an import, so what it copied gets everywhere else too.
+    var backupAfterImport: Bool { didSet { defaults.set(backupAfterImport, forKey: Key.backupAfterImport) } }
+    /// Say so, in a notification, when a backup fails or hasn't succeeded in two days.
+    var notifyBackupProblems: Bool { didSet { defaults.set(notifyBackupProblems, forKey: Key.notifyBackupProblems) } }
 
     /// Where the import history lives. Nobody sets this in the app. It exists so a
     /// development run can keep its imports out of the real history.
@@ -52,6 +105,11 @@ final class ImportSettings {
             Key.openOnCardInsert: true,
             Key.stackPairs: true,
             Key.showSubfolders: true,
+            Key.copyRawOnly: true,
+            Key.backupSchedule: BackupSchedule.every6Hours.rawValue,
+            Key.backupOnMount: true,
+            Key.backupAfterImport: true,
+            Key.notifyBackupProblems: true,
         ])
         primaryRootPath = defaults.string(forKey: Key.primaryRoot) ?? ""
         cameraTemplate = defaults.string(forKey: Key.cameraTemplate) ?? ""
@@ -62,7 +120,55 @@ final class ImportSettings {
         stackPairs = defaults.bool(forKey: Key.stackPairs)
         locationPaths = defaults.stringArray(forKey: Key.locationPaths) ?? []
         showSubfolders = defaults.bool(forKey: Key.showSubfolders)
+        copyLiveMovies = defaults.bool(forKey: Key.copyLiveMovies)
+        copyRawOnly = defaults.bool(forKey: Key.copyRawOnly)
+        mirrors = Self.readMirrors(defaults)
+        backupSchedule = defaults.string(forKey: Key.backupSchedule).flatMap(BackupSchedule.init) ?? .every6Hours
+        backupOnMount = defaults.bool(forKey: Key.backupOnMount)
+        backupAfterImport = defaults.bool(forKey: Key.backupAfterImport)
+        notifyBackupProblems = defaults.bool(forKey: Key.notifyBackupProblems)
         libraryPath = defaults.string(forKey: Key.libraryPath) ?? LibraryStore.defaultPath
+    }
+
+    private static func readMirrors(_ defaults: UserDefaults) -> [Mirror] {
+        var data = defaults.string(forKey: Key.mirrors).map { Data($0.utf8) } ?? defaults.data(forKey: Key.mirrors)
+        #if DEBUG
+        if let path = defaults.string(forKey: Key.mirrorsFile) { data = FileManager.default.contents(atPath: path) }
+        #endif
+        guard let data else { return [] }
+        do {
+            return try JSONDecoder().decode([Mirror].self, from: data)
+        } catch {
+            Log.app.error("Couldn't read the mirrors setting: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    private func saveMirrors() {
+        guard let data = try? JSONEncoder().encode(mirrors) else { return }
+        #if DEBUG
+        // A test run's mirrors stay its own. The installed app shares these defaults: saved
+        // here, scratch folders would be what it backs up at the next login.
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        if let path = arguments[Key.mirrorsFile] as? String {
+            try? data.write(to: URL(filePath: path))
+            return
+        }
+        if arguments[Key.mirrors] != nil { return }
+        #endif
+        defaults.set(String(decoding: data, as: UTF8.self), forKey: Key.mirrors)
+    }
+
+    /// Mirrors to start from, made of the import folder and its backup: the photos
+    /// themselves, and `~/Pictures`' year folders. A Lightroom catalog's folder isn't known
+    /// here; Settings adds it from a folder the user picks.
+    var suggestedMirrors: [Mirror] {
+        guard !primaryRootPath.isEmpty, !backupRootPath.isEmpty else { return [] }
+        let pictures = URL.homeDirectory.appending(path: "Pictures").path(percentEncoded: false)
+        return [
+            .photoArchive(source: primaryRootPath, destination: backupRootPath),
+            .yearFolders(source: pictures, destination: backupRootPath),
+        ]
     }
 
     /// The layout for a kind of import. An empty field means the default.
@@ -86,6 +192,10 @@ final class ImportSettings {
         guard backupEnabled, !backupRootPath.isEmpty else { return nil }
         return Destination(root: URL(filePath: backupRootPath, directoryHint: .isDirectory), template: template(for: profile))
     }
+
+    /// Where imports from iCloud Photos go: the import folder, laid out like a camera's.
+    var photosPrimary: Destination? { primary(for: .camera) }
+    var photosBackup: Destination? { backup(for: .camera) }
 
     /// For when only the drive matters, not the layout.
     var primary: Destination? { primary(for: .camera) }

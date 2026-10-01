@@ -22,8 +22,11 @@ public struct ImportProgress: Sendable, Equatable {
         self.currentFile = currentFile
     }
 
+    /// By bytes when their total is known — it isn't for everything in iCloud — and by
+    /// files otherwise.
     public var fraction: Double {
-        byteCount > 0 ? min(1, Double(bytesDone) / Double(byteCount)) : 0
+        if byteCount > 0 { return min(1, Double(bytesDone) / Double(byteCount)) }
+        return fileCount > 0 ? min(1, Double(filesDone) / Double(fileCount)) : 0
     }
 }
 
@@ -35,6 +38,13 @@ public struct FileFailure: Sendable, Hashable, Identifiable {
     init(url: URL, error: any Error) {
         id = url.path(percentEncoded: false)
         fileName = url.lastPathComponent
+        message = error.localizedDescription
+    }
+
+    /// For something that isn't a file yet: an original in the Photos library.
+    init(id: String, fileName: String, error: any Error) {
+        self.id = id
+        self.fileName = fileName
         message = error.localizedDescription
     }
 }
@@ -64,10 +74,15 @@ public struct ImportReport: Sendable {
 
 public enum ImportError: Error, LocalizedError {
     case destinationUnavailable(String)
+    /// The drive, how much the import needs, and how much is free.
+    case notEnoughSpace(String, needed: Int64, available: Int64)
 
     public var errorDescription: String? {
         switch self {
-        case .destinationUnavailable(let drive): "\(drive) isn't connected."
+        case .destinationUnavailable(let drive):
+            "\(drive) isn't connected."
+        case .notEnoughSpace(let drive, let needed, let available):
+            "\(drive) has \(available.formatted(.byteCount(style: .file))) free; this needs \(needed.formatted(.byteCount(style: .file)))."
         }
     }
 }
@@ -89,6 +104,7 @@ public struct Importer: Sendable {
         primary: Destination,
         backup: Destination?,
         sourceName: String,
+        origin: ImportOrigin? = nil,
         profile: ImportProfile = .camera,
         rolls: [FilmRoll] = [],
         progress: @escaping @Sendable (ImportProgress) -> Void
@@ -111,7 +127,8 @@ public struct Importer: Sendable {
             primaryRoot: primary.root.path(percentEncoded: false),
             backupRoot: backup?.root.path(percentEncoded: false),
             fileCount: 0,
-            byteCount: 0
+            byteCount: 0,
+            origin: origin
         )
         save(session)
         report.sessionID = store == nil ? nil : session.id
@@ -256,7 +273,7 @@ public struct Importer: Sendable {
 
     /// Copies imported files from the primary to their backup path, each checked against
     /// the hash taken from the card. Returns the ids of the files now backed up.
-    private func backUp(
+    func backUp(
         _ files: [ImportedFile],
         into report: inout ImportReport,
         progress: @escaping @Sendable (ImportProgress) -> Void
@@ -312,7 +329,7 @@ public struct Importer: Sendable {
         return done
     }
 
-    private func save(_ session: ImportSession) {
+    func save(_ session: ImportSession) {
         do { try store?.save(session) } catch {
             Log.store.error("Couldn't save import session: \(error.localizedDescription, privacy: .public)")
         }

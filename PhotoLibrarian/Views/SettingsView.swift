@@ -2,7 +2,38 @@ import PhotoLibrarianCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Settings' tabs. The one showing is kept, so the Backup view can open Settings at Backup.
+enum SettingsTab: String {
+    case general
+    case backup
+
+    static let storageKey = "settingsTab"
+}
+
 struct SettingsView: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage(SettingsTab.storageKey) private var tab = SettingsTab.general
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
+                GeneralSettings()
+            }
+            Tab("Backup", systemImage: "externaldrive.badge.timemachine", value: SettingsTab.backup) {
+                BackupSettingsTab()
+            }
+        }
+        .onChange(of: app.settings.destinationsKey) { app.settingsChanged() }
+        .onAppear {
+            app.windows.settingsOpened()
+            app.loginItem.refresh()
+        }
+        .onDisappear { app.windows.settingsClosed() }
+    }
+}
+
+/// Where imports go, how they're laid out, and watching for cards.
+struct GeneralSettings: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -21,9 +52,9 @@ struct SettingsView: View {
                 FolderField(path: $settings.backupRootPath)
                     .disabled(!settings.backupEnabled)
             } header: {
-                Text("Backup")
+                Text("Back Up Imports To")
             } footer: {
-                Text("When this drive isn't connected, backups wait and run as soon as it is.")
+                Text("Each import is copied here too, and verified. When this drive isn't connected, backups wait and run as soon as it is. The Backup tab keeps everything else copied.")
             }
 
             Section {
@@ -57,19 +88,22 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Stack RAW + JPEG pairs into one item", isOn: $settings.stackPairs)
+                Toggle("Stack pairs into one item", isOn: $settings.stackPairs)
             } footer: {
-                Text("Unstacked, a RAW and its JPEG are separate items, so you can import just one of them. Also in View › Stack RAW + JPEG Pairs (⌥⌘S).")
+                Text("A RAW and its JPEG, or a Live Photo and its movie. Unstacked, each is an item of its own, so you can import just one of them. Also in View › Stack Pairs (⌥⌘S).")
+            }
+
+            Section {
+                Toggle("Copy only the RAW of a RAW pair", isOn: $settings.copyRawOnly)
+                Toggle("Copy Live Photo movies too", isOn: $settings.copyLiveMovies)
+            } header: {
+                Text("iCloud Photos")
+            } footer: {
+                Text("Photos from iCloud are copied into the import folder, filed by the day each was taken, and backed up like camera imports. A RAW pair — Halide's DNG and HEIC, ProRAW with HEIF — is the RAW to edit and the picture the app rendered from it; unstack a pair to copy its HEIC too. A Live Photo's movie goes next to its photo, with the same name.")
             }
         }
         .formStyle(.grouped)
         .frame(width: 580)
-        .onChange(of: settings.destinationsKey) { app.settingsChanged() }
-        .onAppear {
-            app.windows.settingsOpened()
-            app.loginItem.refresh()
-        }
-        .onDisappear { app.windows.settingsClosed() }
     }
 }
 

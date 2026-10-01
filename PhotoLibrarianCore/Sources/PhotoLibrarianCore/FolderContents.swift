@@ -92,6 +92,17 @@ extension URL {
             && isDirectory.boolValue
     }
 
+    /// A folder to copy into or from right now: there — and, under `/Volumes`, on a drive
+    /// of its own. A folder left at a drive's mount point once the drive has gone is on
+    /// the boot disk: copying into it would fill the boot disk with the backup, and
+    /// comparing against it would find everything missing.
+    public var isAvailableFolder: Bool {
+        guard isExistingFolder else { return false }
+        guard standardizedFileURL.path(percentEncoded: false).hasPrefix("/Volumes/") else { return true }
+        let values = try? resourceValues(forKeys: [.volumeIsRootFileSystemKey])
+        return values?.volumeIsRootFileSystem != true
+    }
+
     /// `Photo SSD` for anything under `/Volumes/Photo SSD`, `This Mac` otherwise. Worked out
     /// from the path, so it's known while the drive is unplugged and can't be asked its name.
     public var driveName: String {

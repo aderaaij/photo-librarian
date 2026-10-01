@@ -229,10 +229,10 @@ struct LocationView: View {
         if visible.hasPairs {
             ToolbarItem {
                 Toggle(isOn: stackPairs) {
-                    Label("Stack RAW + JPEG", systemImage: "square.stack")
+                    Label("Stack Pairs", systemImage: "square.stack")
                 }
                 .toggleStyle(.button)
-                .help("Stack RAW + JPEG")
+                .help("Show a RAW and its JPEG, or a Live Photo and its movie, as one item")
             }
         }
         ToolbarItem {

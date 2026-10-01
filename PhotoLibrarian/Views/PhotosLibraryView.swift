@@ -8,6 +8,7 @@ import SwiftUI
 /// everything in iCloud.
 struct PhotosLibraryView: View {
     @Bindable var model: PhotosLibraryModel
+    @Environment(AppModel.self) private var app
     @AppStorage("tileSize") private var tileSize = 180.0
 
     var body: some View {
@@ -19,10 +20,20 @@ struct PhotosLibraryView: View {
             .sheet(isPresented: previewing) {
                 PhotosPreview(model: model)
             }
+            .sheet(isPresented: removing) {
+                PhotosRemovalSheet(removal: model.removal)
+            }
+            .alert("Photos Didn't Remove Them", isPresented: removalFailed) {
+                Button("OK") { model.removal.error = nil }
+            } message: {
+                Text(model.removal.error ?? "")
+            }
             .inspector(isPresented: $model.isInspectorShown) {
-                PhotosInspector(editor: model.editor)
+                PhotosInspector(editor: model.editor, library: model)
                     .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             }
+            .onChange(of: app.settings.copyLiveMovies) { model.importSettingsChanged() }
+            .onChange(of: app.settings.copyRawOnly) { model.importSettingsChanged() }
     }
 
     @ViewBuilder private var content: some View {
@@ -52,14 +63,30 @@ struct PhotosLibraryView: View {
             ProgressView("Reading the Photos library…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .ready:
-            if model.days.isEmpty {
-                ContentUnavailableView(
-                    "No Photos",
-                    systemImage: "photo.on.rectangle.angled",
-                    description: Text("The Photos library on this Mac is empty.")
-                )
-            } else {
-                grid
+            Group {
+                if model.days.isEmpty && model.importFilter == .notImported {
+                    ContentUnavailableView(
+                        "Everything's Imported",
+                        systemImage: "checkmark.circle",
+                        description: Text("Every photo and video here is in the archive.")
+                    )
+                } else if model.days.isEmpty {
+                    ContentUnavailableView(
+                        "No Photos",
+                        systemImage: "photo.on.rectangle.angled",
+                        description: Text("The Photos library on this Mac is empty.")
+                    )
+                } else {
+                    grid
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if app.settings.photosPrimary == nil {
+                    PhotosSetupBar()
+                } else {
+                    PhotosImportBar(model: model)
+                }
             }
         }
     }
@@ -77,15 +104,23 @@ struct PhotosLibraryView: View {
                             ) {
                                 // By place within the day, so a new photo elsewhere doesn't
                                 // rebuild every tile after it.
-                                ForEach(0..<day.range.count, id: \.self) { offset in
-                                    tile(day.range.lowerBound + offset)
+                                ForEach(model.tiles(in: day)) { ref in
+                                    if let asset = model.asset(at: ref.index) {
+                                        tile(ref.index, asset: asset, parts: ref.parts)
+                                    }
                                 }
                             }
                             .padding(.horizontal, 20)
                             .padding(.top, 14)
                             .padding(.bottom, 24)
                         } header: {
-                            PhotosDayHeader(day: day)
+                            PhotosDayHeader(
+                                day: day,
+                                notImported: model.notImportedCount(in: day),
+                                allSelected: model.isSelected(day)
+                            ) {
+                                model.selectDay(day, !model.isSelected(day))
+                            }
                         }
                     }
                 }
@@ -111,21 +146,42 @@ struct PhotosLibraryView: View {
         }
     }
 
-    @ViewBuilder private func tile(_ index: Int) -> some View {
-        if let asset = model.asset(at: index) {
-            PhotosTile(asset: asset, size: tileSize, isSelected: model.isSelected(asset))
-                .onTapGesture { model.select(index, mode: Self.selectMode) }
-                // A double click selects as its first click does, then previews.
-                .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewIndex = index })
-                .accessibilityAction { model.select(index, mode: .only) }
-                .accessibilityAction(named: "Preview") { model.previewIndex = index }
-                .contextMenu {
-                    Button("Preview") { model.previewIndex = index }
-                    Button("Show Info") {
-                        if !model.isSelected(asset) { model.select(index, mode: .only) }
-                        model.isInspectorShown = true
-                    }
-                }
+    private func tile(_ index: Int, asset: PHAsset, parts: [PhotosPick.Part]) -> some View {
+        PhotosTile(
+            asset: asset,
+            parts: parts,
+            size: tileSize,
+            split: !model.stacksPairs,
+            selection: model.selectionState(of: asset, parts: parts),
+            status: model.archiveStatus(of: asset, parts: parts)
+        )
+        .onTapGesture { model.select(index, parts: parts, mode: Self.selectMode) }
+        // A double click selects as its first click does, then previews.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewIndex = index })
+        .accessibilityAction { model.select(index, parts: parts, mode: .only) }
+        .accessibilityAction(named: "Preview") { model.previewIndex = index }
+        .contextMenu {
+            let acting = model.contextPicks(asset, parts: parts)
+            let importable = model.importer.importable(acting)
+            let assets = Set(acting.map(\.assetID))
+            Button("Preview") { model.previewIndex = index }
+            Button("Show Info") {
+                model.selectForContextMenu(index, parts: parts)
+                model.isInspectorShown = true
+            }
+            Divider()
+            Button(importable.isEmpty
+                   ? "Imported"
+                   : "Import ^[\(Set(importable.map(\.assetID)).count) Item](inflect: true)") {
+                model.selectForContextMenu(index, parts: parts)
+                model.importSelection()
+            }
+            .disabled(importable.isEmpty || model.importer.isBusy || !app.primaryOnline)
+            Button("Remove from iCloud…") {
+                model.selectForContextMenu(index, parts: parts)
+                model.removeSelectionFromPhotos()
+            }
+            .disabled(!assets.contains { model.importer.archive[$0] != nil })
         }
     }
 
@@ -139,15 +195,33 @@ struct PhotosLibraryView: View {
 
     private var subtitle: Text {
         guard model.phase == .ready else { return Text(verbatim: "") }
-        switch model.filter {
-        case .all: return Text("^[\(model.photoCount) photo](inflect: true) · ^[\(model.videoCount) video](inflect: true)")
-        case .photos: return Text("^[\(model.photoCount) photo](inflect: true)")
-        case .videos: return Text("^[\(model.videoCount) video](inflect: true)")
+        let total = model.photoCount + model.videoCount
+        if model.importFilter == .notImported {
+            return Text("^[\(total) item](inflect: true) not imported")
         }
+        let counts = switch model.filter {
+        case .all: Text("^[\(model.photoCount) photo](inflect: true) · ^[\(model.videoCount) video](inflect: true)")
+        case .photos: Text("^[\(model.photoCount) photo](inflect: true)")
+        case .videos: Text("^[\(model.videoCount) video](inflect: true)")
+        }
+        guard let imported = model.importedCount else { return counts }
+        return Text("\(counts) · \(total - imported) not imported")
     }
 
     private var previewing: Binding<Bool> {
         Binding(get: { model.previewIndex != nil }, set: { if !$0 { model.previewIndex = nil } })
+    }
+
+    private var removing: Binding<Bool> {
+        Binding(get: { model.removal.isPresented }, set: { if !$0 { model.removal.dismiss() } })
+    }
+
+    private var removalFailed: Binding<Bool> {
+        Binding(get: { model.removal.error != nil }, set: { if !$0 { model.removal.error = nil } })
+    }
+
+    private var stackPairs: Binding<Bool> {
+        Binding(get: { app.settings.stackPairs }, set: { app.settings.stackPairs = $0 })
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -160,6 +234,23 @@ struct PhotosLibraryView: View {
             .pickerStyle(.segmented)
             .disabled(model.phase != .ready && model.phase != .loading)
             .help("Show photos, videos or both")
+        }
+        ToolbarItem {
+            Picker("Imported", selection: $model.importFilter) {
+                ForEach(PhotosLibraryModel.ImportFilter.allCases) { filter in
+                    Text(filter.title).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.phase != .ready && model.phase != .loading)
+            .help("Show everything, or only what isn't in the archive yet")
+        }
+        ToolbarItem {
+            Toggle(isOn: stackPairs) {
+                Label("Stack Pairs", systemImage: "square.stack")
+            }
+            .toggleStyle(.button)
+            .help("Show a RAW and its HEIC, or a Live Photo and its movie, as one item. Unstacked, each can be picked on its own.")
         }
         ToolbarItem {
             Slider(value: $tileSize, in: 120...300) {
@@ -181,9 +272,12 @@ struct PhotosLibraryView: View {
     }
 }
 
-/// A day's heading: the date and how much was taken.
+/// A day's heading: the date, how much was taken, and how much of it isn't imported.
 struct PhotosDayHeader: View {
     let day: PhotosDay
+    let notImported: Int
+    let allSelected: Bool
+    let toggle: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -191,7 +285,16 @@ struct PhotosDayHeader: View {
                 .font(.title3.weight(.semibold))
             Text("^[\(day.range.count) item](inflect: true)")
                 .foregroundStyle(.secondary)
+            if notImported == 0 {
+                Label("Imported", systemImage: "checkmark")
+                    .foregroundStyle(.secondary)
+            } else if notImported < day.range.count {
+                Text("\(notImported) not imported")
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
+            Button(allSelected ? "Deselect Day" : "Select Day", action: toggle)
+                .buttonStyle(.link)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
@@ -199,11 +302,46 @@ struct PhotosDayHeader: View {
     }
 }
 
-/// One asset in the grid: its thumbnail, its name, and when it was taken.
+/// Where an import from iCloud Photos would go, when that isn't set yet.
+struct PhotosSetupBar: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Label("Choose an import folder in Settings to copy photos into the archive.", systemImage: "externaldrive.badge.plus")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                SettingsLink { Text("Open Settings…") }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+        .background(.bar)
+    }
+}
+
+/// One asset in the grid — or, for a Live Photo that isn't stacked, its still or its
+/// movie: the thumbnail, the name, when it was taken, and whether it's in the archive.
 struct PhotosTile: View {
     let asset: PHAsset
+    var parts: [PhotosPick.Part] = [.main]
     let size: Double
-    var isSelected = false
+    /// One part of an unstacked pair, rather than the pair.
+    var split = false
+    var selection: ImportModel.SelectionState = .none
+    var status: PhotosArchiveStatus = .notImported
+
+    private var isSelected: Bool { selection != .none }
+    /// Just a Live Photo's movie.
+    private var isMovie: Bool { parts == [.liveMovie] }
+
+    /// The file this tile is: the movie, the rendered picture — or for the photo itself,
+    /// a pair's RAW, which is what's edited.
+    private var name: String? {
+        if isMovie { return details?.movieFilename }
+        if parts == [.rendered] { return details?.renderedFilename }
+        return details?.rawFilename ?? details?.filename
+    }
 
     @State private var thumbnail: Thumbnail?
     /// Whose thumbnail is showing. A tile keeps its place in the grid when the library
@@ -215,10 +353,10 @@ struct PhotosTile: View {
         VStack(alignment: .leading, spacing: 6) {
             picture
             VStack(alignment: .leading, spacing: 1) {
-                Text(details?.filename ?? " ")
+                Text(name ?? " ")
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                Text([asset.timeOfDay, details?.formatLabel].compactMap { $0 }.joined(separator: " · "))
+                Text([asset.timeOfDay, formatLabel].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -261,28 +399,88 @@ struct PhotosTile: View {
         }
         .frame(width: size, height: size * 0.8)
         .overlay {
+            // Dashed when only part of a stacked Live Photo is picked.
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 3)
+                .strokeBorder(
+                    isSelected ? Color.accentColor : .clear,
+                    style: StrokeStyle(lineWidth: 3, dash: selection == .some ? [7, 5] : [])
+                )
+        }
+        .overlay(alignment: .topLeading) {
+            PhotosArchiveBadge(status: status)
+                .padding(7)
         }
         .overlay(alignment: .bottomLeading) {
-            PhotosBadges(asset: asset)
-                .padding(7)
+            if isMovie {
+                Badge(title: "Live Movie", symbol: "livephoto.play", tint: .secondary)
+                    .padding(7)
+            } else {
+                PhotosBadges(asset: asset, withMovie: parts.contains(.liveMovie))
+                    .padding(7)
+            }
         }
     }
 
+    /// What's copied: a stacked RAW pair says when its rendered picture isn't.
+    private var formatLabel: String? {
+        let ext = { (name: String?) in name.map { ($0 as NSString).pathExtension.uppercased() } }
+        if isMovie || parts == [.rendered] || (split && details?.rawFilename != nil) { return ext(name) }
+        guard var label = details?.formatLabel else { return nil }
+        if let raw = details?.rawFilename, let rendered = details?.renderedFilename, !parts.contains(.rendered) {
+            label = "\(ext(raw) ?? "RAW") · \(ext(rendered) ?? "rendered") not copied"
+        }
+        guard parts.contains(.liveMovie), let movie = details?.movieFilename else { return label }
+        return "\(label) + \(ext(movie) ?? "MOV")"
+    }
+
     private var accessibilityDescription: String {
-        var parts = [details?.filename, details?.formatLabel].compactMap { $0 }
+        var parts = [name, formatLabel].compactMap { $0 }
+        if isMovie { parts.append("Live Photo movie") }
         if let date = asset.creationDate { parts.append(date.formatted(date: .abbreviated, time: .shortened)) }
         if asset.mediaType == .video { parts.append("video, \(asset.durationLabel)") }
         if asset.isFavorite { parts.append("favorite") }
         if let rating = asset.ratingValue, rating > 0 { parts.append("\(rating) stars") }
+        switch status {
+        case .notImported: break
+        case .partial: parts.append("partly imported")
+        case .imported: parts.append("imported")
+        case .waitingForBackup: parts.append("imported, backup waiting")
+        case .onBothDrives: parts.append("imported and on both drives")
+        }
+        if selection == .some { parts.append("partly picked") }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// Whether a tile is in the archive, and how safely.
+struct PhotosArchiveBadge: View {
+    let status: PhotosArchiveStatus
+
+    var body: some View {
+        switch status {
+        case .notImported:
+            EmptyView()
+        case .partial:
+            Badge(title: "Partly Imported", symbol: "circle.lefthalf.filled", tint: .orange)
+                .help("Part of it is in the archive, but not its RAW or its Live Photo movie")
+        case .imported:
+            Badge(title: "Imported", symbol: "checkmark", tint: .secondary)
+                .help("In the archive, with no backup copy")
+        case .waitingForBackup:
+            Badge(title: "Imported", symbol: "clock", tint: .orange)
+                .help("In the archive; its backup copy is waiting for the backup drive")
+        case .onBothDrives:
+            Badge(title: "Imported", symbol: "checkmark.shield.fill", tint: .green)
+                .help("In the archive and verified on both drives")
+        }
     }
 }
 
 /// What kind of asset a tile is, when it's not a plain photo.
 struct PhotosBadges: View {
     let asset: PHAsset
+    /// A Live Photo stacked with the movie that's imported with it.
+    var withMovie = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -290,8 +488,8 @@ struct PhotosBadges: View {
                 Badge(title: asset.durationLabel, symbol: "video.fill", tint: .secondary)
             }
             if asset.mediaSubtypes.contains(.photoLive) {
-                Badge(title: nil, symbol: "livephoto", tint: .secondary)
-                    .help("Live Photo")
+                Badge(title: nil, symbol: withMovie ? "square.stack" : "livephoto", tint: .secondary)
+                    .help(withMovie ? "Live Photo, stacked with its movie" : "Live Photo")
             }
             if asset.isFavorite {
                 Badge(title: nil, symbol: "heart.fill", tint: .pink)

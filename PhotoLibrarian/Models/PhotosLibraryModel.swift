@@ -30,6 +30,8 @@ struct PhotosYear: Identifiable, Sendable {
 /// Nothing here changes the library. The only changes are to a photo's details — caption,
 /// keywords, rating, favourite, date, location — and they all go through `PhotosEditor`,
 /// on the user's own action. The originals are never touched: the one rule covers them too.
+/// Importing copies them into the archive (`PhotosImportModel`); removing one from the
+/// library, once it's safely there, is the one exception (`PhotosRemovalModel`).
 @MainActor @Observable
 final class PhotosLibraryModel {
     /// How a click changes the selection.
@@ -76,6 +78,15 @@ final class PhotosLibraryModel {
         }
     }
 
+    /// Everything, or only what isn't in the archive yet.
+    enum ImportFilter: String, CaseIterable, Identifiable {
+        case all
+        case notImported
+
+        var id: Self { self }
+        var title: String { self == .all ? "All" : "Not Imported" }
+    }
+
     private(set) var phase: Phase = .idle
     /// Newest first. Tiles read their asset from here by index; `days` holds the ranges.
     private(set) var assets: PHFetchResult<PHAsset>?
@@ -83,6 +94,8 @@ final class PhotosLibraryModel {
     private(set) var years: [PhotosYear] = []
     private(set) var photoCount = 0
     private(set) var videoCount = 0
+    /// Of what the fetch holds, how many are in the archive. Nil until it's been counted.
+    private(set) var importedCount: Int?
     var filter: Filter = .all {
         didSet {
             guard filter != oldValue else { return }
@@ -90,14 +103,34 @@ final class PhotosLibraryModel {
             reload(showingProgress: true)
         }
     }
+    var importFilter: ImportFilter = .all {
+        didSet {
+            // Before access is granted there's nothing to fetch again: `start` fetches.
+            guard importFilter != oldValue, phase != .idle else { return }
+            clearSelection()
+            reload(showingProgress: true)
+        }
+    }
     /// The index of the asset being previewed.
     var previewIndex: Int?
-    /// The selected assets, by `localIdentifier`, so a selection outlasts a reload.
-    private(set) var selection: Set<String> = [] {
-        didSet { if selection != oldValue { editor.load(Array(selection)) } }
+    /// What's picked: assets by `localIdentifier`, so a selection outlasts a reload, and for
+    /// a Live Photo whose movie is copied, which parts.
+    private(set) var picks: Set<PhotosPick> = [] {
+        didSet {
+            let ids = Set(picks.map(\.assetID))
+            if ids != selectedIDs {
+                selectedIDs = ids
+                editor.load(Array(ids))
+            }
+        }
     }
+    /// The assets with anything picked: what the inspector shows.
+    private(set) var selectedIDs: Set<String> = []
     var isInspectorShown = false
     let editor = PhotosEditor()
+    let importer: PhotosImportModel
+    let removal: PhotosRemovalModel
+    private let settings: ImportSettings
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var changeTask: Task<Void, Never>?
@@ -111,41 +144,203 @@ final class PhotosLibraryModel {
     @ObservationIgnored private var debugSelectNewest = UserDefaults.standard.integer(forKey: "debugSelectNewest")
     #endif
 
+    init(settings: ImportSettings, store: LibraryStore?) {
+        self.settings = settings
+        importer = PhotosImportModel(settings: settings, store: store)
+        removal = PhotosRemovalModel(store: store)
+        importer.onArchiveChanged = { [weak self] in self?.archiveChanged() }
+        removal.onRemoved = { [weak self] in self?.importer.reloadArchive() }
+        #if DEBUG
+        // `-debugImportFilter notImported` opens on what isn't imported yet.
+        if let filter = UserDefaults.standard.string(forKey: "debugImportFilter").flatMap(ImportFilter.init) {
+            importFilter = filter
+        }
+        #endif
+    }
+
     func asset(at index: Int) -> PHAsset? {
         guard let assets, index >= 0, index < assets.count else { return nil }
         return assets.object(at: index)
     }
 
-    // MARK: Selection
+    // MARK: Tiles
 
-    func isSelected(_ asset: PHAsset) -> Bool {
-        selection.contains(asset.localIdentifier)
+    /// Whether a Live Photo's movie is something to pick: only when movies are imported.
+    var showsLiveMovies: Bool { settings.copyLiveMovies }
+
+    /// Whether pairs show as one tile: a RAW and the picture rendered from it, a Live Photo
+    /// and its movie.
+    var stacksPairs: Bool { settings.stackPairs }
+
+    /// Assets known to be RAW pairs — Halide's DNG and HEIC, ProRAW with HEIF. Only needed
+    /// when pairs are unstacked, and read a day at a time in the background.
+    private(set) var rawPairs: Set<String> = []
+    @ObservationIgnored private var pairsChecked: Set<String> = []
+
+    /// What a stacked tile stands for, and what selecting a day or a range picks: the
+    /// photo — a pair's RAW — then the rendered picture unless only RAWs are copied, then a
+    /// Live Photo's movie when movies are.
+    private func stackedParts(_ asset: PHAsset) -> [PhotosPick.Part] {
+        var parts: [PhotosPick.Part] = [.main]
+        if !settings.copyRawOnly && asset.mediaType == .image { parts.append(.rendered) }
+        if showsLiveMovies && asset.isLivePhoto { parts.append(.liveMovie) }
+        return parts
     }
 
-    func select(_ index: Int, mode: SelectMode) {
+    /// The tiles an asset shows as, each with the parts it stands for. Unstacked, a RAW
+    /// pair is its RAW and its rendered picture, and a Live Photo whose movie is imported is
+    /// a still and a movie — the way a RAW and its JPEG are on a card.
+    func tiles(for asset: PHAsset) -> [[PhotosPick.Part]] {
+        if settings.stackPairs { return [stackedParts(asset)] }
+        var tiles: [[PhotosPick.Part]] = [[.main]]
+        if rawPairs.contains(asset.localIdentifier) { tiles.append([.rendered]) }
+        if showsLiveMovies && asset.isLivePhoto { tiles.append([.liveMovie]) }
+        return tiles
+    }
+
+    /// A day's tiles, in order. Identified by place within the day, so a new photo
+    /// elsewhere doesn't rebuild every tile after it.
+    func tiles(in day: PhotosDay) -> [PhotosTileRef] {
+        if !settings.stackPairs { findRawPairs(in: day) }
+        return day.range.flatMap { index in
+            guard let asset = asset(at: index) else { return [PhotosTileRef]() }
+            return tiles(for: asset).map { PhotosTileRef(offset: index - day.range.lowerBound, index: index, parts: $0) }
+        }
+    }
+
+    /// Reads which of a day's photos are RAW pairs, so they can split in two. It takes a
+    /// list of each one's files, so it happens off the main actor, the first time a day is
+    /// shown unstacked.
+    private func findRawPairs(in day: PhotosDay) {
+        let ids = day.range.compactMap { index -> String? in
+            guard let asset = asset(at: index), asset.mediaType == .image,
+                  !pairsChecked.contains(asset.localIdentifier)
+            else { return nil }
+            return asset.localIdentifier
+        }
+        guard !ids.isEmpty else { return }
+        pairsChecked.formUnion(ids)
+        Task {
+            let found = await PhotosResources.rawPairs(ids)
+            if !found.isSubset(of: rawPairs) { rawPairs.formUnion(found) }
+        }
+    }
+
+    /// How much of a tile is picked.
+    func selectionState(of asset: PHAsset, parts: [PhotosPick.Part]) -> ImportModel.SelectionState {
+        let picked = parts.count { picks.contains(PhotosPick(assetID: asset.localIdentifier, part: $0)) }
+        if picked == 0 { return .none }
+        return picked == parts.count ? .all : .some
+    }
+
+    /// How much of the archive holds of what a tile stands for.
+    func archiveStatus(of asset: PHAsset, parts: [PhotosPick.Part]) -> PhotosArchiveStatus {
+        guard let state = importer.archive[asset.localIdentifier] else { return .notImported }
+        let id = asset.localIdentifier
+        let kinds = state.kinds.filter { parts.contains(importer.part(of: $0, in: state)) }
+        // Some of it but not all: a JPEG without its RAW, a still without its movie.
+        if parts.contains(where: { !importer.isArchived(id, part: $0) }) {
+            return kinds.isEmpty ? .notImported : .partial
+        }
+        if !kinds.subtracting(state.backedUp).intersection(state.waiting).isEmpty { return .waitingForBackup }
+        return kinds.isSubset(of: state.backedUp) ? .onBothDrives : .imported
+    }
+
+    /// How many of a day's assets aren't in the archive yet.
+    func notImportedCount(in day: PhotosDay) -> Int {
+        day.range.count { index in
+            guard let id = asset(at: index)?.localIdentifier else { return false }
+            return !importer.isArchived(id, part: .main)
+        }
+    }
+
+    // MARK: Selection
+
+    /// What selecting a whole asset picks — by a day, or a ⇧-click range.
+    private func allPicks(of asset: PHAsset) -> [PhotosPick] {
+        stackedParts(asset).map { PhotosPick(assetID: asset.localIdentifier, part: $0) }
+    }
+
+    func select(_ index: Int, parts: [PhotosPick.Part], mode: SelectMode) {
         guard let id = asset(at: index)?.localIdentifier else { return }
+        let tile = Set(parts.map { PhotosPick(assetID: id, part: $0) })
         switch mode {
         case .only:
-            selection = [id]
+            picks = tile
             anchor = (index, id)
         case .toggle:
-            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            if tile.isSubset(of: picks) { picks.subtract(tile) } else { picks.formUnion(tile) }
             anchor = (index, id)
         case .extend:
             // The anchor's place is only good while the same asset is still there.
             guard let anchor, asset(at: anchor.index)?.localIdentifier == anchor.id else {
-                select(index, mode: .only)
+                select(index, parts: parts, mode: .only)
                 return
             }
             let range = min(anchor.index, index)...max(anchor.index, index)
-            selection.formUnion(range.compactMap { asset(at: $0)?.localIdentifier })
+            picks.formUnion(range.compactMap { asset(at: $0) }.flatMap(allPicks))
+        }
+    }
+
+    func selectDay(_ day: PhotosDay, _ selected: Bool) {
+        let dayPicks = day.range.compactMap { asset(at: $0) }.flatMap(allPicks)
+        if selected { picks.formUnion(dayPicks) } else { picks.subtract(dayPicks) }
+    }
+
+    func isSelected(_ day: PhotosDay) -> Bool {
+        day.range.allSatisfy { index in
+            guard let asset = asset(at: index) else { return true }
+            return allPicks(of: asset).allSatisfy(picks.contains)
         }
     }
 
     func clearSelection() {
-        selection = []
+        picks = []
         anchor = nil
     }
+
+    /// The picks an import would copy now.
+    var importablePicks: [PhotosPick] { importer.importable(picks) }
+
+    /// How many selected assets have something to import, or to back up.
+    var importableCount: Int { Set(importablePicks.map(\.assetID)).count }
+
+    /// Of those, how many only need backing up: they're imported, without a backup.
+    var backupOnlyCount: Int {
+        let picks = importablePicks
+        let needImport = Set(picks.filter { !importer.isArchived($0.assetID, part: $0.part) }.map(\.assetID))
+        return Set(picks.map(\.assetID)).subtracting(needImport).count
+    }
+
+    func importSelection() { importer.start(picks) }
+
+    /// What a context menu on a tile acts on: the selection when the tile's in it, the tile
+    /// on its own when it isn't — the way the Finder does it.
+    func contextPicks(_ asset: PHAsset, parts: [PhotosPick.Part]) -> Set<PhotosPick> {
+        let tile = Set(parts.map { PhotosPick(assetID: asset.localIdentifier, part: $0) })
+        return tile.isSubset(of: picks) ? picks : tile
+    }
+
+    /// Selects the tile unless the context menu is acting on a selection it's part of.
+    func selectForContextMenu(_ index: Int, parts: [PhotosPick.Part]) {
+        guard let asset = asset(at: index), contextPicks(asset, parts: parts) != picks else { return }
+        select(index, parts: parts, mode: .only)
+    }
+
+    /// Whether movies, or pairs' rendered pictures, are imported changed, and so what
+    /// "imported" means.
+    func importSettingsChanged() {
+        guard phase == .ready else { return }
+        reload(showingProgress: false)
+    }
+
+    /// Selected assets with anything in the archive: worth checking for removal. The
+    /// check says why one can't go.
+    var removableCount: Int {
+        selectedIDs.count { importer.archive[$0] != nil }
+    }
+
+    func removeSelectionFromPhotos() { removal.begin(Array(selectedIDs)) }
 
     /// Asks for access the first time the library is shown, never at launch: a login launch
     /// mustn't put a permission prompt on screen.
@@ -176,26 +371,47 @@ final class PhotosLibraryModel {
             PHPhotoLibrary.shared().register(observer)
             self.observer = observer
         }
+        importer.reloadArchive()
         reload(showingProgress: true)
+    }
+
+    /// An import or a backup changed what's in the archive: the counts, and what "Not
+    /// Imported" shows, are worked out again.
+    private func archiveChanged() {
+        guard phase == .ready || phase == .loading else { return }
+        reload(showingProgress: false)
     }
 
     private func reload(showingProgress: Bool) {
         loadTask?.cancel()
         if showingProgress { phase = .loading }
-        let filter = filter
+        let query = Query(
+            filter: filter,
+            importFilter: importFilter,
+            archived: ArchivedIDs(importer.archive, needsRendered: !settings.copyRawOnly),
+            countsLiveMovies: showsLiveMovies,
+            selected: selectedIDs
+        )
         loadTask = Task {
-            let snapshot = await Self.fetch(filter)
+            let snapshot = await Self.fetch(query)
             guard !Task.isCancelled else { return }
             assets = snapshot.assets
             days = snapshot.days
             years = snapshot.years
             photoCount = snapshot.photoCount
             videoCount = snapshot.videoCount
+            importedCount = snapshot.importedCount
+            // Nothing stays selected out of sight: "Not Imported" drops what was just
+            // imported, and nothing should act on it unseen.
+            if !snapshot.hidden.isEmpty { picks = picks.filter { !snapshot.hidden.contains($0.assetID) } }
             if let index = previewIndex, index >= snapshot.assets.count { previewIndex = nil }
             // A date change moves an asset to another day; its details are read again too.
-            if !selection.isEmpty { editor.refresh() }
+            if !selectedIDs.isEmpty { editor.refresh() }
             phase = .ready
-            Log.photos.notice("Photos library: \(snapshot.photoCount) photos, \(snapshot.videoCount) videos over \(snapshot.days.count) days")
+            Log.photos.notice("""
+                Photos library: \(snapshot.photoCount) photos, \(snapshot.videoCount) videos over \(snapshot.days.count) days, \
+                \(snapshot.importedCount ?? -1) imported
+                """)
             #if DEBUG
             if debugPreviewVideo {
                 if self.filter == .videos {
@@ -206,12 +422,13 @@ final class PhotosLibraryModel {
                 }
             }
             if debugSelectNewest > 0 {
-                selection = Set((0..<min(debugSelectNewest, snapshot.assets.count)).map {
-                    snapshot.assets.object(at: $0).localIdentifier
+                picks = Set((0..<min(debugSelectNewest, snapshot.assets.count)).flatMap {
+                    allPicks(of: snapshot.assets.object(at: $0))
                 })
                 debugSelectNewest = 0
                 isInspectorShown = true
                 DebugPhotoEdits.runScriptIfRequested(editor)
+                DebugPhotosImport.runIfRequested(self)
             }
             #endif
         }
@@ -227,7 +444,7 @@ final class PhotosLibraryModel {
             // A detail changed — here, or on another device. The tiles redraw from the new
             // fetch result; the inspector reads the selection again if it's among them.
             self.assets = details.fetchResultAfterChanges
-            if details.changedObjects.contains(where: { selection.contains($0.localIdentifier) }) {
+            if details.changedObjects.contains(where: { selectedIDs.contains($0.localIdentifier) }) {
                 editor.refresh()
             }
             return
@@ -248,27 +465,94 @@ final class PhotosLibraryModel {
         let years: [PhotosYear]
         let photoCount: Int
         let videoCount: Int
+        let importedCount: Int?
+        /// Of what was selected, what the fetch no longer shows.
+        let hidden: Set<String>
+    }
+
+    /// The archive's assets, split the way the "Not Imported" filter needs.
+    struct ArchivedIDs: Sendable {
+        /// The photo or video is in the archive, and so is the Live Photo movie, if any.
+        let complete: [String]
+        /// The photo is, but no Live Photo movie: complete only if the asset has none.
+        let withoutMovie: [String]
+
+        init(_ archive: [String: PhotosArchiveState], needsRendered: Bool) {
+            var complete: [String] = []
+            var withoutMovie: [String] = []
+            for (id, state) in archive where state.hasMain && (!needsRendered || state.hasRendered) {
+                if state.hasLiveMovie { complete.append(id) } else { withoutMovie.append(id) }
+            }
+            self.complete = complete
+            self.withoutMovie = withoutMovie
+        }
+
+        /// What counts as imported. With Live Photo movies imported, a Live Photo is only
+        /// imported once its movie is too. Which ones are Live is read off the assets:
+        /// PhotoKit doesn't evaluate a bitwise test of `mediaSubtypes` reliably.
+        nonisolated func predicate(countingLiveMovies: Bool) -> NSPredicate {
+            guard countingLiveMovies, !withoutMovie.isEmpty else {
+                return NSPredicate(format: "localIdentifier IN %@", complete + withoutMovie)
+            }
+            var imported = complete
+            PHAsset.fetchAssets(withLocalIdentifiers: withoutMovie, options: nil).enumerateObjects { asset, _, _ in
+                if !asset.isLivePhoto { imported.append(asset.localIdentifier) }
+            }
+            return NSPredicate(format: "localIdentifier IN %@", imported)
+        }
+    }
+
+    struct Query: Sendable {
+        let filter: Filter
+        let importFilter: ImportFilter
+        let archived: ArchivedIDs
+        let countsLiveMovies: Bool
+        /// What's selected, to find which of it is still shown.
+        let selected: Set<String>
     }
 
     /// Off the main actor: a library of tens of thousands takes a moment to read through.
     @concurrent
-    nonisolated static func fetch(_ filter: Filter) async -> Snapshot {
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        // The library itself, not shared albums: those hold other people's photos.
-        options.includeAssetSourceTypes = .typeUserLibrary
-        if let type = filter.mediaType {
-            options.predicate = NSPredicate(format: "mediaType == %d", type.rawValue)
+    nonisolated static func fetch(_ query: Query) async -> Snapshot {
+        let imported = query.archived.predicate(countingLiveMovies: query.countsLiveMovies)
+        var predicates: [NSPredicate] = []
+        if let type = query.filter.mediaType {
+            predicates.append(NSPredicate(format: "mediaType == %d", type.rawValue))
         }
-        let assets = PHAsset.fetchAssets(with: options)
+        if query.importFilter == .notImported {
+            predicates.append(NSCompoundPredicate(notPredicateWithSubpredicate: imported))
+        }
+        let assets = PHAsset.fetchAssets(with: options(predicates))
         let grouped = days(in: assets)
+        // How much of it is imported: none of it, when it's only what isn't.
+        let importedCount = query.importFilter == .notImported
+            ? 0
+            : PHAsset.fetchAssets(with: options(predicates + [imported])).count
+        var shown = Set<String>()
+        if !query.selected.isEmpty {
+            let selected = options(predicates + [NSPredicate(format: "localIdentifier IN %@", Array(query.selected))])
+            PHAsset.fetchAssets(with: selected).enumerateObjects { asset, _, _ in shown.insert(asset.localIdentifier) }
+        }
         return Snapshot(
             assets: assets,
             days: grouped,
             years: years(in: grouped),
             photoCount: assets.countOfAssets(with: .image),
-            videoCount: assets.countOfAssets(with: .video)
+            videoCount: assets.countOfAssets(with: .video),
+            importedCount: importedCount,
+            hidden: query.selected.subtracting(shown)
         )
+    }
+
+    private nonisolated static func options(_ predicates: [NSPredicate]) -> PHFetchOptions {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        // The library itself, not shared albums: those hold other people's photos.
+        options.includeAssetSourceTypes = .typeUserLibrary
+        if !predicates.isEmpty {
+            options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
+        }
+        return options
     }
 
     /// Splits a date-sorted fetch into days.
@@ -314,6 +598,38 @@ final class PhotosLibraryModel {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
+}
+
+/// One tile of the grid: an asset, by its place in the fetch, and the parts it stands for.
+struct PhotosTileRef: Identifiable, Hashable {
+    /// Its place within the day.
+    let offset: Int
+    let index: Int
+    let parts: [PhotosPick.Part]
+
+    var id: String {
+        switch parts {
+        case [.rendered]: "\(offset)r"
+        case [.liveMovie]: "\(offset)m"
+        default: "\(offset)"
+        }
+    }
+}
+
+/// How much of an asset — or of the part a tile stands for — the archive holds.
+enum PhotosArchiveStatus {
+    case notImported
+    /// Some of it: the still, say, but not its Live Photo movie.
+    case partial
+    /// Without a backup.
+    case imported
+    case waitingForBackup
+    /// Verified on both drives. Whether it's safe to remove is for the drives to say.
+    case onBothDrives
+}
+
+extension PHAsset {
+    var isLivePhoto: Bool { mediaSubtypes.contains(.photoLive) }
 }
 
 /// Photos calls its observers on a queue of its own.

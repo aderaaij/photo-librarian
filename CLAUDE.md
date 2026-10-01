@@ -16,10 +16,12 @@ to the archive, and keep personal details there, never in this file or in code.
 
 - Imports copy; they never move. Nothing is ever deleted from a card: formatting happens
   in the camera, and the app only says when that is safe (`CardSafety`).
-- `VerifiedCopier` writes under a hidden temporary name (`.<name>.photolibrarian-partial`),
-  flushes, reads the copy back from disk, and only then renames it into place. It renames
-  with `moveItem`, which refuses to replace. An interrupted import therefore never leaves a
-  truncated photo that looks complete.
+- `VerifiedCopier` writes under a hidden temporary name (`.<name>.<tag>.photolibrarian-partial`,
+  the tag unique to each copy), flushes, reads the copy back from disk, and only then
+  renames it into place. It renames with `renamex_np(RENAME_EXCL)`, which checks and
+  renames in one step and refuses to replace (`moveItem` only where a volume doesn't
+  support it: it checks first, and two copies finishing at once could replace each other).
+  An interrupted import therefore never leaves a truncated photo that looks complete.
 - A destination that already has the name is accepted only when it's byte-identical;
   otherwise the file is a conflict and the existing one is left alone.
   `VerifiedCopierTests` pins this, pins that the source is untouched, and pins that a
@@ -28,8 +30,23 @@ to the archive, and keep personal details there, never in this file or in code.
 - A destination root must already exist. Creating it would mean writing onto the boot
   disk when the drive it lives on is unplugged. `Destination.isAvailable` is the check;
   `ImporterTests.refusesWhenThePrimaryIsUnplugged` pins it.
-- The only files the app ever deletes are its own leftovers, by exact name pattern
-  (`VerifiedCopier.removeStalePartials`).
+- The only files the app ever deletes are its own leftovers, by exact name pattern, and only
+  once nothing has written to them for an hour (`VerifiedCopier.removeStalePartials`): an
+  import's backup and a mirror can be copying into one folder at the same time.
+- **The one exception: removing a photo from iCloud Photos once it's archived.** Only on
+  the user's action, only after `PhotosRemoval.check` has just found the photo or video
+  itself (of a RAW pair, the RAW) and every copy made of the asset verified on both drives,
+  there at its size, and the size Photos has for it — checked when the sheet opens and
+  again when the user confirms it. A part left out on purpose (a Live Photo's movie, the
+  HEIC a RAW pair's app rendered) is lost only if the user ticks "Also remove" for it
+  (`Verdict.leftOut`). It goes to Recently Deleted, on every device, for 30 days.
+  `PhotosRemovalTests` pins what counts as safe.
+- **And one narrow exception to "never overwritten": a mirror set to "replace with newer"**
+  (`Mirror.Changed.replaceWithNewer`) may replace *its own destination copy* of a file with
+  a newer version from the source — written aside, verified, then renamed over it
+  (`VerifiedCopier.replace`). It exists for a Lightroom catalog, which changes with every
+  edit. Photos never change after import, so photo mirrors use `.keep`, which never
+  replaces anything. Nothing is ever deleted either way.
 
 ## Storage assumptions
 
@@ -94,19 +111,20 @@ Storage", most originals exist only in iCloud. Photos still keeps a small versio
 asset locally, so the grid never needs an original.
 
 - **The originals are never touched** (the one rule): no content edits, and nothing is
-  ever deleted, hidden or created. What the app does change is a photo's details —
-  caption, keywords, rating, favourite, date and location (caption, keywords and rating
-  need macOS 27). Photos keeps those in its own database and syncs them to every device.
+  ever hidden or created. What the app does change is a photo's details — caption,
+  keywords, rating, favourite, date and location (caption, keywords and rating need
+  macOS 27). Photos keeps those in its own database and syncs them to every device. The one
+  removal it makes is the exception above (`PhotosEditor.remove`).
 - Every change goes through `PhotosEditor.apply`, only on the user's action in the
-  inspector (⌘I), and `PhotosEditor.write` is the only `performChanges`. Each change
+  inspector (⌘I), and `PhotosEditor.perform` is the only `performChanges`. Each change
   registers undo with every asset's old value; undo is registered when the change is
   made, not when Photos confirms it, or undo and redo don't pair up. Several dates change
   by the same offset, keeping their spacing, like Photos' "Adjust Date and Time".
 - **A development build never writes to Photos** unless launched with
   `-debugAllowPhotoEdits YES`: PhotoKit only reaches the real library, so there's no
-  scratch one. Without it, `write` logs "dry run: would set …" and the inspector shows
-  the result as if it had been saved. Don't pass the flag yourself — the user makes the
-  first real edit.
+  scratch one. Without it, `write` logs "dry run: would set …" and `remove` "dry run:
+  would remove …", and the inspector shows the result as if it had been saved. Don't pass
+  the flag yourself — the user makes the first real edit, and the first real removal.
 - Access needs `.readWrite`; there's no read-only level.
 - Access is asked for the first time the "iCloud Photos" view is shown
   (`PhotosLibraryModel.start`), never at launch. A login launch mustn't put a permission
@@ -124,9 +142,101 @@ asset locally, so the grid never needs an original.
   `VideoPlayer` doesn't link AVKit itself, so the linker drops AVKit and the first video
   crashes the app. The inspector's `Map` is safe only because `MKLocalSearch` links
   MapKit; check `otool -L` if that ever goes.
-- Selection is by `localIdentifier` (`PhotosLibraryModel.selection`), so it outlasts a
-  reload. A change Photos reports — made here or on another device — redraws the tiles
-  and reads the selection's details again.
+- Selection is by `localIdentifier` (`PhotosLibraryModel.picks`, with a part for a Live
+  Photo's movie), so it outlasts a reload. A change Photos reports — made here or on
+  another device — redraws the tiles and reads the selection's details again.
+
+### Importing from iCloud Photos
+
+- The selection imports into the **import folder, with the camera layout**
+  (`ImportSettings.photosPrimary`), and is backed up like any import. An iPhone photo
+  taken on 4 August 2025 lands in `2025/08/04`, next to that day's camera photos.
+  Originals only (`PhotosResources.originals`): the photo, a video, and — with "Copy Live
+  Photo movies too", off by default — a Live Photo's movie, next to its still with the same
+  name. An edit made in Photos isn't an original and doesn't come along.
+- **A RAW pair** (Halide's DNG + HEIC, ProRAW + HEIF: Photos' `.photo` and
+  `.alternatePhoto`, one of them RAW by extension) is the RAW to edit and the picture the
+  app rendered. "Copy only the RAW of a RAW pair" (`copyRawOnly`, on by default) copies the
+  DNG; Lightroom pairs RAW with JPEG, not HEIC, so a HEIC would be a second photo there.
+  A pick has a part (`PhotosPick.Part`: `main` — a pair's RAW — `rendered`, `liveMovie`).
+  Unstacked, a pair is two tiles and a Live Photo with its movie is two; which assets are
+  RAW pairs is read in the background a day at a time (`PhotosResources.rawPairs`), since
+  it takes each asset's resource list.
+- Imported without a backup (none was set up), a file is backed up by importing it again
+  once there is one: the copy is found already there, verified, and backed up.
+- **The day comes from the file, not PhotoKit**: EXIF `DateTimeOriginal` for a still, the
+  QuickTime `creationdate` an iPhone writes in local time for a movie
+  (`MetadataReader.readMovie`), and only then PhotoKit's instant on this Mac's clock. So a
+  download can't know its folder until it's complete: it waits at the root as a
+  `VerifiedCopier.Incoming`, is read back and verified, and is then renamed into its day
+  (`moveItem`, never replacing). Anything joining files already imported — a Live Photo's
+  movie picked later — goes where they went. A file under a temporary name needs its type
+  passed to ImageIO and AVFoundation; AVFoundation won't open it otherwise.
+- `PhotosImporter` lives in Core and gets bytes through `PhotosResourceReader`; the app's
+  `PhotosLibraryReader` streams them from `PHAssetResourceManager.requestData`, downloading
+  from iCloud when that's where they are. Four assets download at once. It refuses to start
+  when the import drive is unplugged or the known sizes won't fit. A download is kept only
+  when it isn't empty and is the size Photos gives (`dataSize`): PhotoKit can finish
+  without an error and without every byte.
+- **What's imported is a ledger in `LibraryStore`**: `photosAsset` (local and cloud
+  identifier, every original it has, `removedAt`) and `photosResource` (which original, and the `importedFile`
+  holding it, so the hash, both paths and the backup state come with it). The grid's
+  badges, "Not Imported" filter and counts come from it (`PhotosImportModel.archive`). It's
+  an index: removal checks the drives themselves.
+- PhotoKit doesn't evaluate a bitwise `mediaSubtypes` test reliably in a predicate, and
+  throws on predicates it doesn't support at all. "Not Imported" is a plain
+  `NOT (localIdentifier IN …)`, with which assets are Live Photos worked out in memory.
+
+## Mirrors (the archive's backup)
+
+A mirror keeps a folder copied into another, one way, never deleting (`Mirror`,
+`MirrorRunner`, `BackupModel`, the sidebar's Backup item, Settings › Backup). They replace
+the rsync job `~/scripts/backup/sync-photo-archive.sh` and the photo half of
+`check-backup-health.sh`.
+
+- A mirror is a source, a destination (both have to exist; nothing creates them), `include`
+  patterns for the source's top-level entries (`20*` for year folders), `exclude` name
+  patterns at any depth, `changed` (`.keep` or `.replaceWithNewer`, see the one rule), and
+  apps it waits for (`pausedWhileRunning`: Lightroom Classic, `com.adobe.LightroomClassicCC7`,
+  for its catalog — copying a live SQLite database gives a torn copy that looks fine), and
+  files that say the source is in use (`waitWhilePresent`: a non-empty `.lrcat.lock` or
+  `-wal` means Lightroom has the catalog open, or didn't close it cleanly; it can open a
+  catalog before it says it has launched). The catalog preset also excludes the `-wal`,
+  `-shm` and `.lock` files: a backup never deletes, so a log copied once would sit beside
+  every newer catalog and be replayed into whichever one is restored. Hidden files and
+  symlinks inside are always left out; a linked source root is followed.
+- **Only a settled file is copied**: one that's still the size and date the compare saw,
+  and hasn't been written to for a minute (`MirrorRunner.settleTime`); the rest wait for a
+  follow-up run. And `VerifiedCopier.copy` refuses a source whose size or date changed
+  while it was read. A half-written export would otherwise verify against the half it
+  read, and under `.keep` never be fixed.
+- A root under `/Volumes` must be on a drive of its own (`URL.isAvailableFolder`): a
+  folder left at a drive's mount point is on the boot disk. Imports check the same.
+- **Compare, then copy.** `MirrorRunner.plan` walks the source and lists each destination
+  folder once — never a walk of the destination — and compares like rsync: same name, size
+  and date (within 2 s) is in sync. Under `.keep` a different size is a conflict, reported
+  and left alone. The plan is also the health check: what's only on one drive. A full
+  compare of the SSD's archive takes well under a minute over SMB, so there's no
+  incremental state to keep.
+- Mirrors run one at a time: on the schedule (`backupSchedule`), when a drive they use
+  connects, after an import, or when asked; never while something's importing, and the
+  first scheduled one waits a couple of minutes after launch. A mirror that's switched off
+  runs only when the user asks for that one. Every compare and run is a `MirrorRun` in
+  `LibraryStore`; folders it couldn't read make a run `failed`, not `ok`. A mirror without a
+  successful run in 48 hours is stale. Notifications — a failure, going stale — come once
+  per episode (permission is asked from the Backup view, never at launch).
+- Mirrors are one JSON user default (`mirrors`). A test run passes its own as a file,
+  `-mirrorsFile /tmp/pl/mirrors.json` (development builds only): the command line reads
+  values as property lists and quietly drops a JSON array.
+  **A development build only copies, and only runs mirrors on its own, when launched with
+  `-mirrorsFile` (or `-mirrors`)**; otherwise it compares and logs "dry run", so a dev instance never backs up
+  the real archive alongside the user's own. `-debugRunMirrors YES` runs every mirror a few
+  seconds after launch, `-debugCheckMirrors YES` compares them (test instances only). A
+  test run's edits to its mirrors are written back to its file, never to the shared
+  defaults, and a development build keeps its notification bookkeeping in memory: the
+  installed app reads those defaults at the next login.
+- Copies of the same file into the same folder at once — an import's backup and a mirror —
+  can't clash: every temporary file has its own tag.
 
 ## Locations
 
@@ -164,8 +274,9 @@ the list.
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
-  `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor` for
-  PhotoKit, which needs the app's permission and so can't live in Core) and `Views/`.
+  `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
+  `PhotosImportModel`/`PhotosResources` for PhotoKit, which needs the app's permission and
+  so can't live in Core) and `Views/`.
   Heavy work runs in Core's `@concurrent` functions, never on the main actor. Anything
   that stats a destination runs off the main actor too, because an asleep NAS can take
   seconds to answer.
@@ -240,6 +351,14 @@ Debug builds also take these flags (`DebugSupport.swift`):
   without `-debugAllowPhotoEdits YES`. `/usr/bin/log stream --level debug` shows each dry
   run's values and whether undo landed on the window's undo manager. A script's edits
   share one undo group; clicks in the inspector get one each.
+- `-debugImportSelection YES`, with `-debugSelectNewest <n>`, imports the selection from
+  iCloud Photos once the library's read — only in a test instance, so pair it with
+  `-debugOpenFolder <empty dir>` and scratch `-primaryRootPath`, `-backupRootPath` and
+  `-libraryPath`. `-debugRemoveSelection YES` then checks the selection for removal and
+  confirms it as a dry run; `-debugRemoveSelection review` only opens the sheet (a snapshot
+  writes it as `NN-sheet.png`). `-debugImportFilter notImported` opens on what isn't
+  imported yet. Reading from Photos only reads, but the copies in scratch are the user's
+  photos: delete them when done.
 - `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
   the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
   of a walk, the way a network share does, to watch the grid fill.
@@ -284,10 +403,13 @@ name. Delete scratch copies of real photos when done.
    is offline, not missing. Identity comes from content fingerprints (size → head/tail →
    full hash), not paths. Walking a share over SMB is orders of magnitude slower than on the server
    itself, so large scans should run there when they can.
-3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Started: the "iCloud Photos" view
-   browses the whole library by day, and its inspector edits caption, keywords, rating,
-   favourite, date and location. Next: pull originals into
-   `~/Pictures/{yyyy}/{MM}/{dd}`, where a sync can back them up.
+3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view
+   browses the whole library by day; its inspector edits caption, keywords, rating,
+   favourite, date and location; it imports originals into the import folder by the day
+   each was taken, keeps a ledger of what's where, and removes from iCloud what both drives
+   hold. Next: import new phone photos on their own from the menu bar (`PHPhotoLibrary`'s
+   persistent change tokens say what's new), and re-link the ledger by cloud identifier if
+   the Photos library is ever rebuilt.
 4. **Exports.** Where every derivative went.
 5. **Lightroom Classic plugin.** `catalog:addPhoto` for new imports, and an export
    post-process action for lineage. Until then: Library › Folders › right-click the month ›

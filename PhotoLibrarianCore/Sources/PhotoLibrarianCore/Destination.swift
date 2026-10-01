@@ -71,7 +71,7 @@ public struct Destination: Sendable, Hashable, Codable {
     ///
     /// Nothing ever creates the root. Under `/Volumes`, a missing root means the drive is
     /// unplugged, and creating it would put photos on the boot disk instead.
-    public var isAvailable: Bool { root.isExistingFolder }
+    public var isAvailable: Bool { root.isAvailableFolder }
 
     /// The folder a shot goes in.
     public func folder(for values: TemplateValues) -> URL {

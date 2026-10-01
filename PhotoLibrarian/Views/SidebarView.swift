@@ -59,6 +59,8 @@ struct SidebarView: View {
             Section("Library") {
                 Label("iCloud Photos", systemImage: "icloud")
                     .tag(SidebarItem.photos)
+                BackupSidebarRow(model: app.backup)
+                    .tag(SidebarItem.backup)
                 Label("Import History", systemImage: "clock.arrow.circlepath")
                     .tag(SidebarItem.history)
             }
@@ -214,6 +216,21 @@ struct SidebarFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let activity = BackupWording.activity(app.backup) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(activity)
+                        .font(.caption)
+                        .lineLimit(1)
+                    if let fraction = mirrorFraction {
+                        ProgressView(value: fraction)
+                            .controlSize(.small)
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                            .controlSize(.small)
+                    }
+                }
+            }
             if let progress = app.backupProgress {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Backing up to \(app.settings.backup?.driveName ?? "backup")…")
@@ -236,5 +253,17 @@ struct SidebarFooter: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// How far the mirror that's running has got; nil while that isn't known yet.
+    private var mirrorFraction: Double? {
+        let backup = app.backup
+        switch backup.activity {
+        case .copying: return backup.copyProgress?.fraction ?? 0
+        case .checking:
+            guard let progress = backup.checkProgress, progress.folderCount > 0 else { return nil }
+            return progress.fraction
+        case .idle: return nil
+        }
     }
 }

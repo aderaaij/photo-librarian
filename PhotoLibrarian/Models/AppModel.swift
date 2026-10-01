@@ -7,6 +7,7 @@ enum SidebarItem: Hashable {
     /// A location, at one of its folders: the location's own id, and the folder's `folderKey`.
     case location(String, folder: String)
     case photos
+    case backup
     case history
 }
 
@@ -34,12 +35,14 @@ final class AppModel {
     let store: LibraryStore?
     let storeError: String?
     /// Asks for access only when it's first shown.
-    let photos = PhotosLibraryModel()
+    let photos: PhotosLibraryModel
+    /// The mirrors: the archive's second copy of everything.
+    let backup: BackupModel
     let windows = WindowPresenter()
     let loginItem = LoginItem()
 
     @ObservationIgnored private var monitor: VolumeMonitor?
-    @ObservationIgnored private var isBackingUp = false
+    @ObservationIgnored private var isResumingBackups = false
     /// One for every location, kept while the app runs: each holds its tree in the sidebar
     /// and what it's read.
     @ObservationIgnored private var locationModels: [String: LocationModel] = [:]
@@ -55,18 +58,36 @@ final class AppModel {
             storeError = error.localizedDescription
             Log.store.error("Couldn't open \(settings.libraryPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+        photos = PhotosLibraryModel(settings: settings, store: store)
+        backup = BackupModel(settings: settings, store: store)
         let monitor = VolumeMonitor()
         monitor.onChange = { [weak self] in self?.volumesChanged() }
         self.monitor = monitor
+        photos.importer.onImported = { [weak self] in
+            self?.refreshHistory()
+            self?.refreshDestinations()
+            self?.backup.importFinished()
+        }
+        backup.isImporting = { [weak self] in
+            guard let self else { return false }
+            return isImporting || backupProgress != nil
+        }
+        backup.onShowBackup = { [weak self] in
+            self?.selection = .backup
+            self?.windows.showMain()
+        }
         refreshHistory()
         refreshDestinations()
         refreshCards(bringForward: false)
+        backup.start()
         #if DEBUG
+        DebugMirrors.runIfRequested(backup)
         DebugSnapshots.startIfRequested(windows: windows)
         if let folder = UserDefaults.standard.string(forKey: "debugOpenFolder") {
             openFolder(URL(filePath: folder, directoryHint: .isDirectory))
         }
         if UserDefaults.standard.bool(forKey: "debugShowPhotos") { selection = .photos }
+        if UserDefaults.standard.bool(forKey: "debugShowBackup") { selection = .backup }
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
             reveal(URL(filePath: path, directoryHint: .isDirectory))
         }
@@ -77,6 +98,12 @@ final class AppModel {
     var cards: [ImportModel] { sources.filter(\.source.isCard) }
 
     var pendingBackups: Int { history.reduce(0) { $0 + $1.pendingBackups } }
+
+    /// Anything importing: a card, a folder, or iCloud Photos.
+    var isImporting: Bool { sources.contains(where: \.isImporting) || photos.importer.isBusy }
+
+    /// Anything backing up: imports' backups that waited for their drive, or a mirror.
+    var isBackingUp: Bool { backupProgress != nil || backup.isBusy }
 
     func model(for id: String) -> ImportModel? { sources.first { $0.id == id } }
 
@@ -91,6 +118,7 @@ final class AppModel {
     private func volumesChanged() {
         refreshDestinations()
         refreshCards(bringForward: true)
+        backup.volumesChanged()
     }
 
     func refreshCards(bringForward: Bool) {
@@ -142,6 +170,7 @@ final class AppModel {
         ImportModel(source: source, settings: settings, store: store) { [weak self] in
             self?.refreshHistory()
             self?.refreshDestinations()
+            self?.backup.importFinished()
         }
     }
 
@@ -150,6 +179,7 @@ final class AppModel {
     func settingsChanged() {
         refreshDestinations()
         for source in sources { source.replan() }
+        backup.volumesChanged()
     }
 
     func refreshDestinations() {
@@ -234,10 +264,11 @@ final class AppModel {
         }
     }
 
-    /// Off the main actor, like `availability`.
+    /// Off the main actor, like `availability`. A folder left at an unplugged drive's
+    /// mount point is offline, not an empty location.
     @concurrent
     nonisolated static func offlineFolders(_ urls: [URL]) async -> Set<String> {
-        Set(urls.filter { !$0.isExistingFolder }.map { $0.path(percentEncoded: false) })
+        Set(urls.filter { !$0.isAvailableFolder }.map { $0.path(percentEncoded: false) })
     }
 
     // MARK: History and backups
@@ -253,23 +284,34 @@ final class AppModel {
 
     /// Runs the backups that had to wait for their drive.
     func resumePendingBackups() async {
-        guard !isBackingUp, let store else { return }
-        isBackingUp = true
+        guard !isResumingBackups, let store else { return }
+        isResumingBackups = true
+        // A mirror copying into the backup could be writing these very files: its compare
+        // sees them missing too. It waits for this in turn (`BackupModel.isImporting`).
+        while backup.isCopying {
+            do {
+                try await Task.sleep(for: .seconds(5))
+            } catch {
+                isResumingBackups = false
+                return
+            }
+        }
         backupProgress = ImportProgress(
             stage: .backingUp, filesDone: 0, fileCount: pendingBackups, bytesDone: 0, byteCount: 0, currentFile: nil
         )
         let report = await Importer(store: store).resumePendingBackups { [weak self] progress in
             Task { @MainActor in
-                guard let self, self.isBackingUp else { return }
+                guard let self, self.isResumingBackups else { return }
                 self.backupProgress = progress
             }
         }
-        isBackingUp = false
+        isResumingBackups = false
         backupProgress = nil
         if report.backedUp + report.alreadyBackedUp > 0 || !report.failures.isEmpty {
             lastBackupReport = report
         }
         refreshHistory()
         for source in sources { source.backupsCaughtUp() }
+        photos.importer.reloadArchive()
     }
 }

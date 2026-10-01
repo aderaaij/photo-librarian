@@ -156,8 +156,9 @@ enum Shared<Value: Equatable>: Equatable {
 ///
 /// Photos keeps these details in its own database and syncs them to every device. The
 /// original files are never touched (the one rule): no content edits, and nothing is ever
-/// deleted, hidden or created. Every change comes from the user's own action, and each one
-/// can be undone.
+/// hidden or created. Every change comes from the user's own action, and each one can be
+/// undone. The one exception is `remove`: an asset whose every original is verified on
+/// both drives can be removed, on the user's confirmed action (`PhotosRemovalModel`).
 @MainActor @Observable
 final class PhotosEditor {
     /// The selected assets' details, read off the library.
@@ -361,14 +362,11 @@ final class PhotosEditor {
         }
     }
 
-    /// The only call that changes the Photos library.
+    /// Sets details — only the fields `PhotosChange` covers, never the content.
     @concurrent
     nonisolated static func write(_ edits: [PhotosAssetEdit]) async throws {
         let fields = Set(edits.flatMap { $0.changes.map(\.field) }).sorted().joined(separator: ", ")
-        #if DEBUG
-        // PhotoKit only reaches the real library, so a development build changes nothing
-        // unless it's launched with `-debugAllowPhotoEdits YES`.
-        guard UserDefaults.standard.bool(forKey: "debugAllowPhotoEdits") else {
+        guard allowsChanges else {
             Log.photos.notice("dry run: would set \(fields, privacy: .public) on \(edits.count) assets")
             for edit in edits.prefix(5) {
                 let detail = edit.changes.map(\.detail).joined(separator: " ")
@@ -376,14 +374,50 @@ final class PhotosEditor {
             }
             return
         }
-        #endif
-        try await PHPhotoLibrary.shared().performChanges {
+        try await perform {
             for edit in edits {
                 let request = PHAssetChangeRequest(for: edit.asset)
                 for change in edit.changes { change.apply(to: request) }
             }
         }
         Log.photos.notice("Set \(fields, privacy: .public) on \(edits.count) assets")
+    }
+
+    /// Removes assets from the Photos library. They go to Recently Deleted, on every device,
+    /// for 30 days. Only ever for assets `PhotosRemoval` has just found safe — every
+    /// original verified on both drives — on the user's confirmed action.
+    ///
+    /// Returns false for a dry run: nothing was removed.
+    @concurrent
+    nonisolated static func remove(_ ids: [String]) async throws -> Bool {
+        guard allowsChanges else {
+            Log.photos.notice("dry run: would remove \(ids.count) assets from the Photos library")
+            for id in ids.prefix(5) { Log.photos.debug("dry run: remove \(id, privacy: .public)") }
+            return false
+        }
+        try await perform {
+            PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil))
+        }
+        Log.photos.notice("""
+            Removed \(ids.count) assets from the Photos library, each verified on both drives: \
+            \(ids.joined(separator: " "), privacy: .public)
+            """)
+        return true
+    }
+
+    /// PhotoKit only reaches the real library, so a development build changes nothing
+    /// unless it's launched with `-debugAllowPhotoEdits YES`.
+    private nonisolated static var allowsChanges: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "debugAllowPhotoEdits")
+        #else
+        true
+        #endif
+    }
+
+    /// The only call that changes the Photos library.
+    private nonisolated static func perform(_ changes: @escaping @Sendable () -> Void) async throws {
+        try await PHPhotoLibrary.shared().performChanges(changes)
     }
 }
 

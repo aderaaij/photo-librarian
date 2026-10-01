@@ -1,6 +1,14 @@
 import Foundation
 import GRDB
 
+/// Where an import read from.
+public enum ImportOrigin: String, Codable, Sendable {
+    case card
+    case folder
+    /// The Photos library: iCloud Photos, on this Mac.
+    case photos
+}
+
 /// One import: a card (or folder) copied to the primary, and maybe the backup.
 public struct ImportSession: Codable, Sendable, Hashable, Identifiable, FetchableRecord, PersistableRecord {
     public var id: String
@@ -12,6 +20,8 @@ public struct ImportSession: Codable, Sendable, Hashable, Identifiable, Fetchabl
     public var backupRoot: String?
     public var fileCount: Int
     public var byteCount: Int64
+    /// Nil for imports made before this was recorded.
+    public var origin: ImportOrigin?
 }
 
 /// A film roll as it was imported: the details typed in at import, and where it went.
@@ -50,6 +60,157 @@ public struct ImportedFile: Codable, Sendable, Hashable, Identifiable, Fetchable
     public var backupVerifiedAt: Date?
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+/// Which Photos asset an imported file came from, and which of its originals it is.
+public struct PhotosLink: Sendable, Hashable {
+    public var assetID: String
+    public var cloudID: String?
+    public var creationDate: Date?
+    public var kind: PhotosResource.Kind
+    /// Every original the asset has.
+    public var originals: Set<PhotosResource.Kind>
+
+    public init(
+        assetID: String, cloudID: String?, creationDate: Date?, kind: PhotosResource.Kind,
+        originals: Set<PhotosResource.Kind>
+    ) {
+        self.assetID = assetID
+        self.cloudID = cloudID
+        self.creationDate = creationDate
+        self.kind = kind
+        self.originals = originals
+    }
+}
+
+/// One of a Photos asset's originals, as the archive holds it.
+public struct PhotosArchivedFile: Sendable, Hashable {
+    public var kind: PhotosResource.Kind
+    public var file: ImportedFile
+
+    public init(kind: PhotosResource.Kind, file: ImportedFile) {
+        self.kind = kind
+        self.file = file
+    }
+}
+
+/// What the archive holds of one Photos asset, as the import history has it.
+public struct PhotosArchiveState: Sendable, Hashable {
+    /// The originals with a verified copy in the import folder.
+    public var kinds: Set<PhotosResource.Kind> = []
+    /// Those whose copy is verified at the backup too.
+    public var backedUp: Set<PhotosResource.Kind> = []
+    /// Those with a backup owed and not made yet.
+    public var waiting: Set<PhotosResource.Kind> = []
+    /// Those whose copy is a RAW file.
+    public var rawKinds: Set<PhotosResource.Kind> = []
+    /// Every original the asset had when it was last imported.
+    public var originals: Set<PhotosResource.Kind> = []
+    /// When it was removed from the Photos library, once it was safely here.
+    public var removedAt: Date?
+
+    public init() {}
+
+    /// A RAW and the picture an app rendered from it, like Halide's DNG and HEIC.
+    public var isRawPair: Bool { originals.contains(.photo) && originals.contains(.alternatePhoto) }
+
+    /// The photo or video is here — for a RAW pair, the RAW.
+    public var hasMain: Bool {
+        if isRawPair { return !rawKinds.isEmpty || originals.filter(\.isStill).isSubset(of: kinds) }
+        let main = originals.subtracting([.liveMovie])
+        return main.isEmpty ? !kinds.subtracting([.liveMovie]).isEmpty : main.isSubset(of: kinds)
+    }
+
+    /// For a RAW pair, the rendered picture is here too. Anything else has none to miss.
+    public var hasRendered: Bool {
+        !isRawPair || !kinds.filter(\.isStill).subtracting(rawKinds).isEmpty
+    }
+
+    public var hasLiveMovie: Bool { kinds.contains(.liveMovie) }
+
+    /// Originals copied with no backup made or owed: set up a backup, and importing them
+    /// again backs them up.
+    public var withoutBackup: Set<PhotosResource.Kind> { kinds.subtracting(backedUp).subtracting(waiting) }
+
+    public var isWaitingForBackup: Bool { !waiting.subtracting(backedUp).isEmpty }
+
+    /// Everything copied is verified on both drives. Whether that's everything the asset
+    /// has is `PhotosRemoval`'s question.
+    public var isOnBothDrives: Bool { !kinds.isEmpty && kinds.isSubset(of: backedUp) }
+}
+
+/// One compare or run of a mirror: when, what it found, and what it did.
+public struct MirrorRun: Codable, Sendable, Hashable, Identifiable, FetchableRecord, MutablePersistableRecord {
+    public enum Outcome: String, Codable, Sendable {
+        /// Compared and copied; nothing failed.
+        case ok
+        /// Compared only, nothing copied: a health check.
+        case checked
+        /// Some files failed, or the compare couldn't run.
+        case failed
+        /// Didn't run: a drive wasn't there, or Lightroom was open.
+        case skipped
+        case cancelled
+        /// Still going, or the app stopped mid-run.
+        case running
+    }
+
+    public var id: Int64?
+    public var mirrorId: String
+    /// The mirror's name at the time, for history after it's renamed or removed.
+    public var mirrorName: String
+    public var startedAt: Date
+    public var finishedAt: Date?
+    public var outcome: Outcome
+    /// Why it was skipped, or the first thing that failed.
+    public var note: String?
+    public var sourceFiles: Int
+    public var inSync: Int
+    public var missing: Int
+    public var changed: Int
+    public var conflicts: Int
+    public var copied: Int
+    public var replaced: Int
+    public var bytesCopied: Int64
+    public var failures: Int
+
+    public init(
+        id: Int64? = nil, mirrorId: String, mirrorName: String, startedAt: Date = .now, finishedAt: Date? = nil,
+        outcome: Outcome, note: String? = nil, sourceFiles: Int = 0, inSync: Int = 0, missing: Int = 0,
+        changed: Int = 0, conflicts: Int = 0, copied: Int = 0, replaced: Int = 0, bytesCopied: Int64 = 0,
+        failures: Int = 0
+    ) {
+        self.id = id
+        self.mirrorId = mirrorId
+        self.mirrorName = mirrorName
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.outcome = outcome
+        self.note = note
+        self.sourceFiles = sourceFiles
+        self.inSync = inSync
+        self.missing = missing
+        self.changed = changed
+        self.conflicts = conflicts
+        self.copied = copied
+        self.replaced = replaced
+        self.bytesCopied = bytesCopied
+        self.failures = failures
+    }
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+/// A mirror's latest run, and when it last ran through without a failure.
+public struct MirrorHistory: Sendable, Hashable {
+    public var latest: MirrorRun?
+    /// The last run that copied everything it found, or found nothing to copy.
+    public var lastSuccess: Date?
+
+    public init(latest: MirrorRun? = nil, lastSuccess: Date? = nil) {
+        self.latest = latest
+        self.lastSuccess = lastSuccess
+    }
 }
 
 public struct SessionSummary: Sendable, Hashable, Identifiable {
@@ -139,6 +300,52 @@ public final class LibraryStore: Sendable {
                 t.column("shotFrom", .text)
                 t.column("shotTo", .text)
                 t.column("folder", .text).notNull()
+            }
+        }
+        migrator.registerMigration("v3 iCloud Photos") { db in
+            try db.alter(table: "importSession") { t in
+                t.add(column: "origin", .text)
+            }
+            // An asset of the Photos library that's been imported. `localIdentifier` is this
+            // Mac's name for it; the cloud identifier is the same on every device, and is
+            // kept so a rebuilt library can be matched up again.
+            try db.create(table: "photosAsset") { t in
+                t.primaryKey("localIdentifier", .text)
+                t.column("cloudIdentifier", .text).indexed()
+                t.column("creationDate", .datetime)
+                // Every original it had, e.g. `photo,alternatePhoto,liveMovie`.
+                t.column("originals", .text)
+                t.column("removedAt", .datetime)
+            }
+            // One of an asset's originals — the still, its RAW, its Live Photo movie — and
+            // the imported file that holds it.
+            try db.create(table: "photosResource") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("localIdentifier", .text).notNull().indexed()
+                    .references("photosAsset", onDelete: .cascade)
+                t.column("kind", .text).notNull()
+                t.column("importedFileId", .integer).notNull().indexed()
+                    .references("importedFile", onDelete: .cascade)
+            }
+        }
+        migrator.registerMigration("v4 mirrors") { db in
+            try db.create(table: "mirrorRun") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("mirrorId", .text).notNull().indexed()
+                t.column("mirrorName", .text).notNull()
+                t.column("startedAt", .datetime).notNull()
+                t.column("finishedAt", .datetime)
+                t.column("outcome", .text).notNull()
+                t.column("note", .text)
+                t.column("sourceFiles", .integer).notNull()
+                t.column("inSync", .integer).notNull()
+                t.column("missing", .integer).notNull()
+                t.column("changed", .integer).notNull()
+                t.column("conflicts", .integer).notNull()
+                t.column("copied", .integer).notNull()
+                t.column("replaced", .integer).notNull()
+                t.column("bytesCopied", .integer).notNull()
+                t.column("failures", .integer).notNull()
             }
         }
         return migrator
@@ -234,6 +441,182 @@ public final class LibraryStore: Sendable {
             try ImportedFile
                 .filter(Column("sessionId") == id && Column("backupPath") != nil && Column("backupVerifiedAt") == nil)
                 .fetchCount(db)
+        }
+    }
+
+    // MARK: Mirrors
+
+    /// Saves a run: inserted the first time, updated after.
+    @discardableResult
+    public func save(_ run: MirrorRun) throws -> MirrorRun {
+        try dbQueue.write { db in
+            var run = run
+            try run.save(db)
+            return run
+        }
+    }
+
+    /// Newest first.
+    public func mirrorRuns(limit: Int = 50) throws -> [MirrorRun] {
+        try dbQueue.read { db in
+            try MirrorRun.order(Column("startedAt").desc, Column("id").desc).limit(limit).fetchAll(db)
+        }
+    }
+
+    /// Each mirror's latest run, and its last success, by mirror id.
+    public func mirrorHistories() throws -> [String: MirrorHistory] {
+        try dbQueue.read { db in
+            var histories: [String: MirrorHistory] = [:]
+            let latest = try MirrorRun.fetchAll(db, sql: """
+                SELECT * FROM mirrorRun AS r
+                WHERE r.id = (SELECT id FROM mirrorRun WHERE mirrorId = r.mirrorId ORDER BY startedAt DESC, id DESC LIMIT 1)
+                """)
+            for run in latest { histories[run.mirrorId, default: MirrorHistory()].latest = run }
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT mirrorId, MAX(finishedAt) AS lastSuccess FROM mirrorRun
+                WHERE outcome = ? GROUP BY mirrorId
+                """, arguments: [MirrorRun.Outcome.ok.rawValue])
+            for row in rows {
+                histories[row["mirrorId"] as String, default: MirrorHistory()].lastSuccess = row["lastSuccess"]
+            }
+            return histories
+        }
+    }
+
+    /// Runs the app was stopped in the middle of: marked cancelled, so none looks like it's
+    /// still going.
+    public func closeUnfinishedMirrorRuns(at date: Date = .now) throws {
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE mirrorRun SET outcome = ?, finishedAt = ? WHERE outcome = ?",
+                arguments: [MirrorRun.Outcome.cancelled.rawValue, date, MirrorRun.Outcome.running.rawValue]
+            )
+        }
+    }
+
+    // MARK: Photos library
+
+    /// Records a file imported from the Photos library, and which asset it came from, in
+    /// one transaction.
+    @discardableResult
+    public func insert(_ file: ImportedFile, linkedTo link: PhotosLink) throws -> ImportedFile {
+        try dbQueue.write { db in
+            var file = file
+            try file.insert(db)
+            try db.execute(
+                sql: """
+                    INSERT INTO photosAsset (localIdentifier, cloudIdentifier, creationDate, originals)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(localIdentifier) DO UPDATE SET
+                        cloudIdentifier = COALESCE(excluded.cloudIdentifier, cloudIdentifier),
+                        creationDate = COALESCE(excluded.creationDate, creationDate),
+                        originals = excluded.originals,
+                        removedAt = NULL
+                    """,
+                arguments: [
+                    link.assetID, link.cloudID, link.creationDate,
+                    link.originals.map(\.rawValue).sorted().joined(separator: ","),
+                ]
+            )
+            try db.execute(
+                sql: "INSERT INTO photosResource (localIdentifier, kind, importedFileId) VALUES (?, ?, ?)",
+                arguments: [link.assetID, link.kind.rawValue, file.id]
+            )
+            return file
+        }
+    }
+
+    /// Every asset with anything imported, by local identifier. One pass over the table,
+    /// cheap enough to run whenever the grid needs it again.
+    public func photosArchive() throws -> [String: PhotosArchiveState] {
+        try dbQueue.read { db in
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT photosResource.localIdentifier AS assetID, photosResource.kind AS kind,
+                       importedFile.fileName AS fileName,
+                       importedFile.backupPath AS backupPath,
+                       importedFile.backupVerifiedAt AS backupVerifiedAt,
+                       photosAsset.originals AS originals,
+                       photosAsset.removedAt AS removedAt
+                FROM photosResource
+                JOIN importedFile ON importedFile.id = photosResource.importedFileId
+                JOIN photosAsset ON photosAsset.localIdentifier = photosResource.localIdentifier
+                """)
+            var states: [String: PhotosArchiveState] = [:]
+            while let row = try rows.next() {
+                guard let kind = PhotosResource.Kind(rawValue: row["kind"] as String) else { continue }
+                let id: String = row["assetID"]
+                var state = states[id, default: PhotosArchiveState()]
+                state.kinds.insert(kind)
+                if MediaKind.of(extension: ((row["fileName"] as String) as NSString).pathExtension) == .raw {
+                    state.rawKinds.insert(kind)
+                }
+                if (row["backupVerifiedAt"] as Date?) != nil {
+                    state.backedUp.insert(kind)
+                } else if (row["backupPath"] as String?) != nil {
+                    state.waiting.insert(kind)
+                }
+                state.originals = Set(((row["originals"] as String?) ?? "").split(separator: ",").compactMap {
+                    PhotosResource.Kind(rawValue: String($0))
+                })
+                state.removedAt = row["removedAt"]
+                states[id] = state
+            }
+            return states
+        }
+    }
+
+    /// Each asset's originals as the archive holds them: one file per kind, the newest copy
+    /// verified at the backup if there is one, the newest otherwise.
+    public func photosFiles(for assetIDs: [String]) throws -> [String: [PhotosArchivedFile]] {
+        try dbQueue.read { db in
+            var found: [String: [PhotosArchivedFile]] = [:]
+            // SQLite takes only so many arguments at once.
+            for start in stride(from: 0, to: assetIDs.count, by: 500) {
+                let batch = Array(assetIDs[start..<min(start + 500, assetIDs.count)])
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT photosResource.localIdentifier AS assetID, photosResource.kind AS kind, importedFile.*
+                        FROM photosResource
+                        JOIN importedFile ON importedFile.id = photosResource.importedFileId
+                        WHERE photosResource.localIdentifier IN (\(databaseQuestionMarks(count: batch.count)))
+                        ORDER BY importedFile.id
+                        """,
+                    arguments: StatementArguments(batch)
+                )
+                for row in rows {
+                    guard let kind = PhotosResource.Kind(rawValue: row["kind"] as String) else { continue }
+                    found[row["assetID"] as String, default: []].append(
+                        PhotosArchivedFile(kind: kind, file: try ImportedFile(row: row))
+                    )
+                }
+            }
+            return found.mapValues { files in
+                let best = Dictionary(grouping: files, by: \.kind).values.compactMap { copies in
+                    copies.max { Self.rank($0.file) < Self.rank($1.file) }
+                }
+                return best.sorted { $0.kind < $1.kind }
+            }
+        }
+    }
+
+    /// Which of several copies of the same original to go by: one verified at the backup,
+    /// then the newest.
+    private static func rank(_ file: ImportedFile) -> (Int, Int64) {
+        (file.backupVerifiedAt == nil ? 0 : 1, file.id ?? 0)
+    }
+
+    public func markRemovedFromPhotos(_ assetIDs: [String], at date: Date = .now) throws {
+        try dbQueue.write { db in
+            for start in stride(from: 0, to: assetIDs.count, by: 500) {
+                let batch = Array(assetIDs[start..<min(start + 500, assetIDs.count)])
+                var arguments: StatementArguments = [date]
+                arguments += StatementArguments(batch)
+                try db.execute(
+                    sql: "UPDATE photosAsset SET removedAt = ? WHERE localIdentifier IN (\(databaseQuestionMarks(count: batch.count)))",
+                    arguments: arguments
+                )
+            }
         }
     }
 

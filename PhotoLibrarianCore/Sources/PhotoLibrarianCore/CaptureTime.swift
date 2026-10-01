@@ -18,6 +18,8 @@ public struct CaptureTime: Sendable, Hashable, Codable, Comparable, CustomString
     public enum Source: String, Sendable, Codable {
         /// Read from the file's EXIF or TIFF date.
         case exif
+        /// Read from a movie's QuickTime creation date, which a phone writes in local time.
+        case movie
         /// The file's modification date — what the camera stamped when it wrote the file.
         case fileDate
         /// Given at import rather than read from a file — a film roll's development day.
@@ -49,6 +51,24 @@ public struct CaptureTime: Sendable, Hashable, Codable, Comparable, CustomString
         self.init(
             year: numbers[0], month: numbers[1], day: numbers[2],
             hour: numbers[3], minute: numbers[4], second: numbers[5], source: .exif
+        )
+    }
+
+    /// Parses a QuickTime `creationdate`, e.g. `2025-08-04T21:14:03+0100`. An iPhone writes
+    /// the local time and its offset, so the digits are the clock the phone showed. A date
+    /// in UTC (`…Z`) is an instant instead, and reads on `timeZone`'s clock.
+    public init?(quickTime: String, timeZone: TimeZone = .current) {
+        let text = quickTime.trimmingCharacters(in: .whitespaces)
+        if text.hasSuffix("Z") {
+            guard let date = try? Date(text, strategy: .iso8601) else { return nil }
+            self.init(fileDate: date, timeZone: timeZone)
+            return
+        }
+        let numbers = text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        guard numbers.count >= 6 else { return nil }
+        self.init(
+            year: numbers[0], month: numbers[1], day: numbers[2],
+            hour: numbers[3], minute: numbers[4], second: numbers[5], source: .movie
         )
     }
 

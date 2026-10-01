@@ -1,5 +1,7 @@
+import AVFoundation
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// What importing needs to know about a still.
 public struct PhotoMetadata: Sendable, Hashable {
@@ -13,10 +15,14 @@ public struct PhotoMetadata: Sendable, Hashable {
 public enum MetadataReader {
     /// Reads a still's EXIF/TIFF headers. ImageIO reads only the bytes it needs, so this
     /// stays cheap for a 56 MB RAF on a card.
-    public static func read(_ url: URL) -> PhotoMetadata {
-        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, noCache),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, noCache) as? [CFString: Any]
+    ///
+    /// - Parameter type: what the file is, for a file whose name doesn't say — a download
+    ///   still under its temporary name.
+    public static func read(_ url: URL, type: UTType? = nil) -> PhotoMetadata {
+        var options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if let type { options[kCGImageSourceTypeIdentifierHint] = type.identifier }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options as CFDictionary) as? [CFString: Any]
         else { return PhotoMetadata() }
 
         let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
@@ -35,6 +41,28 @@ public enum MetadataReader {
             cameraModel: model?.isEmpty == false ? model : nil,
             pixelWidth: properties[kCGImagePropertyPixelWidth] as? Int,
             pixelHeight: properties[kCGImagePropertyPixelHeight] as? Int
+        )
+    }
+
+    /// Reads a movie's QuickTime metadata: the creation date a phone writes in local time,
+    /// and the device. A camera's clips usually have neither, which is why a card's videos
+    /// are dated by their file instead.
+    public static func readMovie(_ url: URL, type: UTType? = nil) async -> PhotoMetadata {
+        var options: [String: Any] = [:]
+        if let mime = type?.preferredMIMEType { options[AVURLAssetOverrideMIMETypeKey] = mime }
+        let asset = AVURLAsset(url: url, options: options)
+        guard let items = try? await asset.load(.metadata) else { return PhotoMetadata() }
+        func string(_ identifier: AVMetadataIdentifier) async -> String? {
+            guard let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier).first,
+                  let value = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty
+            else { return nil }
+            return value
+        }
+        return PhotoMetadata(
+            capture: await string(.quickTimeMetadataCreationDate).flatMap { CaptureTime(quickTime: $0) },
+            cameraMake: await string(.quickTimeMetadataMake),
+            cameraModel: await string(.quickTimeMetadataModel)
         )
     }
 }
