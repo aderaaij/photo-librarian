@@ -126,6 +126,8 @@ public struct PhotosImporter: Sendable {
     /// Assets downloading at once. iCloud's latency sets the pace, not the disk.
     public var concurrency = 4
     public var chunkSize = 8 << 20
+    /// Where film scans are filed, for an export made from one.
+    public var rolls: RollFolders?
 
     public init(store: LibraryStore?) {
         self.store = store
@@ -421,7 +423,7 @@ public struct PhotosImporter: Sendable {
               let source = ExportSource.read(incoming.temporary, type: resource.type)
         else { return nil }
         let size = try? incoming.finish().size
-        return ExportMatcher.locate(source, exportSize: size, in: roots, store: store)
+        return ExportMatcher.locate(source, exportSize: size, in: roots, rolls: rolls, store: store)
     }
 
     private func record(_ export: PhotosExportRecord, into store: LibraryStore?) {

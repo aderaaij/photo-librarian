@@ -253,8 +253,12 @@ asset locally, so the grid never needs an original.
 - A search the user asks for reads known exports again (originals move; older records lack
   their ids); the inspector's quiet look skips them. `find-exports --not-imported` can't
   reach known exports, which aren't "not imported": drop the flag to refresh them.
-- Film scans aren't filed by day, so they're found only through the import history: rolls
-  imported before the app (the old flat `film/<roll>` ones) aren't.
+- Film scans aren't filed by day. `RollFolders` lists where the film template files them —
+  `film/` and the levels `{yyyy}/{roll}` make below it, which also covers the older flat
+  `film/<roll>` — once per import or search, never a walk of the archive. A scan is found
+  by its name whatever the case, or by Lightroom's renamed `<name>-4.jpg`, which is what a
+  save from Lightroom on the phone names (the lab's `31_08_2026_0065.JPG`). Scans carry no
+  capture time, so only a matching Adobe id makes one the source.
 
 ## Mirrors (the archive's backup)
 

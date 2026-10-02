@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import Synchronization
 import UniformTypeIdentifiers
 
 /// What an export says about the file it was made from.
@@ -164,6 +165,7 @@ public enum ExportMatcher {
         _ source: ExportSource,
         exportSize: Int64?,
         in roots: [Destination],
+        rolls: RollFolders? = nil,
         store: LibraryStore?
     ) -> ExportMatch? {
         var paths: [String] = []
@@ -198,6 +200,16 @@ public enum ExportMatcher {
                 }
             }
             // Several merges of one frame can share a capture time: the first that agrees.
+            if let first = paths.first.map({ URL(filePath: $0).lastPathComponent }) {
+                paths = paths.filter { URL(filePath: $0).lastPathComponent == first }
+            }
+        }
+        if paths.isEmpty, let rolls {
+            // A film scan, filed by roll rather than by day. Only Adobe's id can say it's the
+            // one: a scan carries no capture time.
+            for scan in rolls.files(matching: source.fileName) {
+                consider(scan, acceptUnknown: false)
+            }
             if let first = paths.first.map({ URL(filePath: $0).lastPathComponent }) {
                 paths = paths.filter { URL(filePath: $0).lastPathComponent == first }
             }
@@ -240,6 +252,65 @@ public enum ExportMatcher {
             return mine.description == theirs.description ? .agrees : .disagrees
         }
         return .unknown
+    }
+}
+
+/// The folders film rolls are filed in — `film/{yyyy}/{roll}`, and the older flat
+/// `film/<roll>` — and the scans in them, by name. Listed once, the first time a name is
+/// asked for: the film folder and the levels its template makes below it, never a walk of
+/// the archive. A template that files by day has no fixed folder to start from, and is left
+/// out: the day's folder is where to look for those.
+public final class RollFolders: Sendable {
+    private let destinations: [Destination]
+    /// By lowercased name.
+    private let scans = Mutex<[String: [URL]]?>(nil)
+
+    public init(_ destinations: [Destination]) {
+        self.destinations = destinations
+    }
+
+    /// Scans with this name, whatever its case, then those Lightroom renamed from it with a
+    /// suffix: `31_08_2026_0065.JPG` is also `31_08_2026_0065-4.jpg`.
+    public func files(matching name: String) -> [URL] {
+        let scans = self.scans.withLock { scans in
+            if scans == nil { scans = Self.list(destinations) }
+            return scans ?? [:]
+        }
+        let key = name.lowercased()
+        let stem = (key as NSString).deletingPathExtension + "-"
+        let renamed = scans.keys.filter { $0.hasPrefix(stem) }.sorted().flatMap { scans[$0] ?? [] }
+        return (scans[key] ?? []) + renamed
+    }
+
+    static func list(_ destinations: [Destination]) -> [String: [URL]] {
+        var scans: [String: [URL]] = [:]
+        let fm = FileManager.default
+        for destination in destinations {
+            let parts = destination.template.pattern.split(separator: "/").map(String.init)
+            let fixed = parts.prefix { !$0.contains("{") }
+            guard !fixed.isEmpty, fixed.count < parts.count else { continue }
+            var level = [fixed.reduce(destination.root) { $0.appending(path: $1, directoryHint: .isDirectory) }]
+            // Every level down to the roll: an older roll sits higher up than the template says.
+            for depth in 0...(parts.count - fixed.count) {
+                var next: [URL] = []
+                for folder in level {
+                    guard let entries = try? fm.contentsOfDirectory(
+                        at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+                        options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                    ) else { continue }
+                    for entry in entries {
+                        let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                        if values?.isDirectory == true {
+                            if depth < parts.count - fixed.count, !CardScanner.isIgnoredFolder(entry) { next.append(entry) }
+                        } else if values?.isRegularFile == true, MediaKind.of(entry) != nil {
+                            scans[entry.lastPathComponent.lowercased(), default: []].append(entry)
+                        }
+                    }
+                }
+                level = next
+            }
+        }
+        return scans
     }
 }
 

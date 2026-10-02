@@ -43,6 +43,7 @@ enum PhotosExportFinder {
     static func find(
         _ ids: [String],
         roots: [Destination],
+        rolls: RollFolders? = nil,
         store: LibraryStore?,
         allowsNetwork: Bool = true,
         progress: @escaping @Sendable (Int, Int) -> Void
@@ -55,7 +56,7 @@ enum PhotosExportFinder {
             func next() -> Bool {
                 guard let (resource, cloudID) = pending.next() else { return false }
                 group.addTask {
-                    await check(resource, cloudID: cloudID, roots: roots, store: store, allowsNetwork: allowsNetwork)
+                    await check(resource, cloudID: cloudID, roots: roots, rolls: rolls, store: store, allowsNetwork: allowsNetwork)
                 }
                 return true
             }
@@ -124,7 +125,8 @@ enum PhotosExportFinder {
     }
 
     private static func check(
-        _ resource: PhotosResource, cloudID: String?, roots: [Destination], store: LibraryStore?, allowsNetwork: Bool
+        _ resource: PhotosResource, cloudID: String?, roots: [Destination], rolls: RollFolders?, store: LibraryStore?,
+        allowsNetwork: Bool
     ) async -> Checked {
         let head: Data
         do {
@@ -140,7 +142,7 @@ enum PhotosExportFinder {
             return .failed(FileFailure(id: resource.assetID, fileName: resource.filename, error: error))
         }
         guard let source = ExportSource.read(head, type: resource.type) else { return .notAnExport }
-        guard let match = ExportMatcher.locate(source, exportSize: resource.size, in: roots, store: store) else {
+        guard let match = ExportMatcher.locate(source, exportSize: resource.size, in: roots, rolls: rolls, store: store) else {
             return .unmatched(PhotosExportScan.Unmatched(assetID: resource.assetID, filename: resource.filename, source: source))
         }
         return .found(PhotosExportRecord(assetID: resource.assetID, cloudID: cloudID, fileName: resource.filename, match: match))
@@ -201,6 +203,11 @@ final class PhotosExportsModel {
         self.importer = importer
     }
 
+    /// Where film scans are filed: the import folder and the backup, laid out for film.
+    private var rolls: RollFolders {
+        RollFolders([importer.settings.primary(for: .film), importer.settings.backup(for: .film)].compactMap { $0 })
+    }
+
     private var roots: [Destination] {
         [importer.settings.photosPrimary, importer.settings.photosBackup].compactMap { $0 }
     }
@@ -256,7 +263,7 @@ final class PhotosExportsModel {
         _ ids: [String], allowsNetwork: Bool = true, progress: @escaping @Sendable (Int, Int) -> Void
     ) async -> PhotosExportScan {
         let scan = await PhotosExportFinder.find(
-            ids, roots: roots, store: importer.store, allowsNetwork: allowsNetwork, progress: progress
+            ids, roots: roots, rolls: rolls, store: importer.store, allowsNetwork: allowsNetwork, progress: progress
         )
         let named = Set(scan.found.map(\.localIdentifier)).union(scan.unmatched.map(\.assetID))
         let failed = Set(scan.failures.map(\.id))

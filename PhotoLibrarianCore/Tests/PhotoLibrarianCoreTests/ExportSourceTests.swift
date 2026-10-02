@@ -175,4 +175,34 @@ struct ExportSourceTests {
         #expect(match.paths == [pano.path(percentEncoded: false)])
         #expect(match.fileName == "DSCF1956-Pano.tif")
     }
+
+    /// Film scans are filed by roll: the old flat `film/<roll>` and `film/{yyyy}/{roll}`.
+    /// An export names its scan, or — saved from Lightroom on the phone — the lab's name for
+    /// it, without the suffix Lightroom gave the scan. Only Adobe's id says which it is.
+    @Test func findsAFilmScanInItsRollFolder() throws {
+        let scratch = try Scratch()
+        let primary = Destination(root: try scratch.folder("ssd"))
+        let film = Destination(root: primary.root, template: .filmRoll)
+        let flat = try Fixture.jpeg(at: primary.root.appending(path: "film/Roll8264 G200/31_08_2026_0032-6.jpg"), taken: "2026:08:31 12:00:00")
+        try Fixture.addXMP(["xmpMM:OriginalDocumentID": "30CCC9B9"], to: flat)
+        let filed = try Fixture.jpeg(at: primary.root.appending(path: "film/2026/Roll8265 G200/31_08_2026_0065-4.jpg"), taken: "2026:08:31 12:00:00")
+        try Fixture.addXMP(["xmpMM:OriginalDocumentID": "F6373839"], to: filed)
+        // A camera's day folder isn't a roll, and isn't listed for one: this would win.
+        let decoy = try Fixture.jpeg(at: primary.root.appending(path: "2026/08/31/31_08_2026_0065.JPG"))
+        try Fixture.addXMP(["xmpMM:OriginalDocumentID": "F6373839"], to: decoy)
+        let rolls = RollFolders([primary, film])
+
+        func locate(_ name: String, documentID: String) throws -> ExportMatch? {
+            let export = try Fixture.export(
+                at: scratch.path("phone/\(UUID().uuidString).jpg"), of: name, taken: "2026:09:11 11:06:37", documentID: documentID
+            )
+            return ExportMatcher.locate(try #require(ExportSource.read(export)), exportSize: nil, in: [primary], rolls: rolls, store: nil)
+        }
+
+        let byName = try #require(try locate("31_08_2026_0032-6.jpg", documentID: "30CCC9B9"))
+        #expect(byName.fileName == "31_08_2026_0032-6.jpg")
+        let byLabName = try #require(try locate("31_08_2026_0065.JPG", documentID: "F6373839"))
+        #expect(byLabName.paths.map { URL(filePath: $0).lastPathComponent } == ["31_08_2026_0065-4.jpg"])
+        #expect(try locate("31_08_2026_0065.JPG", documentID: "SOMETHING ELSE") == nil)
+    }
 }

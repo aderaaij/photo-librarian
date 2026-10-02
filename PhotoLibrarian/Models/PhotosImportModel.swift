@@ -118,7 +118,8 @@ final class PhotosImportModel {
         let backup = settings.photosBackup
         let copyLiveMovies = settings.copyLiveMovies
         let archive = archive
-        let importer = PhotosImporter(store: store)
+        var importer = PhotosImporter(store: store)
+        importer.rolls = RollFolders([settings.primary(for: .film), settings.backup(for: .film)].compactMap { $0 })
         phase = .preparing
         progress = nil
         report = nil
