@@ -4,11 +4,23 @@ import QuickLook
 import SwiftUI
 
 /// A folder of a location: its photos and, when subfolders are shown, those in every folder
-/// beneath it, a section per folder. Otherwise its folders come first, as tiles.
+/// beneath it, a section per folder, newest first — the way Picasa showed a drive. Otherwise
+/// its folders come first, as tiles.
 struct LocationView: View {
     @Bindable var model: LocationModel
     @Environment(AppModel.self) private var app
-    @AppStorage("tileSize") private var tileSize = 180.0
+    /// Its own, not the card and iCloud grids': pictures without captions go smaller. In
+    /// rows, it's how tall a row is meant to be.
+    @AppStorage("locationTileSize") private var tileSize = 150.0
+    /// Cropped squares in a grid, rather than whole pictures in rows.
+    @AppStorage("squareThumbnails") private var squareThumbnails = false
+    /// What there is to fill with rows of pictures.
+    @State private var width = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Between pictures, across and down.
+    private static let gap = 4.0
+    private static let margin = 16.0
 
     var body: some View {
         let visible = model.visible
@@ -69,7 +81,7 @@ struct LocationView: View {
                 if contents.subfolders.isEmpty && visible.itemCount == 0 {
                     empty(visible)
                 } else {
-                    grid(contents, visible)
+                    sections(visible, folders: FolderOrder.newestFirst.sorted(contents.subfolders))
                 }
             }
         }
@@ -93,65 +105,113 @@ struct LocationView: View {
         }
     }
 
+    /// Edge to edge, a few points apart: as many columns as fit, each stretched to fill the row.
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: tileSize, maximum: tileSize), spacing: 16, alignment: .top)]
+        [GridItem(.adaptive(minimum: tileSize), spacing: Self.gap)]
     }
 
-    /// Just the open folder: its folders as tiles, then its photos.
-    private func grid(_ contents: FolderContents, _ visible: LocationModel.Visible) -> some View {
-        let highlighted = model.highlightedItemID(in: visible)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                    ForEach(contents.subfolders, id: \.self) { subfolder in
-                        FolderTile(url: subfolder, size: tileSize) { model.open(subfolder) }
-                    }
-                    ForEach(visible.sections.first?.items ?? []) { item in
-                        tile(item, highlighted: highlighted)
-                    }
-                }
-                .padding(20)
-                otherFiles(visible)
-            }
-            .scrollingToHighlight(highlighted, proxy)
+    /// A row of whole pictures, named by its first so a row keeps its place while the rows
+    /// after it settle.
+    private struct PictureRow: Identifiable {
+        let id: String
+        let items: ArraySlice<FolderItem>
+        let height: Double
+        let isFirst: Bool
+        let isLast: Bool
+    }
+
+    /// A folder's pictures in rows that fill the width (`JustifiedRows`), each its own shape
+    /// once its thumbnail's been seen.
+    private func rows(of section: FolderSection) -> [PictureRow] {
+        let rows = JustifiedRows.rows(
+            aspects: section.items.map(model.aspect(of:)),
+            width: width - 2 * Self.margin,
+            height: tileSize,
+            spacing: Self.gap
+        )
+        return rows.map { row in
+            PictureRow(
+                id: "row:" + section.items[row.range.lowerBound].id,
+                items: section.items[row.range],
+                height: row.height,
+                isFirst: row.range.lowerBound == 0,
+                isLast: row.range.upperBound == section.items.count
+            )
         }
     }
 
-    /// The open folder and every folder beneath it, a section each, in tree order. The tree
-    /// in the sidebar is the way around, so there are no folder tiles.
-    private func sections(_ visible: LocationModel.Visible) -> some View {
+    /// The row a picture's in, to scroll to it.
+    private func row(holding id: String, in visible: LocationModel.Visible) -> String? {
+        guard let section = visible.sections.first(where: { $0.items.contains { $0.id == id } }) else { return nil }
+        return rows(of: section).first { $0.items.contains { $0.id == id } }?.id
+    }
+
+    /// A section per folder under its heading: the open folder's own photos, and with
+    /// subfolders shown, those of every folder beneath it, newest first. Only the open folder
+    /// on its own has folder tiles; with subfolders shown, the sidebar's tree is the way around.
+    private func sections(_ visible: LocationModel.Visible, folders: [URL] = []) -> some View {
         let highlighted = model.highlightedItemID(in: visible)
         return ScrollViewReader { proxy in
             ScrollView {
-                sectionStack(visible, highlighted: highlighted)
-            }
-            .scrollingToHighlight(highlighted, proxy)
-        }
-    }
-
-    private func sectionStack(_ visible: LocationModel.Visible, highlighted: String?) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-            ForEach(visible.sections) { section in
-                Section {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                        ForEach(section.items) { item in
-                            tile(item, highlighted: highlighted)
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    if !folders.isEmpty {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 120, maximum: 120), spacing: 16, alignment: .top)],
+                            alignment: .leading,
+                            spacing: 16
+                        ) {
+                            ForEach(folders, id: \.self) { subfolder in
+                                FolderTile(url: subfolder, size: 120) { model.open(subfolder) }
+                            }
+                        }
+                        .padding(20)
+                    }
+                    ForEach(visible.sections) { section in
+                        Section {
+                            if squareThumbnails {
+                                LazyVGrid(columns: columns, spacing: Self.gap) {
+                                    ForEach(section.items) { item in
+                                        tile(item, highlighted: highlighted)
+                                            .aspectRatio(1, contentMode: .fit)
+                                    }
+                                }
+                                .padding(.horizontal, Self.margin)
+                                .padding(.top, 10)
+                                .padding(.bottom, 28)
+                            } else {
+                                // A row at a time, so only the rows on screen are made.
+                                ForEach(rows(of: section)) { row in
+                                    HStack(spacing: Self.gap) {
+                                        ForEach(row.items) { item in
+                                            tile(item, highlighted: highlighted)
+                                                .frame(width: model.aspect(of: item) * row.height, height: row.height)
+                                        }
+                                    }
+                                    .padding(.horizontal, Self.margin)
+                                    .padding(.top, row.isFirst ? 10 : 0)
+                                    .padding(.bottom, row.isLast ? 28 : Self.gap)
+                                    .id(row.id)
+                                }
+                            }
+                        } header: {
+                            let named = heading(of: section)
+                            FolderSectionHeader(
+                                title: named.title,
+                                path: named.path,
+                                items: section.items,
+                                isOpenFolder: section.id == model.folder.folderKey
+                            ) {
+                                model.reveal(section.folder)
+                            }
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 14)
-                    .padding(.bottom, 24)
-                } header: {
-                    FolderSectionHeader(
-                        title: title(of: section),
-                        count: section.items.count,
-                        isOpenFolder: section.id == model.folder.folderKey
-                    ) {
-                        model.reveal(section.folder)
-                    }
+                    otherFiles(visible)
                 }
             }
-            otherFiles(visible)
+            .scrollingToHighlight(highlighted, proxy) { id in
+                squareThumbnails ? id : row(holding: id, in: visible)
+            }
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
         }
     }
 
@@ -162,12 +222,18 @@ struct LocationView: View {
         return item.files.flatMap { family.exports(ofFile: $0.url) }.filter { seen.insert($0).inserted }
     }
 
-    /// The folder's path from the open one: `2026 › 09 › 25`. The open folder is its name.
-    private func title(of section: FolderSection) -> String {
-        let open = model.folder.standardizedFileURL.pathComponents
-        let path = section.folder.standardizedFileURL.pathComponents.dropFirst(open.count)
-        if path.isEmpty { return model.isAtRoot ? model.location.name : model.folder.lastPathComponent }
-        return path.joined(separator: " › ")
+    /// A dated folder by its date, `Thursday 25 September 2026`, over its path from the
+    /// location's root, `2026 › 09 › 25`. Any other by its name, over the folders it's in.
+    private func heading(of section: FolderSection) -> (title: String, path: String?) {
+        let root = model.location.url.standardizedFileURL.pathComponents
+        let path = Array(section.folder.standardizedFileURL.pathComponents.dropFirst(root.count))
+        if let date = FolderDate(section.folder) {
+            let shown = path.joined(separator: " › ")
+            return (date.title, shown.isEmpty || shown == date.title ? nil : shown)
+        }
+        guard let name = path.last else { return (model.location.name, nil) }
+        let parents = path.dropLast()
+        return (name, parents.isEmpty ? nil : parents.joined(separator: " › "))
     }
 
     @ViewBuilder private func otherFiles(_ visible: LocationModel.Visible) -> some View {
@@ -190,10 +256,22 @@ struct LocationView: View {
     }
 
     private func tile(_ item: FolderItem, highlighted: String?) -> some View {
-        FolderItemTile(item: item, size: tileSize, isHighlighted: item.id == highlighted, exports: exports(of: item)) {
+        FolderItemTile(
+            item: item,
+            isHighlighted: item.id == highlighted,
+            exports: exports(of: item),
+            onAspect: { model.learnAspect($0, of: item) }
+        ) {
             model.previewURL = item.previewFile.url
         }
         .id(item.id)
+        // Each picture fades in, rising into place, as it's scrolled into view.
+        .scrollTransition(.animated(.smooth(duration: 0.45)).threshold(.visible(0.2))) { [reduceMotion] content, phase in
+            content
+                .opacity(phase.isIdentity ? 1 : 0)
+                .scaleEffect(phase.isIdentity || reduceMotion ? 1 : 0.94)
+                .offset(y: phase.isIdentity || reduceMotion ? 0 : phase.value * 24)
+        }
         .onTapGesture(count: 2) { model.previewURL = item.previewFile.url }
         .contextMenu {
             Button("Quick Look") { model.previewURL = item.previewFile.url }
@@ -256,7 +334,7 @@ struct LocationView: View {
             }
         }
         ToolbarItem {
-            Slider(value: $tileSize, in: 120...300) {
+            Slider(value: $tileSize, in: 80...320) {
                 Text("Thumbnail Size")
             }
             .frame(width: 110)
@@ -293,32 +371,73 @@ struct LocationView: View {
     }
 }
 
-/// A folder's heading when subfolders are shown: its path from the open folder, how many
-/// photos it has, and the way into it.
+/// A folder's heading, with a rule under it: its date or name, where it is, how many photos
+/// and videos it has, and the way into it.
 struct FolderSectionHeader: View {
     let title: String
-    let count: Int
+    let path: String?
+    let items: [FolderItem]
     let isOpenFolder: Bool
     let open: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Label(title, systemImage: "folder")
-                .font(.title3.weight(.semibold))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                    if let path {
+                        Text(path)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .truncationMode(.head)
+                    }
+                }
                 .lineLimit(1)
-                .truncationMode(.head)
-            Text("^[\(count) item](inflect: true)")
-                .foregroundStyle(.secondary)
-            Spacer()
-            if !isOpenFolder {
-                Button("Open Folder", action: open)
-                    .buttonStyle(.link)
-                    .help("Open \(title)")
+                Spacer()
+                count
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                if !isOpenFolder {
+                    Button("Open Folder", action: open)
+                        .buttonStyle(.link)
+                        .help("Open \(path.map { "\($0) › " } ?? "")\(title)")
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 9)
+            Divider()
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    private var count: Text {
+        let videos = items.count(where: \.isVideo)
+        let photos = items.count - videos
+        return switch (photos, videos) {
+        case (_, 0): Text("^[\(photos) photo](inflect: true)")
+        case (0, _): Text("^[\(videos) video](inflect: true)")
+        default: Text("^[\(photos) photo](inflect: true), ^[\(videos) video](inflect: true)")
+        }
+    }
+}
+
+extension FolderDate {
+    /// `Thursday 25 September 2026`, the way the iCloud Photos view names a day;
+    /// `September 2026`; `2026`.
+    var title: String {
+        let calendar = Calendar(identifier: .gregorian)
+        switch self {
+        case .day(let year, let month, let day):
+            let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
+            return date?.formatted(.dateTime.weekday(.wide).day().month(.wide).year()) ?? String(year)
+        case .month(let year, let month):
+            let date = calendar.date(from: DateComponents(year: year, month: month, day: 1, hour: 12))
+            return date?.formatted(.dateTime.month(.wide).year()) ?? String(year)
+        case .year(let year):
+            return String(year)
+        }
     }
 }
 
@@ -417,69 +536,43 @@ struct FolderTile: View {
     }
 }
 
-/// A photo or video in the open folder, or a RAW+JPEG pair of them.
+/// A photo or video in a folder, or a RAW+JPEG pair of them: just the picture, filling the
+/// frame it's given — a square of the grid, or its own shape in a row — the way Picasa and
+/// iCloud Photos show them. Its name shows on hover.
 struct FolderItemTile: View {
     let item: FolderItem
-    let size: Double
     /// Picked out: the original of an export, shown from iCloud Photos.
     var isHighlighted = false
     /// The exports in iCloud Photos made from it.
     var exports: [String] = []
+    /// Its shape, width over height, once its thumbnail's here.
+    var onAspect: (Double) -> Void = { _ in }
     let onPreview: () -> Void
 
     @State private var thumbnail: Thumbnail?
     @State private var isHovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TilePicture(thumbnail: thumbnail, isVideo: item.isVideo, size: size)
-                .overlay {
-                    if isHighlighted {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: 3)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !exports.isEmpty {
-                        ExportStack(ids: exports)
-                            .padding(7)
-                    }
-                }
-                .overlay(alignment: .bottomLeading) {
-                    if item.isVideo {
-                        Badge(title: nil, symbol: "video.fill", tint: .secondary)
-                            .padding(7)
-                    }
-                }
-                .overlay(alignment: .topLeading) {
-                    if isHovering {
-                        QuickLookButton(action: onPreview)
-                            .padding(7)
-                    }
-                }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                Text("\(item.formatLabel) · \(item.totalSize.formatted(.byteCount(style: .file)))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 2)
-        }
-        .frame(width: size)
-        .contentShape(.rect)
-        .onHover { isHovering = $0 }
+        Color.clear
+            .overlay { decorated(picture) }
+            .contentShape(.rect)
+            .onHover { isHovering = $0 }
         // By the file, not its URL: a file that changed since (⌘R) is a new thumbnail.
         .task(id: item.thumbnailFile) {
             let loader = ThumbnailLoader.shared
+            let asked = ContinuousClock.now
             var loaded = await loader.thumbnail(for: item.thumbnailFile, maxPixelSize: 640, keepsOnDisk: true)
             // A RAW with no usable preview: the JPEG beside it shows the same picture.
             if loaded == nil, item.previewFile != item.thumbnailFile, !Task.isCancelled {
                 loaded = await loader.thumbnail(for: item.previewFile, maxPixelSize: 640, keepsOnDisk: true)
             }
-            thumbnail = loaded
+            // One that had to be read fades in; one already in memory is just there.
+            if ContinuousClock.now - asked > .milliseconds(30) {
+                withAnimation(.easeOut(duration: 0.25)) { thumbnail = loaded }
+            } else {
+                thumbnail = loaded
+            }
+            if let loaded, loaded.height > 0 { onAspect(Double(loaded.width) / Double(loaded.height)) }
         }
         .help(item.files.map(\.name).joined(separator: " + "))
         .accessibilityElement(children: .ignore)
@@ -487,15 +580,74 @@ struct FolderItemTile: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Quick Look", onPreview)
     }
+
+    /// Filling the frame: cropped to a square, or very nearly not at all in a row — only
+    /// until a picture's own shape is known.
+    private var picture: some View {
+        Rectangle()
+            .fill(.quaternary)
+            .overlay {
+                if let thumbnail {
+                    Image(decorative: thumbnail.cgImage, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: item.isVideo ? "video" : "photo")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+    }
+
+    private func decorated(_ picture: some View) -> some View {
+        picture
+            .clipShape(.rect(cornerRadius: 3))
+            .overlay {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 3)
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !exports.isEmpty {
+                    ExportStack(ids: exports)
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if item.isVideo {
+                    Badge(title: nil, symbol: "video.fill", tint: .secondary)
+                        .padding(6)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if isHovering {
+                    HStack(spacing: 4) {
+                        QuickLookButton(action: onPreview)
+                        Text("\(item.name) · \(item.formatLabel)")
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .padding(6)
+                }
+            }
+    }
 }
 
 extension View {
     /// Scrolls to the picked-out item once it's been read: once, so a walk that goes on
-    /// growing doesn't pull the grid back from wherever it's been scrolled.
-    func scrollingToHighlight(_ id: String?, _ proxy: ScrollViewProxy) -> some View {
+    /// growing doesn't pull the grid back from wherever it's been scrolled. `target` is
+    /// what to scroll to for it: the row it's in, when pictures are in rows. Worked out
+    /// then, not again as the rows settle.
+    func scrollingToHighlight(
+        _ id: String?, _ proxy: ScrollViewProxy, target: @escaping (String) -> String? = { $0 }
+    ) -> some View {
         onChange(of: id, initial: true) { _, id in
-            guard let id else { return }
-            withAnimation { proxy.scrollTo(id, anchor: .center) }
+            guard let id, let target = target(id) else { return }
+            withAnimation { proxy.scrollTo(target, anchor: .center) }
         }
     }
 }

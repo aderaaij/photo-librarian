@@ -17,6 +17,41 @@ struct FolderWalkTests {
         #expect(folders.map { $0.items.map(\.name) } == [["a"], ["b"], ["c"], ["d"], []])
     }
 
+    /// The grid fills from this month down: the walk's order is the grid's.
+    @Test func walksNewestFirstWithEachFolderBeforeWhatsInIt() async throws {
+        let scratch = try Scratch()
+        try Fixture.jpeg(at: scratch.path("2025/12/24/DSCF0001.JPG"))
+        try Fixture.jpeg(at: scratch.path("2026/09/9/DSCF0002.JPG"))
+        try Fixture.jpeg(at: scratch.path("2026/09/20/DSCF0003.JPG"))
+        try Fixture.jpeg(at: scratch.path("2026/09/20/exports/DSCF0003.jpg"))
+        try Fixture.jpeg(at: scratch.path("2026/10/01/DSCF0004.JPG"))
+        try Fixture.jpeg(at: scratch.path("film/2026/Roll6696/01.jpg"))
+        try Fixture.jpeg(at: scratch.path("film/2026/Roll8264/01.jpg"))
+
+        let folders = try await contents(of: FolderWalk(scratch.url, order: .newestFirst))
+
+        // From the scratch folder, which the walk may give as `/private/var/…`.
+        let paths = folders.dropFirst().map {
+            $0.folder.pathComponents.split(separator: scratch.url.lastPathComponent).last!.joined(separator: "/")
+        }
+        #expect(paths == [
+            "2026", "2026/10", "2026/10/01", "2026/09", "2026/09/20", "2026/09/20/exports", "2026/09/9",
+            "2025", "2025/12", "2025/12/24",
+            "film", "film/2026", "film/2026/Roll8264", "film/2026/Roll6696",
+        ])
+    }
+
+    @Test func putsFoldersNamedForADateAheadOfTheRestNewestFirst() {
+        let folders = ["film", "2024", "2026", "Family", "2025-08-01 Lisbon"].map { URL(filePath: "/a/\($0)") }
+
+        #expect(FolderOrder.newestFirst.sorted(folders).map(\.lastPathComponent) == [
+            "2026", "2025-08-01 Lisbon", "2024", "film", "Family",
+        ])
+        #expect(FolderOrder.byName.sorted(folders).map(\.lastPathComponent) == [
+            "2024", "2025-08-01 Lisbon", "2026", "Family", "film",
+        ])
+    }
+
     @Test func skipsWhatTheCardScannerSkipsAllTheWayDown() async throws {
         let scratch = try Scratch()
         try Fixture.jpeg(at: scratch.path("2026/09/DSCF0001.JPG"))

@@ -228,8 +228,8 @@ final class LocationModel: Identifiable {
     /// From the location's root down to the open folder.
     private(set) var trail: [URL]
     private(set) var phase: Phase = .loading
-    /// The open folder first, then — with subfolders shown — every folder beneath it, in
-    /// tree order.
+    /// The open folder first, then — with subfolders shown — every folder beneath it, newest
+    /// first (`FolderOrder.newestFirst`), each before the folders in it.
     private(set) var folders: [FolderContents] = []
     /// Whether `folders` goes beneath the open folder.
     private(set) var showsSubfolders: Bool
@@ -241,6 +241,12 @@ final class LocationModel: Identifiable {
     /// A file to pick out in the grid: the original of an iCloud Photos export, say. Until
     /// the view moves to another folder.
     private(set) var highlighted: URL?
+    /// Each picture's shape, width over height, by the file its thumbnail is made from:
+    /// rows of whole pictures are laid out by them. Learned from the thumbnails as they're
+    /// shown, so a picture not shown yet is taken to be 3:2, like most cameras' photos.
+    private(set) var aspects: [String: Double] = [:]
+    @ObservationIgnored private var learnedAspects: [String: Double] = [:]
+    @ObservationIgnored private var isLearningAspects = false
     /// Tells the app the open folder changed, so the sidebar selects it.
     @ObservationIgnored var onNavigate: (@MainActor (URL) -> Void)?
 
@@ -303,6 +309,26 @@ final class LocationModel: Identifiable {
         }
         visibleCache = (key, visible)
         return visible
+    }
+
+    func aspect(of item: FolderItem) -> Double {
+        aspects[item.thumbnailFile.url.path(percentEncoded: false)] ?? 1.5
+    }
+
+    /// A thumbnail's been shown. Shapes come in a screenful at a time, so they're taken
+    /// together: the rows are laid out again once, not once for each.
+    func learnAspect(_ aspect: Double, of item: FolderItem) {
+        let key = item.thumbnailFile.url.path(percentEncoded: false)
+        guard aspect.isFinite, aspect > 0, aspects[key] != aspect else { return }
+        learnedAspects[key] = aspect
+        guard !isLearningAspects else { return }
+        isLearningAspects = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            aspects.merge(learnedAspects) { $1 }
+            learnedAspects = [:]
+            isLearningAspects = false
+        }
     }
 
     // MARK: Moving around
@@ -442,7 +468,8 @@ final class LocationModel: Identifiable {
         let slowWalk = UserDefaults.standard.double(forKey: "debugSlowWalk")
         #endif
         do {
-            for try await entry in FolderWalk(folder) {
+            // In the grid's order, so it fills from this month down.
+            for try await entry in FolderWalk(folder, order: .newestFirst) {
                 #if DEBUG
                 if slowWalk > 0 { try await Task.sleep(for: .seconds(slowWalk)) }
                 #endif

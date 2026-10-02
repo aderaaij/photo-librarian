@@ -329,7 +329,25 @@ the list.
   `.lrdata` previews) aren't folders to it.
 - **Show Photos in Subfolders** (the `showPhotosInSubfolders` default, on unless set; in the
   toolbar and the View menu) shows every photo beneath the open folder, a section per
-  folder in tree order. Off, it's one folder: its folders as tiles, then its photos.
+  folder, the way Picasa showed a drive. Off, it's one folder: its folders as tiles, then
+  its photos.
+- Sections and folder tiles run **newest first** (`FolderOrder.newestFirst`: folders named
+  with a digit first, `2026` before `2025`, then `film`; each folder before the ones in it).
+  The walk goes in that order, so this month fills in first. The sidebar's tree stays in
+  name order. A dated folder is headed by its date (`FolderDate`: `2026/09/25`, `2026/09`,
+  `2026`, Lightroom's `2026-09-25`), with its path under it. Anything else is headed by its
+  name. Pictures have no captions; the name shows on hover.
+- A section's pictures are whole, in **justified rows** (`JustifiedRows`): every picture
+  keeps its shape and each row fills the width, as on Flickr. A row at a time goes into the
+  lazy stack, so only the rows on screen are made. Shapes are learned from the
+  thumbnails as they're shown (`LocationModel.aspects`, taken together every 80 ms); until then a
+  picture counts as 3:2. Reading every file's size up front would slow a walk over SMB
+  to a crawl. The View menu's Square Thumbnails (`squareThumbnails`) shows a grid of
+  cropped squares instead. Locations has its own size (`locationTileSize`): the rows'
+  height, or the squares' smallest width.
+- Pictures fade in and rise into place as they're scrolled into view (`scrollTransition`;
+  only the fade with Reduce Motion), and a thumbnail that had to be read fades in. One
+  already in memory just appears, so rows that reflow don't flicker.
   Subfolders come from `FolderWalk`, which lists one folder each time it's asked for the
   next, so the grid fills as it goes and stopping — leaving the view, opening another
   folder — stops the walk. Over SMB a whole archive takes minutes. A finished walk is kept

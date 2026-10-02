@@ -354,6 +354,6 @@ public final class ThumbnailCache: Sendable {
     }
 }
 
-private extension Character {
+extension Character {
     var isASCIIDigit: Bool { isASCII && isNumber }
 }

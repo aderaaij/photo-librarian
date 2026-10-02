@@ -4,6 +4,9 @@ import SwiftUI
 struct PhotoLibrarianApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    /// Locations' pictures: cropped squares in a grid, or whole in rows.
+    @AppStorage("squareThumbnails") private var squareThumbnails = false
+
     private var model: AppModel { delegate.model }
 
     var body: some Scene {
@@ -28,6 +31,7 @@ struct PhotoLibrarianApp: App {
                     get: { model.settings.showSubfolders },
                     set: { model.settings.showSubfolders = $0 }
                 ))
+                Toggle("Square Thumbnails", isOn: $squareThumbnails)
             }
         }
 
