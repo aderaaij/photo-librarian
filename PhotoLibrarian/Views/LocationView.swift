@@ -99,48 +99,67 @@ struct LocationView: View {
 
     /// Just the open folder: its folders as tiles, then its photos.
     private func grid(_ contents: FolderContents, _ visible: LocationModel.Visible) -> some View {
-        ScrollView {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                ForEach(contents.subfolders, id: \.self) { subfolder in
-                    FolderTile(url: subfolder, size: tileSize) { model.open(subfolder) }
+        let highlighted = model.highlightedItemID(in: visible)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                    ForEach(contents.subfolders, id: \.self) { subfolder in
+                        FolderTile(url: subfolder, size: tileSize) { model.open(subfolder) }
+                    }
+                    ForEach(visible.sections.first?.items ?? []) { item in
+                        tile(item, highlighted: highlighted)
+                    }
                 }
-                ForEach(visible.sections.first?.items ?? []) { item in
-                    tile(item)
-                }
+                .padding(20)
+                otherFiles(visible)
             }
-            .padding(20)
-            otherFiles(visible)
+            .scrollingToHighlight(highlighted, proxy)
         }
     }
 
     /// The open folder and every folder beneath it, a section each, in tree order. The tree
     /// in the sidebar is the way around, so there are no folder tiles.
     private func sections(_ visible: LocationModel.Visible) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                ForEach(visible.sections) { section in
-                    Section {
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                            ForEach(section.items) { item in
-                                tile(item)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 14)
-                        .padding(.bottom, 24)
-                    } header: {
-                        FolderSectionHeader(
-                            title: title(of: section),
-                            count: section.items.count,
-                            isOpenFolder: section.id == model.folder.folderKey
-                        ) {
-                            model.reveal(section.folder)
+        let highlighted = model.highlightedItemID(in: visible)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                sectionStack(visible, highlighted: highlighted)
+            }
+            .scrollingToHighlight(highlighted, proxy)
+        }
+    }
+
+    private func sectionStack(_ visible: LocationModel.Visible, highlighted: String?) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+            ForEach(visible.sections) { section in
+                Section {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                        ForEach(section.items) { item in
+                            tile(item, highlighted: highlighted)
                         }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+                    .padding(.bottom, 24)
+                } header: {
+                    FolderSectionHeader(
+                        title: title(of: section),
+                        count: section.items.count,
+                        isOpenFolder: section.id == model.folder.folderKey
+                    ) {
+                        model.reveal(section.folder)
+                    }
                 }
-                otherFiles(visible)
             }
+            otherFiles(visible)
         }
+    }
+
+    /// The exports in iCloud Photos made from any of an item's files: a pair's RAF or its JPEG.
+    private func exports(of item: FolderItem) -> [String] {
+        let family = app.photos.importer.family
+        var seen = Set<String>()
+        return item.files.flatMap { family.exports(ofFile: $0.url) }.filter { seen.insert($0).inserted }
     }
 
     /// The folder's path from the open one: `2026 › 09 › 25`. The open folder is its name.
@@ -170,10 +189,11 @@ struct LocationView: View {
         }
     }
 
-    private func tile(_ item: FolderItem) -> some View {
-        FolderItemTile(item: item, size: tileSize) {
+    private func tile(_ item: FolderItem, highlighted: String?) -> some View {
+        FolderItemTile(item: item, size: tileSize, isHighlighted: item.id == highlighted, exports: exports(of: item)) {
             model.previewURL = item.previewFile.url
         }
+        .id(item.id)
         .onTapGesture(count: 2) { model.previewURL = item.previewFile.url }
         .contextMenu {
             Button("Quick Look") { model.previewURL = item.previewFile.url }
@@ -401,6 +421,10 @@ struct FolderTile: View {
 struct FolderItemTile: View {
     let item: FolderItem
     let size: Double
+    /// Picked out: the original of an export, shown from iCloud Photos.
+    var isHighlighted = false
+    /// The exports in iCloud Photos made from it.
+    var exports: [String] = []
     let onPreview: () -> Void
 
     @State private var thumbnail: Thumbnail?
@@ -409,6 +433,18 @@ struct FolderItemTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             TilePicture(thumbnail: thumbnail, isVideo: item.isVideo, size: size)
+                .overlay {
+                    if isHighlighted {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 3)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !exports.isEmpty {
+                        ExportStack(ids: exports)
+                            .padding(7)
+                    }
+                }
                 .overlay(alignment: .bottomLeading) {
                     if item.isVideo {
                         Badge(title: nil, symbol: "video.fill", tint: .secondary)
@@ -450,5 +486,16 @@ struct FolderItemTile: View {
         .accessibilityLabel("\(item.name), \(item.formatLabel)")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Quick Look", onPreview)
+    }
+}
+
+extension View {
+    /// Scrolls to the picked-out item once it's been read: once, so a walk that goes on
+    /// growing doesn't pull the grid back from wherever it's been scrolled.
+    func scrollingToHighlight(_ id: String?, _ proxy: ScrollViewProxy) -> some View {
+        onChange(of: id, initial: true) { _, id in
+            guard let id else { return }
+            withAnimation { proxy.scrollTo(id, anchor: .center) }
+        }
     }
 }

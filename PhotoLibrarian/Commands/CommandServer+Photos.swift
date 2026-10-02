@@ -120,7 +120,9 @@ extension CommandServer {
         let archive = app.photos.importer.archive
         var archiveFilter: ArchiveFilter?
         if let name = query.archive {
-            let archived = PhotosLibraryModel.ArchivedIDs(archive, needsRendered: !settings.copyRawOnly)
+            let archived = PhotosLibraryModel.ArchivedIDs(
+                archive, exports: app.photos.importer.exports, needsRendered: !settings.copyRawOnly
+            )
             let live = settings.copyLiveMovies
             switch name {
             case "notImported": archiveFilter = .notImported(archived, live)
@@ -128,9 +130,11 @@ extension CommandServer {
             case "onBothDrives": archiveFilter = .ids(archive.filter { $0.value.isOnBothDrives }.map(\.key))
             case "waitingForBackup": archiveFilter = .ids(archive.filter { $0.value.isWaitingForBackup }.map(\.key))
             case "withoutBackup": archiveFilter = .ids(archive.filter { !$0.value.withoutBackup.isEmpty }.map(\.key))
+            case "exports": archiveFilter = .ids(Array(app.photos.importer.exports.keys))
             default:
                 throw CommandError(.invalidArgument, """
-                    The archive filter is notImported, imported, onBothDrives, waitingForBackup or withoutBackup, not “\(name)”.
+                    The archive filter is notImported, imported, onBothDrives, waitingForBackup, withoutBackup or exports, \
+                    not “\(name)”.
                     """)
             }
         }
@@ -186,7 +190,7 @@ extension CommandServer {
         if query.favorites { predicates.append(NSPredicate(format: "favorite == YES")) }
         switch archive {
         case .notImported(let archived, let live)?:
-            predicates.append(NSCompoundPredicate(notPredicateWithSubpredicate: archived.predicate(countingLiveMovies: live)))
+            predicates.append(archived.notImportedPredicate(countingLiveMovies: live))
         case .imported(let archived, let live)?:
             predicates.append(archived.predicate(countingLiveMovies: live))
         case .ids(let ids)?:
@@ -276,6 +280,12 @@ extension CommandServer {
     func archiveInfo(_ record: AssetRecord) -> PhotosArchiveInfo {
         let importer = app.photos.importer
         guard let state = importer.archive[record.id] else {
+            if let export = importer.exports[record.id] {
+                let info = PhotosExportInfo(
+                    export, derivedFrom: importer.family.parents[record.id], editedAgainAs: importer.family.children[record.id] ?? []
+                )
+                return PhotosArchiveInfo(status: "export", kinds: [], backedUp: [], removedAt: nil, export: info)
+            }
             return PhotosArchiveInfo(status: "notImported", kinds: [], backedUp: [], removedAt: nil)
         }
         var parts: [PhotosPick.Part] = [.main]
@@ -319,6 +329,10 @@ extension CommandServer {
                 archived: (archived[record.id] ?? []).map(PhotosArchivedFileInfo.init)
             )
         }
+    }
+
+    nonisolated static func assetExists(_ id: String) async -> Bool {
+        await PhotoKitReads.run { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).count > 0 }
     }
 
     nonisolated static func originals(_ ids: [String]) async -> [String: PhotosOriginals] {
@@ -426,8 +440,9 @@ extension CommandServer {
         }
         let importable = importer.importable(picks)
         let assets = Set(importable.map(\.assetID)).count
+        let exports = records.count { importer.exports[$0.id] != nil }
         guard !importable.isEmpty else {
-            return .done(PhotosImportSummary(matched: records.count, importable: 0, report: nil))
+            return .done(PhotosImportSummary(matched: records.count, importable: 0, exports: exports, report: nil))
         }
         guard await Self.isAvailableFolder(primary.root) else {
             throw CommandError(.unavailable, "\(primary.driveName) isn't connected: \(primary.root.path(percentEncoded: false)) isn't there.")
@@ -447,7 +462,51 @@ extension CommandServer {
                 await task.value
             }
             guard let report else { throw CommandError(.cancelled, "Cancelled before anything was copied.") }
-            return PhotosImportSummary(matched: matched, importable: assets, report: ImportReportInfo(report))
+            return PhotosImportSummary(matched: matched, importable: assets, exports: exports, report: ImportReportInfo(report))
+        })
+    }
+
+    // MARK: Exports
+
+    /// Reads which of the matched assets are exports of photos in the archive — a Lightroom
+    /// export sent to the phone — and links them to their source, as "Find Lightroom Exports"
+    /// does in the window.
+    func photosFindExports(_ query: PhotosQuery) async throws -> Outcome<PhotosFindExportsResult> {
+        try requirePhotosAccess()
+        let exports = app.photos.exports
+        guard !exports.isFinding else {
+            throw CommandError(.busy, "Photo Librarian is looking for exports already. Try again once it's done.")
+        }
+        let records = try await find(query, requireNarrowed: .some).records
+        let names = Dictionary(records.map { ($0.id, $0.filename) }) { first, _ in first }
+        let worth = exports.worthChecking(records.map(\.id))
+        let matched = records.count
+        guard !worth.isEmpty else {
+            return .done(PhotosFindExportsResult(matched: matched, checked: 0, found: [], unmatched: [], failures: [], cancelled: false))
+        }
+        return .job(JobWork(kind: "photos.findExports", title: "Looking for exports among \(worth.count) in iCloud Photos") { job in
+            // This job's own search: never one the window started.
+            guard let task = exports.find(worth) else {
+                throw CommandError(.busy, "Photo Librarian started looking for exports meanwhile. Try again once it's done.")
+            }
+            job.onCancel = { task.cancel() }
+            let scan = await self.polling(job, {
+                exports.progress.map { JobProgress(stage: "reading", done: $0.done, total: $0.total, message: "Reading each original's start") }
+            }) {
+                await task.value
+            }
+            return PhotosFindExportsResult(
+                matched: matched,
+                checked: scan.checked,
+                found: scan.found.map {
+                    PhotosExportFoundInfo(id: $0.localIdentifier, filename: names[$0.localIdentifier] ?? nil, export: PhotosExportInfo($0))
+                },
+                unmatched: scan.unmatched.map {
+                    PhotosExportUnmatchedInfo(id: $0.assetID, filename: $0.filename, source: $0.source.fileName, captured: $0.source.capture?.isoText)
+                },
+                failures: scan.failures.map(FailureInfo.init),
+                cancelled: scan.cancelled
+            )
         })
     }
 

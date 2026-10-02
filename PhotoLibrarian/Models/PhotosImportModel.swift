@@ -23,6 +23,11 @@ final class PhotosImportModel {
     /// What the archive holds of each asset, by local identifier, as the import history has
     /// it. An index, not the truth: removal looks at the drives themselves.
     private(set) var archive: [String: PhotosArchiveState] = [:]
+    /// Assets that are exports of photos in the archive — a Lightroom export sent to the
+    /// phone — by local identifier. Not imported: the archive has what they were made from.
+    private(set) var exports: [String: PhotosExportRecord] = [:]
+    /// How the exports relate: each original's, and an export edited again's parent.
+    private(set) var family = ExportFamily()
     private(set) var progress: ImportProgress?
     private(set) var report: ImportReport?
 
@@ -45,31 +50,27 @@ final class PhotosImportModel {
     // MARK: What's in the archive
 
     func reloadArchive() {
-        guard let store else { return }
-        Task {
-            let read = await Self.readArchive(store)
-            guard read != archive else { return }
-            archive = read
-            onArchiveChanged?()
-        }
+        Task { await loadArchive() }
     }
 
     /// Reads what the archive holds now, and returns once it has.
     func loadArchive() async {
         guard let store else { return }
-        let read = await Self.readArchive(store)
-        guard read != archive else { return }
+        let (read, readExports) = await Self.readArchive(store)
+        guard read != archive || readExports != exports else { return }
         archive = read
+        if readExports != exports { family = ExportFamily(readExports) }
+        exports = readExports
         onArchiveChanged?()
     }
 
     @concurrent
-    nonisolated static func readArchive(_ store: LibraryStore) async -> [String: PhotosArchiveState] {
+    nonisolated static func readArchive(_ store: LibraryStore) async -> ([String: PhotosArchiveState], [String: PhotosExportRecord]) {
         do {
-            return try store.photosArchive()
+            return (try store.photosArchive(), try store.photosExports())
         } catch {
             Log.store.error("Couldn't read what's imported from Photos: \(error.localizedDescription, privacy: .public)")
-            return [:]
+            return ([:], [:])
         }
     }
 
@@ -92,11 +93,11 @@ final class PhotosImportModel {
 
     /// The picks an import would copy: what isn't in the archive yet — and, once there's a
     /// backup to make, what's there without one. A Live Photo's movie only when movies are
-    /// copied at all.
+    /// copied at all. Never an export of a photo the archive has.
     func importable(_ picks: Set<PhotosPick>) -> [PhotosPick] {
         let backupConfigured = settings.photosBackup != nil
         return picks.filter { pick in
-            guard pick.part != .liveMovie || settings.copyLiveMovies else { return false }
+            guard pick.part != .liveMovie || settings.copyLiveMovies, exports[pick.assetID] == nil else { return false }
             if !isArchived(pick.assetID, part: pick.part) { return true }
             guard backupConfigured, let state = archive[pick.assetID] else { return false }
             return state.withoutBackup.contains { part(of: $0, in: state) == pick.part }

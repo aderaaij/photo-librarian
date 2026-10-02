@@ -199,6 +199,63 @@ asset locally, so the grid never needs an original.
   throws on predicates it doesn't support at all. "Not Imported" is a plain
   `NOT (localIdentifier IN …)`, with which assets are Live Photos worked out in memory.
 
+### Lightroom exports in iCloud Photos
+
+- A Lightroom export AirDropped to the phone is in iCloud Photos like any photo, usually
+  named after its RAW (`DSCF7242.jpg`). Imported as a photo it would land in its source's
+  day folder: on the SSD it clashes with the camera's `DSCF7242.JPG`, on the
+  case-sensitive NAS it's a second spelling, and Lightroom's Synchronize Folder takes a
+  `.jpg` beside a RAF for that RAW's JPEG.
+- **Lightroom writes the source into every export** with metadata set to "All Metadata":
+  `crs:RawFileName` (and `xmpMM:PreservedFileName`), `xmpMM:OriginalDocumentID`, and the
+  EXIF capture time. Photos keeps an imported file as it was, so it survives AirDrop.
+  `ExportSource` reads it with ImageIO; the headers are in the first few tens of KB.
+  "All Except Camera Raw Info" drops the name, and then an export is just a photo. An
+  export edited again in Lightroom mobile and saved to the camera roll (`IMG_2298.JPG`)
+  carries two XMP packets, Lightroom's and then iOS's, and ImageIO reads only the last:
+  when it names no source, `ExportSource` parses each packet in the JPEG's headers itself.
+- `ExportMatcher.locate` looks where the source would be — its capture day's folder under the
+  import folder and the backup, then the import history by name — never a walk. A copy
+  counts when nothing in it disagrees: the same `OriginalDocumentID` when both files carry
+  one, else the same capture time to the second. A name in the right day's folder that
+  ImageIO can't read counts; a name alone elsewhere doesn't. A file the export's own size
+  is the export itself. An export of a panorama or HDR merge names its first frame
+  (`DSCF1956.RAF`) but carries the merge's capture time and id: when the frame disagrees,
+  the merges beside it (`DSCF1956-Pano.dng`) are tried, and one that agrees is the source.
+- **An export whose source is found is never imported**: `PhotosImporter` links it instead
+  (`PhotosExportRecord` in `LibraryStore` — table `photosEdit`, from before they were
+  called exports — and `ImportReport.exports`), and it's left out of "Not Imported" and
+  `importable`. One whose source isn't found imports like any photo: it may be the only
+  copy anyone has. Nothing is written to the export or to Photos.
+- Found without importing by "Find Lightroom Exports" in the grid's menu, `photolib photos
+  find-exports`, and the inspector's quiet check of the one photo it shows
+  (`PhotosExportsModel`, `PhotosExportFinder`). Each reads at most the first megabyte of a
+  single still that isn't a RAW, in memory. An original only in iCloud downloads, except
+  for the inspector's look: selecting a photo mustn't download it. What names no source
+  is remembered for the session; an export whose source wasn't found is read again.
+- An export's badge names its original (`🔗 DSCF7242.RAF`, not "Export": a word on a
+  badge reads as a button, and "Edited" is Photos' own word for an edit made in Photos).
+  Clicking it, "Show Original" in the tile's menu, the inspector, and `photolib open
+  <file>` all open the original's folder in Locations with its tile ringed and scrolled to
+  (`AppModel.showOriginal`, `reveal(file:)`, `LocationModel.highlight`): the first copy
+  that's there, the import folder's before the backup's, checked off the main actor. The
+  tile is found by name within the open folder, because a listing gives files under the
+  path its folder resolves to (`/private/tmp` for `/tmp`).
+- **Exports know their family** (`ExportFamily`). Each records its own `xmpMM:DocumentID`
+  and its `xmpMM:DerivedFrom` (table columns from `v6`): an export edited again in
+  Lightroom mobile names the export it was made from, so IMG_2298's tile carries a second
+  badge, `↳ DSCF7242.jpg`, that selects it (`PhotosLibraryModel.reveal`). In Locations an
+  original's tile stacks its exports' thumbnails in a corner (`ExportStack`), a click lists
+  them, and each opens in iCloud Photos (`AppModel.showInPhotos`), clearing a filter that
+  would hide it. Thumbnails only once Photos access is granted: Locations never asks.
+  The index keys originals by path without touching the disk. `photolib ls` gives each
+  file's `exports`, and `photolib open <asset id>` selects one.
+- A search the user asks for reads known exports again (originals move; older records lack
+  their ids); the inspector's quiet look skips them. `find-exports --not-imported` can't
+  reach known exports, which aren't "not imported": drop the flag to refresh them.
+- Film scans aren't filed by day, so they're found only through the import history: rolls
+  imported before the app (the old flat `film/<roll>` ones) aren't.
+
 ## Mirrors (the archive's backup)
 
 A mirror keeps a folder copied into another, one way, never deleting (`Mirror`,
@@ -346,8 +403,9 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
   `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
-  `PhotosImportModel`/`PhotosResources` for PhotoKit, which needs the app's permission and
-  so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what `photolib` asks).
+  `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
+  permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
+  `photolib` asks).
   Heavy work runs in Core's `@concurrent` functions, never on the main actor. Anything
   that stats a destination runs off the main actor too, because an asleep NAS can take
   seconds to answer.
@@ -490,7 +548,11 @@ name. Delete scratch copies of real photos when done.
    hold. Next: import new phone photos on their own from the menu bar (`PHPhotoLibrary`'s
    persistent change tokens say what's new), and re-link the ledger by cloud identifier if
    the Photos library is ever rebuilt.
-4. **Exports.** Where every derivative went.
+4. **Exports.** Where every derivative went. Started: a Lightroom export in iCloud Photos is
+   linked to the photo it was made from, and never imported as a photo of its own. Next:
+   `photolib photos add`, called from a Lightroom export action, putting an export
+   straight into iCloud Photos with its lineage recorded as it's made — which needs a new
+   exception to "nothing is ever created" in Photos, and so the user's say.
 5. **Lightroom Classic plugin.** `catalog:addPhoto` for new imports, and an export
    post-process action for lineage. Until then: Library › Folders › right-click the month ›
    Synchronize Folder.

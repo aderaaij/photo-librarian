@@ -138,11 +138,15 @@ extension CommandServer {
             )
         }
         let limit = params.limit ?? 500
-        return try await Self.list(url, recursive: params.recursive, limit: limit > 0 ? limit : Int.max)
+        // Which exports in iCloud Photos each file has, as Locations shows them.
+        let family = app.photos.importer.family
+        return try await Self.list(url, recursive: params.recursive, limit: limit > 0 ? limit : Int.max, family: family)
     }
 
     @concurrent
-    nonisolated static func list(_ url: URL, recursive: Bool, limit: Int) async throws -> FolderListResult {
+    nonisolated static func list(
+        _ url: URL, recursive: Bool, limit: Int, family: ExportFamily = ExportFamily()
+    ) async throws -> FolderListResult {
         let path = url.path(percentEncoded: false)
         var subfolders: [String] = []
         var items: [FolderItemInfo] = []
@@ -163,7 +167,7 @@ extension CommandServer {
                                 truncated = true
                                 break
                             }
-                            items.append(FolderItemInfo(item, folder: contents.folder))
+                            items.append(FolderItemInfo(item, folder: contents.folder, exports: family.exports(ofFile:)))
                         }
                     case .unreadable(let folder):
                         unreadable.append(folder.path(percentEncoded: false))
@@ -175,7 +179,7 @@ extension CommandServer {
                 read = 1
                 subfolders = contents.subfolders.map { $0.path(percentEncoded: false) }
                 others = contents.otherFileCount
-                items = contents.items.prefix(limit).map { FolderItemInfo($0, folder: url) }
+                items = contents.items.prefix(limit).map { FolderItemInfo($0, folder: url, exports: family.exports(ofFile:)) }
                 truncated = contents.items.count > limit
             }
         } catch {

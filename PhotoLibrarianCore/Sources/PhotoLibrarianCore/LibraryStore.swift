@@ -139,6 +139,48 @@ public struct PhotosArchiveState: Sendable, Hashable {
     public var isOnBothDrives: Bool { !kinds.isEmpty && kinds.isSubset(of: backedUp) }
 }
 
+/// A Photos asset that's an export of a photo in the archive — a Lightroom export sent to the
+/// phone — and where its source is. Not imported: the archive has the photo it was made from.
+public struct PhotosExportRecord: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
+    /// Named before these were called exports. A table keeps its name: renaming it would
+    /// mean a migration to rename it in every library already made.
+    public static let databaseTableName = "photosEdit"
+
+    public var localIdentifier: String
+    public var cloudIdentifier: String?
+    /// The file it was made from, e.g. `DSCF7242.RAF`.
+    public var sourceName: String
+    /// When the source was taken, as the export has it: `2026-09-27 20:07:21`.
+    public var sourceCapture: String?
+    /// Adobe's id for the source's content.
+    public var documentID: String?
+    /// What made it, e.g. `Adobe Photoshop Lightroom Classic 15.5.1 (Macintosh)`.
+    public var software: String?
+    /// Where the source was found, the import folder's copy first.
+    public var sourcePaths: [String]
+    public var foundAt: Date
+    /// Its own name in Photos, e.g. `DSCF7242.jpg` or `IMG_2298.JPG`.
+    public var fileName: String?
+    /// Its own Adobe id, and the id of what it was made from: an export edited again names
+    /// the export it was made from (`ExportFamily`).
+    public var exportDocumentID: String?
+    public var derivedFromDocumentID: String?
+
+    public init(assetID: String, cloudID: String?, fileName: String?, match: ExportMatch, foundAt: Date = .now) {
+        localIdentifier = assetID
+        cloudIdentifier = cloudID
+        sourceName = match.fileName
+        sourceCapture = match.source.capture?.description
+        documentID = match.source.documentID
+        software = match.source.software
+        sourcePaths = match.paths
+        self.foundAt = foundAt
+        self.fileName = fileName
+        exportDocumentID = match.source.exportDocumentID
+        derivedFromDocumentID = match.source.derivedFromDocumentID
+    }
+}
+
 /// One compare or run of a mirror: when, what it found, and what it did.
 public struct MirrorRun: Codable, Sendable, Hashable, Identifiable, FetchableRecord, MutablePersistableRecord {
     public enum Outcome: String, Codable, Sendable {
@@ -346,6 +388,33 @@ public final class LibraryStore: Sendable {
                 t.column("replaced", .integer).notNull()
                 t.column("bytesCopied", .integer).notNull()
                 t.column("failures", .integer).notNull()
+            }
+        }
+        migrator.registerMigration("v5 edits of archived photos") { db in
+            // An asset of the Photos library that's an export of a file in the archive. Not in
+            // `photosAsset`: nothing of it is imported. (Exports were called edits at first;
+            // the table and this migration keep that name.)
+            try db.create(table: "photosEdit") { t in
+                t.primaryKey("localIdentifier", .text)
+                t.column("cloudIdentifier", .text).indexed()
+                t.column("sourceName", .text).notNull()
+                t.column("sourceCapture", .text)
+                t.column("documentID", .text)
+                t.column("software", .text)
+                // JSON: every copy of the source found.
+                t.column("sourcePaths", .text).notNull()
+                t.column("foundAt", .datetime).notNull()
+            }
+            // An export names its source by file name.
+            try db.create(index: "importedFile_fileName", on: "importedFile", expressions: [Column("fileName").collating(.nocase)])
+        }
+        migrator.registerMigration("v6 exports' own ids") { db in
+            // Which export an export edited again was made from. Read again by the next
+            // `find-exports`; an export recorded before has neither.
+            try db.alter(table: "photosEdit") { t in
+                t.add(column: "fileName", .text)
+                t.add(column: "exportDocumentID", .text)
+                t.add(column: "derivedFromDocumentID", .text)
             }
         }
         return migrator
@@ -617,6 +686,29 @@ public final class LibraryStore: Sendable {
                     arguments: arguments
                 )
             }
+        }
+    }
+
+    // MARK: Exports of archived photos
+
+    /// Records an asset as an export of a photo in the archive, or updates where its source is.
+    public func save(_ export: PhotosExportRecord) throws {
+        try dbQueue.write { db in try export.save(db) }
+    }
+
+    /// Every asset known to be an export of an archived photo, by local identifier.
+    public func photosExports() throws -> [String: PhotosExportRecord] {
+        try dbQueue.read { db in
+            Dictionary(try PhotosExportRecord.fetchAll(db).map { ($0.localIdentifier, $0) }) { first, _ in first }
+        }
+    }
+
+    /// Imported files with this name, whatever its case.
+    public func importedFiles(named name: String) throws -> [ImportedFile] {
+        try dbQueue.read { db in
+            try ImportedFile.fetchAll(
+                db, sql: "SELECT * FROM importedFile WHERE fileName = ? COLLATE NOCASE ORDER BY id", arguments: [name]
+            )
         }
     }
 

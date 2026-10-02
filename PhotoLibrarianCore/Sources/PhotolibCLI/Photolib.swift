@@ -17,7 +17,7 @@ public struct Photolib: ParsableCommand {
             confirmation sheet, and nothing is removed until you click Remove there.
 
             Every command takes --json, which prints its result as JSON on standard output. \
-            Long commands (import, mirrors run, photos import, photos remove) wait and show \
+            Long commands (import, mirrors run, photos import, photos find-exports, photos remove) wait and show \
             progress on standard error; --no-wait returns a job at once, which `photolib jobs` \
             follows. Exit status: 0 done, 1 failed, 2 done but needs attention, 3 the app \
             couldn't be reached, 4 cancelled.
@@ -82,20 +82,25 @@ struct Status: ParsableCommand {
 
 struct Open: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Show a place in the app's window: photos, backup, history, settings, or a folder.",
+        abstract: "Show a place in the app's window: photos, backup, history, settings, a folder, a file or a photo.",
         discussion: """
             `photolib open photos` also asks for access to the Photos library, the first time.
             A folder's path shows it: a card or folder open for import, or a folder in a location.
+            A file's path shows the folder it's in, with the file picked out — the original of an
+            iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
+            it, selects that photo in iCloud Photos.
             """
     )
 
-    @Argument(help: ArgumentHelp("photos, backup, history, settings, or a folder's path.", valueName: "place"))
+    @Argument(help: ArgumentHelp("photos, backup, history, settings, a folder's or file's path, or an asset id.", valueName: "place"))
     var place: String?
 
     @OptionGroup var options: GlobalOptions
 
     func run() throws {
-        let params: OpenParams = if let place, place.contains("/") || place.hasPrefix("~") {
+        let params: OpenParams = if let place, OpenParams.isAssetID(place) {
+            OpenParams(place: nil, path: nil, asset: place)
+        } else if let place, place.contains("/") || place.hasPrefix("~") {
             OpenParams(place: nil, path: Parse.path(place))
         } else {
             OpenParams(place: place, path: nil)

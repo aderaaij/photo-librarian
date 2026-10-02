@@ -42,7 +42,7 @@ public struct FileFailure: Sendable, Hashable, Identifiable {
     }
 
     /// For something that isn't a file yet: an original in the Photos library.
-    init(id: String, fileName: String, error: any Error) {
+    public init(id: String, fileName: String, error: any Error) {
         self.id = id
         self.fileName = fileName
         message = error.localizedDescription
@@ -65,6 +65,9 @@ public struct ImportReport: Sendable {
     public var cancelled = false
     /// Primary folders that received files, for "Show in Finder".
     public var folders: [URL] = []
+    /// From iCloud Photos: assets that are exports of photos in the archive — a Lightroom
+    /// export sent to the phone — linked to their source instead of copied.
+    public var exports = 0
     /// Card files now verified at the primary, and at the backup.
     public var verifiedAtPrimary: Set<URL> = []
     public var verifiedAtBackup: Set<URL> = []

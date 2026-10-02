@@ -171,10 +171,18 @@ public struct StatusResult: Codable, Sendable, Hashable {
 public struct OpenParams: Codable, Sendable, Hashable {
     public var place: String?
     public var path: String?
+    /// An iCloud Photos asset to select, by its id.
+    public var asset: String?
 
-    public init(place: String?, path: String?) {
+    public init(place: String?, path: String?, asset: String? = nil) {
         self.place = place
         self.path = path
+        self.asset = asset
+    }
+
+    /// Whether `text` is a Photos asset's id (`7C9D…/L0/001`) rather than a path.
+    public static func isAssetID(_ text: String) -> Bool {
+        text.range(of: #"^[0-9A-Fa-f-]{36}/L0/\d{3}$"#, options: .regularExpression) != nil
     }
 }
 
@@ -506,6 +514,8 @@ public struct ImportReportInfo: Codable, Sendable, Hashable {
     public var cancelled: Bool
     /// Folders in the import folder that received files.
     public var folders: [String]
+    /// From iCloud Photos: exports of photos in the archive, linked to them instead of copied.
+    public var exports: Int
 
     public init(_ report: ImportReport) {
         session = report.sessionID
@@ -518,6 +528,7 @@ public struct ImportReportInfo: Codable, Sendable, Hashable {
         failures = report.failures.map(FailureInfo.init)
         cancelled = report.cancelled
         folders = report.folders.map { $0.path(percentEncoded: false) }
+        exports = report.exports
     }
 }
 
@@ -908,13 +919,17 @@ public struct MediaFileInfo: Codable, Sendable, Hashable {
     public var kind: String
     public var size: Int64
     public var modified: Date
+    /// The iCloud Photos assets exported from it, as `photos` commands take them; absent
+    /// when there are none.
+    public var exports: [String]?
 
-    public init(_ file: CardFile) {
+    public init(_ file: CardFile, exports: [String] = []) {
         name = file.name
         path = file.url.path(percentEncoded: false)
         kind = file.kind.rawValue
         size = file.size
         modified = file.modificationDate
+        self.exports = exports.isEmpty ? nil : exports
     }
 }
 
@@ -924,10 +939,10 @@ public struct FolderItemInfo: Codable, Sendable, Hashable {
     public var folder: String
     public var files: [MediaFileInfo]
 
-    public init(_ item: FolderItem, folder: URL) {
+    public init(_ item: FolderItem, folder: URL, exports: (URL) -> [String] = { _ in [] }) {
         name = item.name
         self.folder = folder.path(percentEncoded: false)
-        files = item.files.map(MediaFileInfo.init)
+        files = item.files.map { MediaFileInfo($0, exports: exports($0.url)) }
     }
 }
 
@@ -1033,7 +1048,8 @@ public struct PhotosQuery: Codable, Sendable, Hashable {
     public var to: String?
     /// `photo` or `video`.
     public var media: String?
-    /// `notImported`, `imported`, `onBothDrives`, `waitingForBackup` or `withoutBackup`.
+    /// `notImported`, `imported`, `onBothDrives`, `waitingForBackup`, `withoutBackup` or
+    /// `exports`.
     public var archive: String?
     public var favorites: Bool
     /// The file name it was taken with, e.g. `IMG_1234` or `IMG_1234.HEIC`; `*` and `?` work.
@@ -1074,19 +1090,108 @@ public struct PhotosQuery: Codable, Sendable, Hashable {
 /// What the archive holds of an asset.
 public struct PhotosArchiveInfo: Codable, Sendable, Hashable {
     /// `notImported`, `partial`, `imported` (no backup), `waitingForBackup` or
-    /// `onBothDrives`.
+    /// `onBothDrives` — or `export`: not imported, and not to be, because it's an export of a
+    /// photo the archive has (`export` says which).
     public var status: String
     /// Originals in the import folder: `photo`, `alternatePhoto`, `video`, `liveMovie`.
     public var kinds: [String]
     /// Of those, verified at the backup.
     public var backedUp: [String]
     public var removedAt: Date?
+    /// For an export, what it was made from.
+    public var export: PhotosExportInfo?
 
-    public init(status: String, kinds: [String], backedUp: [String], removedAt: Date?) {
+    public init(status: String, kinds: [String], backedUp: [String], removedAt: Date?, export: PhotosExportInfo? = nil) {
         self.status = status
         self.kinds = kinds
         self.backedUp = backedUp
         self.removedAt = removedAt
+        self.export = export
+    }
+}
+
+/// What an export was made from — a Lightroom export's source — and where the archive has it.
+public struct PhotosExportInfo: Codable, Sendable, Hashable {
+    /// The file it was made from, e.g. `DSCF7242.RAF`.
+    public var source: String
+    /// When the source was taken, by the camera's clock: `2026-09-27 20:07:21`.
+    public var captured: String?
+    /// What made it, e.g. `Adobe Photoshop Lightroom Classic 15.5.1 (Macintosh)`.
+    public var software: String?
+    /// Where the source was found, the import folder's copy first.
+    public var paths: [String]
+    public var foundAt: Date
+    /// Its own name in Photos.
+    public var filename: String?
+    /// For an export edited again — in Lightroom mobile, saved to the camera roll — the
+    /// export it was made from, by asset id.
+    public var derivedFrom: String?
+    /// The exports edited again from it, by asset id.
+    public var editedAgainAs: [String]
+
+    public init(_ record: PhotosExportRecord, derivedFrom: String? = nil, editedAgainAs: [String] = []) {
+        source = record.sourceName
+        captured = record.sourceCapture
+        software = record.software
+        paths = record.sourcePaths
+        foundAt = record.foundAt
+        filename = record.fileName
+        self.derivedFrom = derivedFrom
+        self.editedAgainAs = editedAgainAs
+    }
+}
+
+/// An asset `photos find-exports` found to be an export.
+public struct PhotosExportFoundInfo: Codable, Sendable, Hashable {
+    public var id: String
+    /// Its own name in Photos, e.g. `DSCF7242.jpg`.
+    public var filename: String?
+    public var export: PhotosExportInfo
+
+    public init(id: String, filename: String?, export: PhotosExportInfo) {
+        self.id = id
+        self.filename = filename
+        self.export = export
+    }
+}
+
+/// An export whose source isn't in the archive: it's imported like any photo.
+public struct PhotosExportUnmatchedInfo: Codable, Sendable, Hashable {
+    public var id: String
+    public var filename: String
+    /// The file it names as its source.
+    public var source: String
+    public var captured: String?
+
+    public init(id: String, filename: String, source: String, captured: String?) {
+        self.id = id
+        self.filename = filename
+        self.source = source
+        self.captured = captured
+    }
+}
+
+public struct PhotosFindExportsResult: Codable, Sendable, Hashable {
+    /// Assets matched.
+    public var matched: Int
+    /// Of those, the ones read: single stills that aren't imported or known exports.
+    public var checked: Int
+    /// Exports of photos in the archive, now linked to them.
+    public var found: [PhotosExportFoundInfo]
+    public var unmatched: [PhotosExportUnmatchedInfo]
+    public var failures: [FailureInfo]
+    public var cancelled: Bool
+
+    public init(
+        matched: Int, checked: Int, found: [PhotosExportFoundInfo], unmatched: [PhotosExportUnmatchedInfo],
+        failures: [FailureInfo], cancelled: Bool
+    ) {
+        self.matched = matched
+        self.checked = checked
+        self.found = found
+        self.unmatched = unmatched
+        self.failures = failures
+        self.cancelled = cancelled
     }
 }
 
@@ -1329,11 +1434,15 @@ public struct PhotosImportSummary: Codable, Sendable, Hashable {
     public var matched: Int
     /// Of those, assets with anything to import or back up.
     public var importable: Int
+    /// Of those matched, exports of photos in the archive already known, which aren't
+    /// imported. The import finds more as it goes: `report.exports`.
+    public var exports: Int
     public var report: ImportReportInfo?
 
-    public init(matched: Int, importable: Int, report: ImportReportInfo?) {
+    public init(matched: Int, importable: Int, exports: Int = 0, report: ImportReportInfo?) {
         self.matched = matched
         self.importable = importable
+        self.exports = exports
         self.report = report
     }
 }

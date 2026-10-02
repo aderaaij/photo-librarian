@@ -152,7 +152,7 @@ public struct CommandError: Error, LocalizedError, Codable, Sendable, Hashable {
 /// folders while comparing a mirror.
 public struct JobProgress: Codable, Sendable, Hashable {
     /// `scanning`, `planning`, `preparing`, `copying`, `backingUp`, `comparing`, `waiting`,
-    /// `waitingForUser`, `removing`.
+    /// `waitingForUser`, `removing`, `reading`.
     public var stage: String
     public var done: Int
     public var total: Int

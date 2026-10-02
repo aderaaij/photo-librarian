@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import PhotoLibrarianCore
@@ -77,6 +78,9 @@ final class AppModel {
             self?.windows.showMain()
         }
         refreshHistory()
+        // What's linked to iCloud Photos, for Locations to show each original's exports.
+        // Only the app's own records: Photos isn't asked for anything until its view opens.
+        photos.importer.reloadArchive()
         refreshDestinations()
         refreshCards(bringForward: false)
         backup.start()
@@ -230,14 +234,66 @@ final class AppModel {
 
     /// Opens the location a folder is in, at that folder.
     func reveal(_ folder: URL) {
+        guard let location = location(containing: folder) else { return }
+        selection = .location(location.id, folder: folder.folderKey)
+    }
+
+    /// Opens the location a file is in, at its folder, with the file's tile picked out.
+    /// False when no location has it.
+    @discardableResult
+    func reveal(file url: URL) -> Bool {
+        let folder = url.deletingLastPathComponent()
+        guard let location = location(containing: folder), let model = locationModels[location.id] else { return false }
+        selection = .location(location.id, folder: folder.folderKey)
+        model.highlight(url)
+        return true
+    }
+
+    /// The innermost location a folder is at or beneath.
+    private func location(containing folder: URL) -> Location? {
         // By path component: `pictures2` isn't inside `pictures`.
         let target = Location.url(folder.path(percentEncoded: false)).pathComponents
-        guard let location = locations
-                .filter({ target.starts(with: $0.url.pathComponents) })
-                .max(by: { $0.url.pathComponents.count < $1.url.pathComponents.count }),
-              locationModels[location.id] != nil
-        else { return }
-        selection = .location(location.id, folder: folder.folderKey)
+        return locations
+            .filter { target.starts(with: $0.url.pathComponents) && locationModels[$0.id] != nil }
+            .max { $0.url.pathComponents.count < $1.url.pathComponents.count }
+    }
+
+    // MARK: Originals of exports
+
+    /// Shows the photo an iCloud Photos export was made from, in Locations: the first copy
+    /// that's there, the import folder's before the backup's. With every drive it's on
+    /// unplugged, the import folder's, offline; somewhere no location covers, the Finder.
+    func showOriginal(of assetID: String) {
+        guard let paths = photos.importer.exports[assetID]?.sourcePaths, !paths.isEmpty else { return }
+        Task {
+            let url = URL(filePath: await Self.firstPresent(paths) ?? paths[0])
+            if !reveal(file: url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+    }
+
+    func showOriginalInFinder(of assetID: String) {
+        guard let paths = photos.importer.exports[assetID]?.sourcePaths, !paths.isEmpty else { return }
+        Task {
+            guard let path = await Self.firstPresent(paths) else {
+                NSSound.beep()
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+        }
+    }
+
+    /// Shows an iCloud Photos asset — an export, from its original's tile in Locations —
+    /// selected, with its day in view.
+    func showInPhotos(_ assetID: String) {
+        selection = .photos
+        photos.reveal(assetID)
+        windows.showMain()
+    }
+
+    /// Off the main actor: an asleep NAS can take seconds to answer.
+    @concurrent
+    nonisolated static func firstPresent(_ paths: [String]) async -> String? {
+        paths.first { FileManager.default.fileExists(atPath: $0) }
     }
 
     /// The sidebar picked a folder, or a location's own folder: show it.

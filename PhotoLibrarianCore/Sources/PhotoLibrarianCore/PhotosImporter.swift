@@ -48,7 +48,7 @@ public struct PhotosResource: Sendable, Hashable {
 
     /// What it is, going by its name. It downloads under a temporary name, so ImageIO and
     /// AVFoundation have to be told.
-    var type: UTType? { UTType(filenameExtension: (filename as NSString).pathExtension) }
+    public var type: UTType? { UTType(filenameExtension: (filename as NSString).pathExtension) }
 
     /// How a failure names it: there's no file to name yet.
     var failureID: String { "\(assetID)/\(kind.rawValue)" }
@@ -116,6 +116,11 @@ public protocol PhotosResourceReader: Sendable {
 /// the folder is the day the phone showed. A download is only a file once it's complete,
 /// so each waits at the root under a temporary name until its day is known, then moves
 /// into place. The rest of an asset — a Live Photo's movie — goes where its still went.
+///
+/// An export of a photo the archive already has — a Lightroom export AirDropped to the
+/// phone, named after its RAW — isn't copied: filed by its day, it would land beside its
+/// own source, clashing with the camera's JPEG of the same name or passing for it in
+/// Lightroom. It's linked to the source instead (`ExportMatcher`, `PhotosExportRecord`).
 public struct PhotosImporter: Sendable {
     public let store: LibraryStore?
     /// Assets downloading at once. iCloud's latency sets the pace, not the disk.
@@ -188,6 +193,10 @@ public struct PhotosImporter: Sendable {
                 }
             }
             while let result = await group.next() {
+                if let export = result.export {
+                    report.exports += 1
+                    record(export, into: store)
+                }
                 for entry in result.placed {
                     switch entry.outcome {
                     case .copied:
@@ -229,6 +238,7 @@ public struct PhotosImporter: Sendable {
             .sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) }
         Log.importer.notice("""
             Import done: \(report.copied) copied, \(report.alreadyThere) already there, \
+            \(report.exports) exports of archived photos linked, \
             \(report.backedUp + report.alreadyBackedUp) backed up, \(report.backupPending) waiting, \
             \(report.failures.count) failed\(report.cancelled ? ", stopped" : "")
             """)
@@ -245,6 +255,8 @@ public struct PhotosImporter: Sendable {
 
     private struct AssetResult: Sendable {
         var placed: [Placed] = []
+        /// It's an export of a photo in the archive: nothing was placed.
+        var export: PhotosExportRecord?
         var failures: [FileFailure] = []
         var cancelled = false
     }
@@ -299,6 +311,17 @@ public struct PhotosImporter: Sendable {
             }
         }
         guard !ready.isEmpty else { return result }
+
+        if let match = exportSource(asset, ready: ready, roots: [primary, backup].compactMap { $0 }) {
+            Log.importer.notice("""
+                \(asset.id, privacy: .public) is an export of \(match.source.fileName, privacy: .public), \
+                which is at \(match.paths.first ?? "", privacy: .public): linked, not copied
+                """)
+            result.export = PhotosExportRecord(
+                assetID: asset.id, cloudID: asset.cloudID, fileName: asset.resources.first?.filename, match: match
+            )
+            return result
+        }
 
         let (values, joining) = await filing(asset, ready: ready, primary: primary)
         // Reading a movie's date gives up when cancelled; a guess isn't a date to file by.
@@ -384,6 +407,27 @@ public struct PhotosImporter: Sendable {
             Log.importer.notice("\(asset.id, privacy: .public) has no date anywhere: filed under today")
         }
         return (TemplateValues(date: CaptureTime(fileDate: asset.creationDate ?? .now), camera: camera), nil)
+    }
+
+    /// The photo in the archive this asset was made from, when it's an export: a single still
+    /// that names its source, which is there. A phone's photo, a Live Photo or a RAW pair
+    /// never is.
+    private func exportSource(
+        _ asset: PhotosAssetPlan,
+        ready: [(resource: PhotosResource, incoming: VerifiedCopier.Incoming)],
+        roots: [Destination]
+    ) -> ExportMatch? {
+        guard asset.originals == [.photo], ready.count == 1, let (resource, incoming) = ready.first,
+              let source = ExportSource.read(incoming.temporary, type: resource.type)
+        else { return nil }
+        let size = try? incoming.finish().size
+        return ExportMatcher.locate(source, exportSize: size, in: roots, store: store)
+    }
+
+    private func record(_ export: PhotosExportRecord, into store: LibraryStore?) {
+        do { try store?.save(export) } catch {
+            Log.store.error("Couldn't record \(export.localIdentifier, privacy: .public) as an export: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func insert(_ file: ImportedFile, linkedTo link: PhotosLink, into store: LibraryStore?) -> ImportedFile {

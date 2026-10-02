@@ -91,6 +91,7 @@ enum Text {
         return switch kind {
         case "import": render(ImportResult.self, importResult)
         case "photos.import": render(PhotosImportSummary.self, photosImport)
+        case "photos.findExports": render(PhotosFindExportsResult.self, photosFindExports)
         case "photos.remove": render(RemovalResult.self, removal)
         case "mirrors.run", "mirrors.check": render(MirrorRunsResult.self, mirrorRuns)
         case "backups.resume": render(ImportReportInfo.self, backupReport)
@@ -192,6 +193,9 @@ enum Text {
         let backups = "Backed up \(report.backedUp), \(report.alreadyBackedUp) already there"
         lines.append(report.backupPending > 0 ? "\(backups); \(report.backupPending) waiting for the backup drive." : backups + ".")
         if !report.folders.isEmpty { lines.append("Into \(report.folders.joined(separator: ", "))") }
+        if report.exports > 0 {
+            lines.append("\(Format.count(report.exports, "export")) of photos in the archive linked to them, not copied.")
+        }
         if !report.failures.isEmpty {
             lines.append("\(Format.count(report.failures.count, "file")) failed:")
             for failure in report.failures.prefix(20) { lines.append("  \(failure.file): \(failure.message)") }
@@ -367,7 +371,8 @@ enum Text {
             }
             let files = item.files.map { ($0.name as NSString).pathExtension.uppercased() }.joined(separator: "+")
             let size = item.files.reduce(Int64(0)) { $0 + $1.size }
-            out.append("\(item.name)  \(files)  \(Format.bytes(size))")
+            let exports = Set(item.files.flatMap { $0.exports ?? [] }).count
+            out.append("\(item.name)  \(files)  \(Format.bytes(size))" + (exports > 0 ? "  \(Format.count(exports, "export")) in iCloud Photos" : ""))
         }
         var summary = "\(Format.count(result.items.count, "shot"))"
         if result.foldersRead > 1 { summary += " in \(Format.count(result.foldersRead, "folder"))" }
@@ -417,7 +422,9 @@ enum Text {
             var kind = asset.media
             if !asset.subtypes.isEmpty { kind += " (\(asset.subtypes.joined(separator: ", ")))" }
             return [
-                Format.date(asset.created), asset.filename ?? "—", kind, asset.archive.status + (asset.favorite ? " ♥" : ""), asset.id,
+                Format.date(asset.created), asset.filename ?? "—", kind,
+                (asset.archive.export.map { "export of \($0.source)" + ($0.derivedFrom != nil ? ", edited again" : "") } ?? asset.archive.status)
+                    + (asset.favorite ? " ♥" : ""), asset.id,
             ]
         })
         if result.total > result.assets.count { out += "\n\(result.assets.count) of \(result.total); --limit and --offset page through." }
@@ -440,6 +447,12 @@ enum Text {
             lines.append("  Originals: " + detail.originals.map { "\($0.filename) (\($0.kind)\($0.size.map { ", " + Format.bytes($0) } ?? ""))" }.joined(separator: ", "))
             if detail.edited { lines.append("  Edited in Photos: the archive keeps the original, not the edit") }
             lines.append("  Archive: \(asset.archive.status)")
+            if let export = asset.archive.export {
+                lines.append("    An export of \(export.source)\(export.captured.map { ", taken \($0)" } ?? "")\(export.software.map { ", made with \($0)" } ?? "")")
+                for path in export.paths { lines.append("      \(path)") }
+                if let parent = export.derivedFrom { lines.append("    Edited again from export \(parent)") }
+                for child in export.editedAgainAs { lines.append("    Edited again as export \(child)") }
+            }
             for archived in detail.archived {
                 let backup = archived.file.backupVerifiedAt != nil
                     ? archived.file.backupPath ?? ""
@@ -463,14 +476,50 @@ enum Text {
 
     static func photosImport(_ result: PhotosImportSummary) -> String {
         guard let report = result.report else {
-            return result.importable == 0
-                ? "Nothing to import: all \(result.matched) matched are in the archive already."
-                : "Nothing was imported."
+            guard result.importable == 0 else { return "Nothing was imported." }
+            if result.exports == 0 { return "Nothing to import: all \(result.matched) matched are in the archive already." }
+            if result.exports == result.matched {
+                return "Nothing to import: " + (result.matched == 1
+                    ? "it's an export of a photo in the archive, linked to it."
+                    : "all \(result.matched) are exports of photos in the archive, linked to them.")
+            }
+            return "Nothing to import: of \(result.matched) matched, \(result.exports) are exports of photos in the archive and the rest are in it already."
         }
-        var out = [report.cancelled
-            ? "Cancelled importing from iCloud Photos."
-            : "Imported \(Format.count(result.importable, "asset")) from iCloud Photos (\(result.matched) matched)."]
+        let headline = if report.cancelled {
+            "Cancelled importing from iCloud Photos."
+        } else if report.copied + report.alreadyThere == 0 && report.failures.isEmpty && report.exports > 0 {
+            "Nothing copied from iCloud Photos (\(result.matched) matched): " + (report.exports == 1
+                ? "it's an export of a photo in the archive."
+                : "they're exports of photos in the archive.")
+        } else {
+            "Imported \(Format.count(result.importable, "asset")) from iCloud Photos (\(result.matched) matched)."
+        }
+        var out = [headline]
         out.append(reportLines(report))
+        return out.joined(separator: "\n")
+    }
+
+    static func photosFindExports(_ result: PhotosFindExportsResult) -> String {
+        guard result.checked + result.failures.count > 0 || result.cancelled else {
+            return "Nothing to read: of \(result.matched) matched, none is a single photo that isn't imported or known."
+        }
+        var out = [result.cancelled
+            ? "Stopped after reading \(result.checked)."
+            : "Read \(Format.count(result.checked, "photo")) of \(result.matched) matched: \(Format.count(result.found.count, "export")) of archived photos found and linked."]
+        for found in result.found.prefix(50) {
+            out.append("  \(found.filename ?? found.id) → \(found.export.paths.first ?? found.export.source)")
+        }
+        if result.found.count > 50 { out.append("  …and \(result.found.count - 50) more (--json lists them all)") }
+        if !result.unmatched.isEmpty {
+            out.append("Exports of photos the archive doesn't have (they import like any photo): \(result.unmatched.count)")
+            for unmatched in result.unmatched.prefix(20) {
+                out.append("  \(unmatched.filename) → \(unmatched.source)\(unmatched.captured.map { ", taken \($0)" } ?? "")")
+            }
+        }
+        if !result.failures.isEmpty {
+            out.append("\(Format.count(result.failures.count, "photo")) couldn't be read:")
+            for failure in result.failures.prefix(20) { out.append("  \(failure.file): \(failure.message)") }
+        }
         return out.joined(separator: "\n")
     }
 

@@ -140,6 +140,13 @@ photolib photos list --day 2025-08-04
 photolib photos import --day 2025-08-04 --not-imported
 ```
 
+Link Lightroom exports sent to the phone to the photos they were made from:
+
+```sh
+photolib photos find-exports --not-imported --from 2026-08-01
+photolib photos list --archive exports
+```
+
 Tag and rate:
 
 ```sh
@@ -203,15 +210,20 @@ OPTIONS:
 ### `photolib open`
 
 ```
-OVERVIEW: Show a place in the app's window: photos, backup, history, settings, or a folder.
+OVERVIEW: Show a place in the app's window: photos, backup, history, settings, a folder, a file or
+a photo.
 
 `photolib open photos` also asks for access to the Photos library, the first time.
 A folder's path shows it: a card or folder open for import, or a folder in a location.
+A file's path shows the folder it's in, with the file picked out — the original of an
+iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
+it, selects that photo in iCloud Photos.
 
 USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>]
 
 ARGUMENTS:
-  <place>                 photos, backup, history, settings, or a folder's path.
+  <place>                 photos, backup, history, settings, a folder's or file's path, or an asset
+                          id.
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -967,8 +979,12 @@ photos and shared albums are left out, as in the app.
 An asset is named by its local identifier (7C9D…/L0/001), which `photos list` prints. Every command
 takes the same filters — ids, --from/--to/--day, --media, --archive, --favorites, --name — and acts
 on what they match. `edit` needs ids, dates, --name or --limit: a kind of asset alone (--media,
---favorites) would reach the whole library on every device. `import`, `check-removal` and `remove`
-can go by --archive alone, but not by nothing.
+--favorites) would reach the whole library on every device. `import`, `find-exports`,
+`check-removal` and `remove` can go by --archive alone, but not by nothing.
+
+An export of a photo the archive has — a Lightroom export AirDropped to the phone — isn't imported:
+it's linked to the photo it was made from, and its archive status is `export`. Importing finds them
+as it goes; `find-exports` looks without importing.
 
 The originals are never touched. `photos edit` changes only details — caption, keywords, rating,
 favourite, date, location — which Photos syncs to every device. `photos remove` opens the app's
@@ -993,6 +1009,8 @@ SUBCOMMANDS:
                           Never the photo itself.
   import                  Copy originals into the import folder, filed by the day each was taken,
                           and back them up.
+  find-exports            Find which photos are exports of archived photos — Lightroom exports —
+                          and link them. Copies nothing.
   check-removal           Which assets are safe to remove from iCloud Photos, and why the rest
                           aren't. Removes nothing.
   remove                  Remove archived photos from iCloud Photos — after you confirm in the
@@ -1025,7 +1043,7 @@ OVERVIEW: Assets matching the filters, newest first: id, name, date, and what th
 
 Lists 100 unless --limit says otherwise; `total` counts every match. Each asset's archive status:
 notImported, partial (the photo but not its Live Photo movie, say), imported (no backup),
-waitingForBackup, or onBothDrives.
+waitingForBackup, onBothDrives, or export (an export of a photo the archive has, which it names).
 
     photolib photos list --day 2025-08-04
     photolib photos list --not-imported --oldest-first --limit 20 --json
@@ -1041,7 +1059,7 @@ OPTIONS:
   --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
   --media <media>         photo or video.
   --archive <state>       What the archive holds: notImported, imported, onBothDrives,
-                          waitingForBackup or withoutBackup.
+                          waitingForBackup, withoutBackup or exports.
   --not-imported          Same as --archive notImported.
   --favorites             Only favourites.
   --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
@@ -1077,7 +1095,7 @@ OPTIONS:
   --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
   --media <media>         photo or video.
   --archive <state>       What the archive holds: notImported, imported, onBothDrives,
-                          waitingForBackup or withoutBackup.
+                          waitingForBackup, withoutBackup or exports.
   --not-imported          Same as --archive notImported.
   --favorites             Only favourites.
   --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
@@ -1120,7 +1138,7 @@ OPTIONS:
   --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
   --media <media>         photo or video.
   --archive <state>       What the archive holds: notImported, imported, onBothDrives,
-                          waitingForBackup or withoutBackup.
+                          waitingForBackup, withoutBackup or exports.
   --not-imported          Same as --archive notImported.
   --favorites             Only favourites.
   --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
@@ -1156,7 +1174,8 @@ OVERVIEW: Copy originals into the import folder, filed by the day each was taken
 Originals only: the photo or video, and — with copy-live-photo-movies on — a Live Photo's movie. Of
 a RAW pair, only the RAW with copy-raw-only on. Downloads from iCloud what's only there. What's
 imported already is skipped; what's imported without a backup is backed up once there's a backup
-folder.
+folder. An export of a photo the archive has — a Lightroom export — is linked to it instead of
+copied.
 
     photolib photos import --not-imported --from 2025-08-01 --to 2025-08-31
     photolib photos import 7C9D…/L0/001 8A1B…/L0/001
@@ -1172,7 +1191,54 @@ OPTIONS:
   --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
   --media <media>         photo or video.
   --archive <state>       What the archive holds: notImported, imported, onBothDrives,
-                          waitingForBackup or withoutBackup.
+                          waitingForBackup, withoutBackup or exports.
+  --not-imported          Same as --archive notImported.
+  --favorites             Only favourites.
+  --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
+                          candidate's files: narrow it with dates.
+  --oldest-first          Oldest first; newest first otherwise.
+  --limit <limit>         At most this many.
+  --offset <offset>       Skip this many first.
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib photos find-exports`
+
+```
+OVERVIEW: Find which photos are exports of archived photos — Lightroom exports — and link them.
+Copies nothing.
+
+Lightroom writes the file an export was made from into the export (with metadata set to All
+Metadata), and AirDrop and iCloud keep it. This reads the start of each single photo that isn't
+imported, and looks for the file it names in the folder of its day under the import folder and the
+backup, and in the import history. Found, the photo's archive status becomes `export`: it's left
+out of --not-imported, and never imported. Reading downloads from iCloud what's only there; at most
+the first megabyte is kept, in memory.
+
+`unmatched` lists exports whose source the archive doesn't have: they import like any photo.
+
+    photolib photos find-exports --not-imported --from 2026-08-01
+    photolib photos list --archive exports
+
+USAGE: photolib photos find-exports [<options>] [<id> ...]
+
+ARGUMENTS:
+  <id>                    Asset ids, as `photos list` prints them.
+
+OPTIONS:
+  --from <yyyy-MM-dd>     Taken on or after this day.
+  --to <yyyy-MM-dd>       Taken on or before this day.
+  --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
+  --media <media>         photo or video.
+  --archive <state>       What the archive holds: notImported, imported, onBothDrives,
+                          waitingForBackup, withoutBackup or exports.
   --not-imported          Same as --archive notImported.
   --favorites             Only favourites.
   --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
@@ -1213,7 +1279,7 @@ OPTIONS:
   --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
   --media <media>         photo or video.
   --archive <state>       What the archive holds: notImported, imported, onBothDrives,
-                          waitingForBackup or withoutBackup.
+                          waitingForBackup, withoutBackup or exports.
   --not-imported          Same as --archive notImported.
   --favorites             Only favourites.
   --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
@@ -1253,7 +1319,7 @@ OPTIONS:
   --day <yyyy-MM-dd>      Taken on this day: --from and --to at once.
   --media <media>         photo or video.
   --archive <state>       What the archive holds: notImported, imported, onBothDrives,
-                          waitingForBackup or withoutBackup.
+                          waitingForBackup, withoutBackup or exports.
   --not-imported          Same as --archive notImported.
   --favorites             Only favourites.
   --name <pattern>        The name it was taken with: IMG_1234, IMG_1234.HEIC, IMG_12*. Reads every
@@ -1493,7 +1559,7 @@ comment on each field.
 - `import` → `{source, dryRun, items, files, bytes, folders, planned? (dry run),
   report?, safety?}`. A **report** is `{session, copied, alreadyThere, backedUp,
   alreadyBackedUp, backupPending, bytesCopied, failures: [{file, id, message}],
-  cancelled, folders}`.
+  cancelled, folders, exports}`.
 - `history` → `[{id, startedAt, finishedAt, source, origin, profile, importFolder,
   backupFolder, files, bytes, pendingBackups, rolls}]`; `history show` adds `folders`,
   `rolls` and `files: [{name, size, sha256, captured, camera, primaryPath,
@@ -1512,18 +1578,24 @@ comment on each field.
   missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
 - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
 - `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
-  raw|image|video, size, modified}]}], otherFiles, foldersRead, unreadable, truncated}`.
+  raw|image|video, size, modified, exports?}]}], otherFiles, foldersRead, unreadable,
+  truncated}`. `exports` are the iCloud Photos assets exported from that file.
 - `thumbnail` → `{path, width, height}`.
 - `settings` → `[{key, value, type, choices?, description, writable}]`.
 - `photos list` → `{total, assets: [Asset]}`. An **Asset** is `{id, filename, created,
   media: photo|video, subtypes, favorite, width, height, duration?, archive: {status:
-  notImported|partial|imported|waitingForBackup|onBothDrives, kinds, backedUp,
-  removedAt?}}`.
+  notImported|partial|imported|waitingForBackup|onBothDrives|export, kinds, backedUp,
+  removedAt?, export?}}`. An **export** is `{source, captured, software, paths, foundAt,
+  filename, derivedFrom?, editedAgainAs}`: the file a Lightroom export was made from,
+  where the archive has it, and — for one edited again in Lightroom mobile — the export
+  it was made from.
 - `photos show` → `[{asset, details: {id, caption, keywords, rating, favorite, date,
   location?: {latitude, longitude}, editable}, originals: [{kind, filename, size,
   isRaw}], edited, archived: [{kind, file}]}]`.
 - `photos edit` → `{dryRun, changed, notEditable, before: [details], after: [details]}`.
 - `photos import` → `{matched, importable, report?}`.
+- `photos find-exports` → `{matched, checked, found: [{id, filename, export}], unmatched:
+  [{id, filename, source, captured}], failures, cancelled}`.
 - `photos check-removal` → `{safe: [{id, name}], leftOut: [{id, name, parts}],
   skipped: [{id, name, reason, verdict}], edited}`.
 - `photos remove` → `{outcome: removed|dryRun|nothingSafe, removed, review, message}`;

@@ -104,7 +104,7 @@ final class CommandServer {
     private func route(_ head: CommandHead, _ request: Request, _ reply: Reply) async throws {
         switch head.method {
         case "status": reply.result(await status())
-        case "open": reply.result(try open(request.params()))
+        case "open": reply.result(try await open(request.params()))
 
         case "sources.list": reply.result(sourcesList())
         case "sources.plan": reply.result(try await plan(request.params()))
@@ -153,6 +153,11 @@ final class CommandServer {
             case .done(let result): reply.result(result)
             case .job(let work): await run(work, wait: head.wait, reply)
             }
+        case "photos.findExports":
+            switch try await photosFindExports(request.params()) {
+            case .done(let result): reply.result(result)
+            case .job(let work): await run(work, wait: head.wait, reply)
+            }
         case "photos.checkRemoval": reply.result(try await photosCheckRemoval(request.params()))
         case "photos.remove":
             switch try await photosRemove(request.params()) {
@@ -174,14 +179,22 @@ final class CommandServer {
                 throw CommandError(.busy, "Too late: Remove was clicked, and the photos are being removed.")
             }
             job.cancel()
-            let after = job.kind == "photos.remove"
-                ? "The removal sheet closes; nothing is removed."
-                : "It stops after the file in flight; what's already copied stays, verified."
+            let after = switch job.kind {
+            case "photos.remove": "The removal sheet closes; nothing is removed."
+            case "photos.findExports": "It stops after the photos in flight; what's found so far stays linked."
+            default: "It stops after the file in flight; what's already copied stays, verified."
+            }
             reply.result(MessageResult("Cancelling \(job.id): \(job.title). \(after)"))
 
         default:
             throw CommandError(.invalidRequest, "Photo Librarian has no method “\(head.method)”. Is photolib newer than the app?")
         }
+    }
+
+    /// Off the main actor: an asleep NAS can take seconds to answer.
+    @concurrent
+    nonisolated static func isFile(_ url: URL) async -> Bool {
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
     }
 
     // MARK: Jobs
@@ -300,11 +313,19 @@ final class CommandServer {
     }
 
     /// Shows a place in the window.
-    func open(_ params: OpenParams) throws -> MessageResult {
+    func open(_ params: OpenParams) async throws -> MessageResult {
         // Moving away from iCloud Photos would take the removal sheet with it, and leave a
         // `photos remove` waiting on a sheet nobody can see.
         if app.photos.removal.isPresented, params.place != "photos", params.place != "settings" {
             throw CommandError(.busy, "The removal sheet is open in Photo Librarian: confirm or cancel it first.")
+        }
+        if let asset = params.asset {
+            try requirePhotosAccess()
+            guard await Self.assetExists(asset) else {
+                throw CommandError(.notFound, "\(asset) isn't in the Photos library.")
+            }
+            app.showInPhotos(asset)
+            return MessageResult("Showing \(asset) in iCloud Photos.")
         }
         if let path = params.path {
             let url = URL(filePath: path, directoryHint: .isDirectory).standardizedFileURL
@@ -318,6 +339,14 @@ final class CommandServer {
                     \(path) isn't open for import or in a location. `photolib plan \(path)` opens it for import; \
                     `photolib locations add` adds a folder to browse.
                     """)
+            }
+            // A file shows its folder, with the file picked out: the way an export's badge
+            // shows its original.
+            let file = URL(filePath: path).standardizedFileURL
+            if await Self.isFile(file) {
+                app.reveal(file: file)
+                app.windows.showMain()
+                return MessageResult("Showing \(file.lastPathComponent) in \(file.deletingLastPathComponent().lastPathComponent).")
             }
             app.reveal(url)
             app.windows.showMain()

@@ -19,10 +19,31 @@ public enum MetadataReader {
     /// - Parameter type: what the file is, for a file whose name doesn't say — a download
     ///   still under its temporary name.
     public static func read(_ url: URL, type: UTType? = nil) -> PhotoMetadata {
+        imageSource(url, type: type).map(read) ?? PhotoMetadata()
+    }
+
+    /// The same, from the start of a file: enough of it to hold the headers.
+    public static func read(_ data: Data, type: UTType? = nil) -> PhotoMetadata {
+        imageSource(data, type: type).map(read) ?? PhotoMetadata()
+    }
+
+    static func imageSource(_ url: URL, type: UTType?) -> CGImageSource? {
+        CGImageSourceCreateWithURL(url as CFURL, sourceOptions(type))
+    }
+
+    static func imageSource(_ data: Data, type: UTType?) -> CGImageSource? {
+        CGImageSourceCreateWithData(data as CFData, sourceOptions(type))
+    }
+
+    private static func sourceOptions(_ type: UTType?) -> CFDictionary {
         var options: [CFString: Any] = [kCGImageSourceShouldCache: false]
         if let type { options[kCGImageSourceTypeIdentifierHint] = type.identifier }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options as CFDictionary),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options as CFDictionary) as? [CFString: Any]
+        return options as CFDictionary
+    }
+
+    static func read(_ source: CGImageSource) -> PhotoMetadata {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
+                as? [CFString: Any]
         else { return PhotoMetadata() }
 
         let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]

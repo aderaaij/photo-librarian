@@ -13,7 +13,8 @@ struct PhotosQueryOptions: ParsableArguments {
     @Option(help: ArgumentHelp("photo or video.", valueName: "media")) var media: String?
 
     @Option(help: ArgumentHelp(
-        "What the archive holds: notImported, imported, onBothDrives, waitingForBackup or withoutBackup.", valueName: "state"
+        "What the archive holds: notImported, imported, onBothDrives, waitingForBackup, withoutBackup or exports.",
+        valueName: "state"
     ))
     var archive: String?
 
@@ -49,8 +50,12 @@ struct Photos: ParsableCommand {
             prints. Every command takes the same filters — ids, --from/--to/--day, --media, \
             --archive, --favorites, --name — and acts on what they match. `edit` needs ids, \
             dates, --name or --limit: a kind of asset alone (--media, --favorites) would reach \
-            the whole library on every device. `import`, `check-removal` and `remove` can go by \
-            --archive alone, but not by nothing.
+            the whole library on every device. `import`, `find-exports`, `check-removal` and \
+            `remove` can go by --archive alone, but not by nothing.
+
+            An export of a photo the archive has — a Lightroom export AirDropped to the phone — \
+            isn't imported: it's linked to the photo it was made from, and its archive status \
+            is `export`. Importing finds them as it goes; `find-exports` looks without importing.
 
             The originals are never touched. `photos edit` changes only details — caption, \
             keywords, rating, favourite, date, location — which Photos syncs to every device. \
@@ -60,7 +65,8 @@ struct Photos: ParsableCommand {
             Photo Librarian needs access to Photos: `photolib open photos` asks, once.
             """,
         subcommands: [
-            PhotosStatus.self, List.self, Show.self, Edit.self, PhotosImport.self, CheckRemoval.self, Remove.self,
+            PhotosStatus.self, List.self, Show.self, Edit.self, PhotosImport.self, FindExports.self, CheckRemoval.self,
+            Remove.self,
         ]
     )
 
@@ -83,7 +89,8 @@ struct Photos: ParsableCommand {
             discussion: """
                 Lists 100 unless --limit says otherwise; `total` counts every match. Each asset's \
                 archive status: notImported, partial (the photo but not its Live Photo movie, \
-                say), imported (no backup), waitingForBackup, or onBothDrives.
+                say), imported (no backup), waitingForBackup, onBothDrives, or export (an export of \
+                a photo the archive has, which it names).
 
                     photolib photos list --day 2025-08-04
                     photolib photos list --not-imported --oldest-first --limit 20 --json
@@ -163,7 +170,8 @@ struct Photos: ParsableCommand {
                 Originals only: the photo or video, and — with copy-live-photo-movies on — a Live \
                 Photo's movie. Of a RAW pair, only the RAW with copy-raw-only on. Downloads from \
                 iCloud what's only there. What's imported already is skipped; what's imported \
-                without a backup is backed up once there's a backup folder.
+                without a backup is backed up once there's a backup folder. An export of a photo \
+                the archive has — a Lightroom export — is linked to it instead of copied.
 
                     photolib photos import --not-imported --from 2025-08-01 --to 2025-08-31
                     photolib photos import 7C9D…/L0/001 8A1B…/L0/001
@@ -180,6 +188,39 @@ struct Photos: ParsableCommand {
                 if report.cancelled { return Exit.cancelled }
                 return report.failures.isEmpty ? Exit.ok : Exit.attention
             }, text: Text.photosImport)
+        }
+    }
+
+    struct FindExports: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "find-exports",
+            abstract: "Find which photos are exports of archived photos — Lightroom exports — and link them. Copies nothing.",
+            discussion: """
+                Lightroom writes the file an export was made from into the export (with \
+                metadata set to All Metadata), and AirDrop and iCloud keep it. This reads the \
+                start of each single photo that isn't imported, and looks for the file it names \
+                in the folder of its day under the import folder and the backup, and in the \
+                import history. Found, the photo's archive status becomes `export`: it's left out \
+                of --not-imported, and never imported. Reading downloads from iCloud what's only \
+                there; at most the first megabyte is kept, in memory.
+
+                `unmatched` lists exports whose source the archive doesn't have: they import \
+                like any photo.
+
+                    photolib photos find-exports --not-imported --from 2026-08-01
+                    photolib photos list --archive exports
+                """
+        )
+
+        @OptionGroup var query: PhotosQueryOptions
+        @Flag(help: "Return the job at once instead of following it.") var noWait = false
+        @OptionGroup var options: GlobalOptions
+
+        func run() throws {
+            try options.runJob("photos.findExports", try query.query(), as: PhotosFindExportsResult.self, noWait: noWait, status: { result in
+                if result.cancelled { return Exit.cancelled }
+                return result.failures.isEmpty ? Exit.ok : Exit.attention
+            }, text: Text.photosFindExports)
         }
     }
 

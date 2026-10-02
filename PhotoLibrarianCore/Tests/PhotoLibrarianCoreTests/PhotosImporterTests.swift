@@ -318,6 +318,55 @@ struct PhotosImporterTests {
         #expect(state.isOnBothDrives)
     }
 
+    /// A Lightroom export AirDropped to the phone, named after its RAW: filed by its day it
+    /// would land beside its own source, and on a case-insensitive drive clash with the
+    /// camera's JPEG. It's linked to the source instead.
+    @Test func anExportOfAnArchivedPhotoIsLinkedNotCopied() async throws {
+        let scratch = try Scratch()
+        let primary = Destination(root: try scratch.folder("ssd/pictures"))
+        let backup = Destination(root: try scratch.folder("nas/lightroom"))
+        let raw = try Fixture.bytes(30_000, at: primary.root.appending(path: "2026/09/25/DSCF0001.RAF"))
+        try Fixture.jpeg(at: primary.root.appending(path: "2026/09/25/DSCF0001.JPG"))
+        var library = Library()
+        let export = try Fixture.export(at: scratch.path("Desktop/DSCF0001.jpg"), of: "DSCF0001.RAF")
+        try library.add("E", created: instant, [(.photo, "DSCF0001.jpg", export)])
+        let store = try LibraryStore()
+
+        let report = await PhotosImporter(store: store).run(
+            [library.plan("E")], reader: library.reader, primary: primary, backup: backup
+        ) { _ in }
+
+        #expect(report.failures.isEmpty)
+        #expect(report.exports == 1)
+        #expect(report.copied == 0)
+        #expect(try Fixture.names(in: primary.root.appending(path: "2026/09/25")) == ["DSCF0001.RAF", "DSCF0001.JPG"])
+        #expect(try Fixture.names(in: primary.root) == ["2026"])
+        #expect(try Fixture.names(in: backup.root).isEmpty)
+        let linked = try #require(try store.photosExports()["E"])
+        #expect(linked.sourceName == "DSCF0001.RAF")
+        #expect(linked.cloudIdentifier == "cloud-E")
+        #expect(linked.sourcePaths == [raw.path(percentEncoded: false)])
+        #expect(try store.photosArchive()["E"] == nil)
+    }
+
+    /// An export whose source isn't in the archive is the only copy anyone has: it's
+    /// imported like any photo.
+    @Test func anExportWhoseSourceIsntArchivedIsImported() async throws {
+        let scratch = try Scratch()
+        let primary = Destination(root: try scratch.folder("ssd"))
+        var library = Library()
+        let export = try Fixture.export(at: scratch.path("Desktop/DSCF0001.jpg"), of: "DSCF0001.RAF")
+        try library.add("E", created: instant, [(.photo, "DSCF0001.jpg", export)])
+        let store = try LibraryStore()
+
+        let report = await PhotosImporter(store: store).run([library.plan("E")], reader: library.reader, primary: primary, backup: nil) { _ in }
+
+        #expect(report.exports == 0)
+        #expect(report.copied == 1)
+        #expect(exists(primary.root, "2026/09/25/DSCF0001.jpg"))
+        #expect(try store.photosExports().isEmpty)
+    }
+
     @Test func reportsProgressByFileWhenSizesArentKnown() async throws {
         let scratch = try Scratch()
         var library = Library()

@@ -169,6 +169,13 @@ enum Manual {
         photolib photos import --day 2025-08-04 --not-imported
         ```
 
+        Link Lightroom exports sent to the phone to the photos they were made from:
+
+        ```sh
+        photolib photos find-exports --not-imported --from 2026-08-01
+        photolib photos list --archive exports
+        ```
+
         Tag and rate:
 
         ```sh
@@ -228,7 +235,7 @@ enum Manual {
         - `import` → `{source, dryRun, items, files, bytes, folders, planned? (dry run),
           report?, safety?}`. A **report** is `{session, copied, alreadyThere, backedUp,
           alreadyBackedUp, backupPending, bytesCopied, failures: [{file, id, message}],
-          cancelled, folders}`.
+          cancelled, folders, exports}`.
         - `history` → `[{id, startedAt, finishedAt, source, origin, profile, importFolder,
           backupFolder, files, bytes, pendingBackups, rolls}]`; `history show` adds `folders`,
           `rolls` and `files: [{name, size, sha256, captured, camera, primaryPath,
@@ -247,18 +254,24 @@ enum Manual {
           missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
         - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
         - `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
-          raw|image|video, size, modified}]}], otherFiles, foldersRead, unreadable, truncated}`.
+          raw|image|video, size, modified, exports?}]}], otherFiles, foldersRead, unreadable,
+          truncated}`. `exports` are the iCloud Photos assets exported from that file.
         - `thumbnail` → `{path, width, height}`.
         - `settings` → `[{key, value, type, choices?, description, writable}]`.
         - `photos list` → `{total, assets: [Asset]}`. An **Asset** is `{id, filename, created,
           media: photo|video, subtypes, favorite, width, height, duration?, archive: {status:
-          notImported|partial|imported|waitingForBackup|onBothDrives, kinds, backedUp,
-          removedAt?}}`.
+          notImported|partial|imported|waitingForBackup|onBothDrives|export, kinds, backedUp,
+          removedAt?, export?}}`. An **export** is `{source, captured, software, paths, foundAt,
+          filename, derivedFrom?, editedAgainAs}`: the file a Lightroom export was made from,
+          where the archive has it, and — for one edited again in Lightroom mobile — the export
+          it was made from.
         - `photos show` → `[{asset, details: {id, caption, keywords, rating, favorite, date,
           location?: {latitude, longitude}, editable}, originals: [{kind, filename, size,
           isRaw}], edited, archived: [{kind, file}]}]`.
         - `photos edit` → `{dryRun, changed, notEditable, before: [details], after: [details]}`.
         - `photos import` → `{matched, importable, report?}`.
+        - `photos find-exports` → `{matched, checked, found: [{id, filename, export}], unmatched:
+          [{id, filename, source, captured}], failures, cancelled}`.
         - `photos check-removal` → `{safe: [{id, name}], leftOut: [{id, name, parts}],
           skipped: [{id, name, reason, verdict}], edited}`.
         - `photos remove` → `{outcome: removed|dryRun|nothingSafe, removed, review, message}`;

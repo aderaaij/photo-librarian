@@ -70,6 +70,12 @@ struct PhotosLibraryView: View {
                         systemImage: "checkmark.circle",
                         description: Text("Every photo and video here is in the archive.")
                     )
+                } else if model.days.isEmpty && model.importFilter == .exports {
+                    ContentUnavailableView(
+                        "No Exports Found",
+                        systemImage: "slider.horizontal.3",
+                        description: Text("A Lightroom export sent to the phone shows here once it's linked to the photo it was made from: importing finds them, or select photos and choose Find Lightroom Exports.")
+                    )
                 } else if model.days.isEmpty {
                     ContentUnavailableView(
                         "No Photos",
@@ -117,6 +123,7 @@ struct PhotosLibraryView: View {
                             PhotosDayHeader(
                                 day: day,
                                 notImported: model.notImportedCount(in: day),
+                                exports: model.exportCount(in: day),
                                 allSelected: model.isSelected(day)
                             ) {
                                 model.selectDay(day, !model.isSelected(day))
@@ -143,6 +150,11 @@ struct PhotosLibraryView: View {
                     .help("Go to a year")
                 }
             }
+            // `reveal` selected an asset: its day comes into view.
+            .onChange(of: model.scrollRequest) { _, request in
+                guard let request else { return }
+                withAnimation { proxy.scrollTo(request.dayID, anchor: .top) }
+            }
         }
     }
 
@@ -153,13 +165,25 @@ struct PhotosLibraryView: View {
             size: tileSize,
             split: !model.stacksPairs,
             selection: model.selectionState(of: asset, parts: parts),
-            status: model.archiveStatus(of: asset, parts: parts)
+            status: model.archiveStatus(of: asset, parts: parts),
+            showOriginal: { app.showOriginal(of: asset.localIdentifier) },
+            showParent: {
+                if let parent = model.importer.family.parents[asset.localIdentifier] { model.reveal(parent) }
+            }
         )
         .onTapGesture { model.select(index, parts: parts, mode: Self.selectMode) }
         // A double click selects as its first click does, then previews.
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewIndex = index })
         .accessibilityAction { model.select(index, parts: parts, mode: .only) }
         .accessibilityAction(named: "Preview") { model.previewIndex = index }
+        .accessibilityActions {
+            if model.importer.exports[asset.localIdentifier] != nil {
+                Button("Show Original") { app.showOriginal(of: asset.localIdentifier) }
+            }
+            if let parent = model.importer.family.parents[asset.localIdentifier] {
+                Button("Show the Export It Was Made From") { model.reveal(parent) }
+            }
+        }
         .contextMenu {
             let acting = model.contextPicks(asset, parts: parts)
             let importable = model.importer.importable(acting)
@@ -169,6 +193,12 @@ struct PhotosLibraryView: View {
                 model.selectForContextMenu(index, parts: parts)
                 model.isInspectorShown = true
             }
+            if let export = model.importer.exports[asset.localIdentifier] {
+                Divider()
+                Button("Show Original") { app.showOriginal(of: asset.localIdentifier) }
+                    .help("Open the folder \(export.sourceName) is in")
+                Button("Show Original in Finder") { app.showOriginalInFinder(of: asset.localIdentifier) }
+            }
             Divider()
             Button(importable.isEmpty
                    ? "Imported"
@@ -177,6 +207,9 @@ struct PhotosLibraryView: View {
                 model.importSelection()
             }
             .disabled(importable.isEmpty || model.importer.isBusy || !app.primaryOnline)
+            Button("Find Lightroom Exports") { model.findExports(assets) }
+                .disabled(model.exports.isFinding || model.exports.worthChecking(assets).isEmpty)
+                .help("Read which file each was exported from, and link it to that photo when the archive has it")
             Button("Remove from iCloud…") {
                 model.selectForContextMenu(index, parts: parts)
                 model.removeSelectionFromPhotos()
@@ -199,13 +232,16 @@ struct PhotosLibraryView: View {
         if model.importFilter == .notImported {
             return Text("^[\(total) item](inflect: true) not imported")
         }
+        if model.importFilter == .exports {
+            return Text("^[\(total) export](inflect: true) of archived photos")
+        }
         let counts = switch model.filter {
         case .all: Text("^[\(model.photoCount) photo](inflect: true) · ^[\(model.videoCount) video](inflect: true)")
         case .photos: Text("^[\(model.photoCount) photo](inflect: true)")
         case .videos: Text("^[\(model.videoCount) video](inflect: true)")
         }
         guard let imported = model.importedCount else { return counts }
-        return Text("\(counts) · \(total - imported) not imported")
+        return Text("\(counts) · \(total - imported - model.exportCount) not imported")
     }
 
     private var previewing: Binding<Bool> {
@@ -243,7 +279,7 @@ struct PhotosLibraryView: View {
             }
             .pickerStyle(.segmented)
             .disabled(model.phase != .ready && model.phase != .loading)
-            .help("Show everything, or only what isn't in the archive yet")
+            .help("Show everything, only what isn't in the archive yet, or only exports of photos that are")
         }
         ToolbarItem {
             Toggle(isOn: stackPairs) {
@@ -276,6 +312,8 @@ struct PhotosLibraryView: View {
 struct PhotosDayHeader: View {
     let day: PhotosDay
     let notImported: Int
+    /// Exports of photos in the archive: neither imported nor waiting to be.
+    var exports = 0
     let allSelected: Bool
     let toggle: () -> Void
 
@@ -285,7 +323,9 @@ struct PhotosDayHeader: View {
                 .font(.title3.weight(.semibold))
             Text("^[\(day.range.count) item](inflect: true)")
                 .foregroundStyle(.secondary)
-            if notImported == 0 {
+            if notImported == 0 && exports == day.range.count {
+                // Only exports, whose badges say so.
+            } else if notImported == 0 {
                 Label("Imported", systemImage: "checkmark")
                     .foregroundStyle(.secondary)
             } else if notImported < day.range.count {
@@ -330,6 +370,10 @@ struct PhotosTile: View {
     var split = false
     var selection: ImportModel.SelectionState = .none
     var status: PhotosArchiveStatus = .notImported
+    /// For an export: opens the photo it was made from.
+    var showOriginal: (() -> Void)?
+    /// For an export edited again: selects the export it was made from.
+    var showParent: (() -> Void)?
 
     private var isSelected: Bool { selection != .none }
     /// Just a Live Photo's movie.
@@ -407,7 +451,7 @@ struct PhotosTile: View {
                 )
         }
         .overlay(alignment: .topLeading) {
-            PhotosArchiveBadge(status: status)
+            PhotosArchiveBadge(status: status, showOriginal: showOriginal, showParent: showParent)
                 .padding(7)
         }
         .overlay(alignment: .bottomLeading) {
@@ -442,6 +486,8 @@ struct PhotosTile: View {
         if let rating = asset.ratingValue, rating > 0 { parts.append("\(rating) stars") }
         switch status {
         case .notImported: break
+        case .export(let source, let parent):
+            parts.append(parent.map { "exported from \(source), edited again from \($0)" } ?? "exported from \(source)")
         case .partial: parts.append("partly imported")
         case .imported: parts.append("imported")
         case .waitingForBackup: parts.append("imported, backup waiting")
@@ -452,14 +498,42 @@ struct PhotosTile: View {
     }
 }
 
-/// Whether a tile is in the archive, and how safely.
+/// Whether a tile is in the archive, and how safely — or, for an export, which photo of
+/// the archive it was made from, a click away.
 struct PhotosArchiveBadge: View {
     let status: PhotosArchiveStatus
+    var showOriginal: (() -> Void)?
+    var showParent: (() -> Void)?
 
     var body: some View {
         switch status {
         case .notImported:
             EmptyView()
+        case .export(let source, let parent):
+            VStack(alignment: .leading, spacing: 3) {
+                Button {
+                    showOriginal?()
+                } label: {
+                    Badge(title: source, symbol: "link", tint: .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help("Exported from \(source). Click to show it in the archive.")
+                if let parent {
+                    Button {
+                        showParent?()
+                    } label: {
+                        Badge(title: parent, symbol: "arrow.turn.down.right", tint: .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .help("Edited again from \(parent), which is in iCloud Photos too. Click to select it.")
+                }
+            }
         case .partial:
             Badge(title: "Partly Imported", symbol: "circle.lefthalf.filled", tint: .orange)
                 .help("Part of it is in the archive, but not its RAW or its Live Photo movie")

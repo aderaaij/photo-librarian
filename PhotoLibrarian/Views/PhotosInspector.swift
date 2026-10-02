@@ -115,7 +115,15 @@ struct PhotosArchiveSection: View {
     var body: some View {
         Section("Archive") {
             if let id = single {
-                if files.isEmpty {
+                if let export = importer.exports[id] {
+                    ExportSourceRows(
+                        export: export,
+                        roots: [app.settings.photosPrimary, app.settings.photosBackup].compactMap { $0?.root },
+                        parent: importer.family.parents[id].map { ($0, importer.exports[$0]) },
+                        children: (importer.family.children[id] ?? []).map { ($0, importer.exports[$0]) },
+                        reveal: { library.reveal($0) }
+                    )
+                } else if files.isEmpty {
                     Text(importer.archive[id] == nil ? "Not in the archive yet." : "Reading…")
                         .foregroundStyle(.secondary)
                 } else {
@@ -127,7 +135,8 @@ struct PhotosArchiveSection: View {
                 let ids = library.selectedIDs
                 let imported = ids.count { importer.isArchived($0, part: .main) }
                 let safe = ids.count { importer.archive[$0]?.isOnBothDrives == true }
-                Text("\(imported) of \(ids.count) imported · \(safe) on both drives")
+                let exports = ids.count { importer.exports[$0] != nil }
+                Text("\(imported) of \(ids.count) imported · \(safe) on both drives" + (exports > 0 ? " · \(exports) exports" : ""))
                     .monospacedDigit()
             }
             if library.importableCount > 0 {
@@ -150,6 +159,11 @@ struct PhotosArchiveSection: View {
                 return
             }
             files = await Self.files(id, store: importer.store)
+        }
+        // Whether it's an export of a photo in the archive: a look at the start of its file.
+        .task(id: single) {
+            guard let id = single else { return }
+            await library.exports.check(id)
         }
     }
 
@@ -221,6 +235,97 @@ struct ArchivedFileRow: View {
         guard let root = root?.path(percentEncoded: false) else { return parent }
         let base = root.hasSuffix("/") ? root : root + "/"
         return parent.hasPrefix(base) ? String(parent.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/")) : parent
+    }
+}
+
+/// What an export was made from, and where the archive has it: each copy opens in
+/// Locations, or the Finder.
+struct ExportSourceRows: View {
+    let export: PhotosExportRecord
+    /// The import folder and its backup, for folders relative to them.
+    let roots: [URL]
+    /// The export it was edited again from, and those edited again from it, by asset id.
+    var parent: (id: String, export: PhotosExportRecord?)?
+    var children: [(id: String, export: PhotosExportRecord?)] = []
+    /// Selects an asset in the grid.
+    var reveal: (String) -> Void = { _ in }
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label("Exported from \(export.sourceName)", systemImage: "link")
+                .font(.callout.weight(.medium))
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        if let parent {
+            relative("Edited again from \(parent.export?.fileName ?? "another export")", symbol: "arrow.turn.down.right", id: parent.id)
+        }
+        ForEach(children, id: \.id) { child in
+            relative("Edited again as \(child.export?.fileName ?? "another export")", symbol: "arrow.turn.right.down", id: child.id)
+        }
+        ForEach(export.sourcePaths, id: \.self) { path in
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder(of: path))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Label(URL(filePath: path).driveName, systemImage: "externaldrive")
+                        .font(.caption)
+                }
+                Spacer()
+                Button {
+                    app.reveal(file: URL(filePath: path))
+                } label: {
+                    Image(systemName: "arrow.right.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Show \(export.sourceName) in its folder")
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(.borderless)
+                .help("Show \(export.sourceName) in Finder")
+            }
+            .help(path)
+        }
+    }
+
+    /// Another export in iCloud Photos, a click from being selected.
+    private func relative(_ title: String, symbol: String, id: String) -> some View {
+        HStack {
+            Label(title, systemImage: symbol)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Button("Show") { reveal(id) }
+                .buttonStyle(.borderless)
+                .help("Select it in iCloud Photos")
+        }
+    }
+
+    private var caption: String {
+        var parts = ["Not imported: the archive has the photo it was made from."]
+        if let name = export.softwareName { parts.insert("Made with \(name).", at: 0) }
+        return parts.joined(separator: " ")
+    }
+
+    /// `2026/09/27` under the import folder or its backup; the whole path anywhere else.
+    private func folder(of path: String) -> String {
+        let parent = URL(filePath: path).deletingLastPathComponent().path(percentEncoded: false)
+        for root in roots {
+            let base = root.path(percentEncoded: false).hasSuffix("/") ? root.path(percentEncoded: false) : root.path(percentEncoded: false) + "/"
+            if parent.hasPrefix(base) {
+                return String(parent.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            }
+        }
+        return parent
     }
 }
 

@@ -11,6 +11,8 @@ struct PhotosImportBar: View {
             Divider()
             Group {
                 switch model.importer.phase {
+                case .ready where model.exports.isFinding || model.exports.lastScan != nil:
+                    PhotosExportsBar(exports: model.exports)
                 case .ready: PhotosImportReady(model: model)
                 case .preparing, .importing: PhotosImportProgress(importer: model.importer)
                 case .finished: PhotosImportResult(importer: model.importer)
@@ -74,7 +76,13 @@ struct PhotosImportReady: View {
     private var detail: String {
         let count = model.importableCount
         if model.selectedIDs.isEmpty { return "Select what to copy into the archive" }
-        if count == 0 { return "All in the archive already" }
+        if count == 0 {
+            let exports = model.selectedIDs.count { model.importer.exports[$0] != nil }
+            if exports == model.selectedIDs.count {
+                return exports == 1 ? "An export of a photo in the archive" : "Exports of photos in the archive"
+            }
+            return exports > 0 ? "In the archive already, or exports of photos that are" : "All in the archive already"
+        }
         let backUp = model.backupOnlyCount
         let toImport = count - backUp
         var parts: [String] = []
@@ -154,6 +162,11 @@ struct PhotosImportResult: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
+                    if report.exports > 0 {
+                        Text("^[\(report.exports) export](inflect: true) of photos in the archive linked to them, not copied.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 16)
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(report.folders) }
@@ -162,5 +175,66 @@ struct PhotosImportResult: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
+    }
+}
+
+/// Looking for exports of archived photos, and what it found.
+struct PhotosExportsBar: View {
+    let exports: PhotosExportsModel
+
+    var body: some View {
+        HStack(spacing: 20) {
+            if exports.isFinding {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Looking for Lightroom exports…")
+                        .font(.callout.weight(.medium))
+                    if let progress = exports.progress, progress.total > 0 {
+                        ProgressView(value: Double(progress.done), total: Double(progress.total))
+                        Text("\(progress.done) of \(progress.total)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                }
+                Button("Stop", role: .cancel) { exports.cancel() }
+                    .controlSize(.large)
+            } else if let scan = exports.lastScan {
+                Image(systemName: scan.failures.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(scan.failures.isEmpty ? .green : .orange)
+                    .frame(width: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    headline(scan)
+                        .font(.headline)
+                    Group {
+                        if !scan.unmatched.isEmpty {
+                            Text("Also ^[\(scan.unmatched.count) export](inflect: true) of photos the archive doesn't have (\(unmatchedNames(scan))): imported like any photo.")
+                        }
+                        if let failure = scan.failures.first {
+                            Text("^[\(scan.failures.count) photo](inflect: true) couldn't be read: \(failure.message)")
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 16)
+                Button("Done") { exports.dismissResult() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func headline(_ scan: PhotosExportScan) -> Text {
+        if scan.cancelled { return Text("Stopped after reading \(scan.checked)") }
+        if scan.found.isEmpty { return Text("No exports of archived photos among the \(scan.checked) read") }
+        return Text("^[\(scan.found.count) export](inflect: true) of archived photos found and linked")
+    }
+
+    private func unmatchedNames(_ scan: PhotosExportScan) -> String {
+        let names = scan.unmatched.prefix(3).map(\.source.fileName).joined(separator: ", ")
+        return scan.unmatched.count > 3 ? "\(names) and \(scan.unmatched.count - 3) more" : names
     }
 }

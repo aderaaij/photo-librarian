@@ -78,13 +78,22 @@ final class PhotosLibraryModel {
         }
     }
 
-    /// Everything, or only what isn't in the archive yet.
+    /// Everything, only what isn't in the archive yet, or only exports of what is.
     enum ImportFilter: String, CaseIterable, Identifiable {
         case all
         case notImported
+        /// Exports of photos in the archive: Lightroom exports sent to the phone.
+        case exports
 
         var id: Self { self }
-        var title: String { self == .all ? "All" : "Not Imported" }
+
+        var title: String {
+            switch self {
+            case .all: "All"
+            case .notImported: "Not Imported"
+            case .exports: "Exports"
+            }
+        }
     }
 
     private(set) var phase: Phase = .idle
@@ -96,6 +105,8 @@ final class PhotosLibraryModel {
     private(set) var videoCount = 0
     /// Of what the fetch holds, how many are in the archive. Nil until it's been counted.
     private(set) var importedCount: Int?
+    /// Of what the fetch holds, how many are exports of photos in the archive.
+    private(set) var exportCount = 0
     var filter: Filter = .all {
         didSet {
             guard filter != oldValue else { return }
@@ -130,6 +141,8 @@ final class PhotosLibraryModel {
     let editor = PhotosEditor()
     let importer: PhotosImportModel
     let removal: PhotosRemovalModel
+    /// Which photos are exports of photos in the archive.
+    let exports: PhotosExportsModel
     private let settings: ImportSettings
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -137,6 +150,10 @@ final class PhotosLibraryModel {
     @ObservationIgnored private var observer: ChangeObserver?
     /// Where the last plain or ⌘-click was, for ⇧-click to extend from.
     @ObservationIgnored private var anchor: (index: Int, id: String)?
+    /// A day for the grid to scroll to: where an asset `reveal` selected is.
+    private(set) var scrollRequest: ScrollRequest?
+    /// An asset to select and scroll to once the library's read.
+    @ObservationIgnored private var pendingReveal: String?
     #if DEBUG
     /// `-debugPreviewVideo YES` opens the newest video in the preview once the library's read.
     @ObservationIgnored private var debugPreviewVideo = UserDefaults.standard.bool(forKey: "debugPreviewVideo")
@@ -148,6 +165,7 @@ final class PhotosLibraryModel {
         self.settings = settings
         importer = PhotosImportModel(settings: settings, store: store)
         removal = PhotosRemovalModel(store: store)
+        exports = PhotosExportsModel(importer: importer)
         importer.onArchiveChanged = { [weak self] in self?.archiveChanged() }
         removal.onRemoved = { [weak self] in self?.importer.reloadArchive() }
         #if DEBUG
@@ -235,7 +253,11 @@ final class PhotosLibraryModel {
 
     /// How much of the archive holds of what a tile stands for.
     func archiveStatus(of asset: PHAsset, parts: [PhotosPick.Part]) -> PhotosArchiveStatus {
-        guard let state = importer.archive[asset.localIdentifier] else { return .notImported }
+        guard let state = importer.archive[asset.localIdentifier] else {
+            guard let export = importer.exports[asset.localIdentifier] else { return .notImported }
+            let parent = importer.family.parents[asset.localIdentifier].flatMap { importer.exports[$0] }
+            return .export(of: export.sourceName, from: parent.map { $0.fileName ?? "another export" })
+        }
         let id = asset.localIdentifier
         let kinds = state.kinds.filter { parts.contains(importer.part(of: $0, in: state)) }
         // Some of it but not all: a JPEG without its RAW, a still without its movie.
@@ -246,11 +268,20 @@ final class PhotosLibraryModel {
         return kinds.isSubset(of: state.backedUp) ? .onBothDrives : .imported
     }
 
-    /// How many of a day's assets aren't in the archive yet.
+    /// How many of a day's assets aren't in the archive yet. An export of a photo that is
+    /// doesn't count.
     func notImportedCount(in day: PhotosDay) -> Int {
         day.range.count { index in
             guard let id = asset(at: index)?.localIdentifier else { return false }
-            return !importer.isArchived(id, part: .main)
+            return !importer.isArchived(id, part: .main) && importer.exports[id] == nil
+        }
+    }
+
+    /// How many of a day's assets are exports of photos in the archive.
+    func exportCount(in day: PhotosDay) -> Int {
+        guard !importer.exports.isEmpty else { return 0 }
+        return day.range.count { index in
+            asset(at: index).map { importer.exports[$0.localIdentifier] != nil } ?? false
         }
     }
 
@@ -342,6 +373,41 @@ final class PhotosLibraryModel {
 
     func removeSelectionFromPhotos() { removal.begin(Array(selectedIDs)) }
 
+    /// Looks among `ids` for exports of photos in the archive.
+    func findExports(_ ids: some Sequence<String>) { exports.find(ids) }
+
+    /// Selects an asset and scrolls to its day: an export's parent from its badge, or an
+    /// export from its original's tile in Locations. A filter that would hide it is cleared.
+    func reveal(_ id: String) {
+        pendingReveal = id
+        if importFilter == .notImported { importFilter = .all }
+        if filter == .videos { filter = .all }
+        // Otherwise the library read that `start` or a filter's change begins does it.
+        if phase == .ready { applyReveal() }
+    }
+
+    private func applyReveal() {
+        guard let id = pendingReveal, let assets else { return }
+        pendingReveal = nil
+        Task {
+            guard let index = await Self.index(of: id, in: assets), let asset = asset(at: index),
+                  asset.localIdentifier == id
+            else { return }
+            picks = Set(allPicks(of: asset))
+            anchor = (index, id)
+            if let day = days.first(where: { $0.range.contains(index) }) { scrollRequest = ScrollRequest(dayID: day.id) }
+        }
+    }
+
+    /// Where an asset is in the fetch, if it's there.
+    nonisolated static func index(of id: String, in assets: PHFetchResult<PHAsset>) async -> Int? {
+        await PhotoKitReads.run {
+            guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else { return nil }
+            let index = assets.index(of: asset)
+            return index == NSNotFound ? nil : index
+        }
+    }
+
     /// Asks for access the first time the library is shown, never at launch: a login launch
     /// mustn't put a permission prompt on screen.
     func start() async {
@@ -388,7 +454,7 @@ final class PhotosLibraryModel {
         let query = Query(
             filter: filter,
             importFilter: importFilter,
-            archived: ArchivedIDs(importer.archive, needsRendered: !settings.copyRawOnly),
+            archived: ArchivedIDs(importer.archive, exports: importer.exports, needsRendered: !settings.copyRawOnly),
             countsLiveMovies: showsLiveMovies,
             selected: selectedIDs
         )
@@ -401,6 +467,7 @@ final class PhotosLibraryModel {
             photoCount = snapshot.photoCount
             videoCount = snapshot.videoCount
             importedCount = snapshot.importedCount
+            exportCount = snapshot.exportCount
             // Nothing stays selected out of sight: "Not Imported" drops what was just
             // imported, and nothing should act on it unseen.
             if !snapshot.hidden.isEmpty { picks = picks.filter { !snapshot.hidden.contains($0.assetID) } }
@@ -408,6 +475,7 @@ final class PhotosLibraryModel {
             // A date change moves an asset to another day; its details are read again too.
             if !selectedIDs.isEmpty { editor.refresh() }
             phase = .ready
+            applyReveal()
             Log.photos.notice("""
                 Photos library: \(snapshot.photoCount) photos, \(snapshot.videoCount) videos over \(snapshot.days.count) days, \
                 \(snapshot.importedCount ?? -1) imported
@@ -466,6 +534,7 @@ final class PhotosLibraryModel {
         let photoCount: Int
         let videoCount: Int
         let importedCount: Int?
+        let exportCount: Int
         /// Of what was selected, what the fetch no longer shows.
         let hidden: Set<String>
     }
@@ -476,8 +545,11 @@ final class PhotosLibraryModel {
         let complete: [String]
         /// The photo is, but no Live Photo movie: complete only if the asset has none.
         let withoutMovie: [String]
+        /// Exports of photos in the archive: not imported, and not waiting to be.
+        let exports: [String]
 
-        init(_ archive: [String: PhotosArchiveState], needsRendered: Bool) {
+        init(_ archive: [String: PhotosArchiveState], exports: [String: PhotosExportRecord], needsRendered: Bool) {
+            self.exports = Array(exports.keys)
             var complete: [String] = []
             var withoutMovie: [String] = []
             for (id, state) in archive where state.hasMain && (!needsRendered || state.hasRendered) {
@@ -499,6 +571,15 @@ final class PhotosLibraryModel {
                 if !asset.isLivePhoto { imported.append(asset.localIdentifier) }
             }
             return NSPredicate(format: "localIdentifier IN %@", imported)
+        }
+
+        /// What "Not Imported" shows: what isn't imported, and isn't an export of what is.
+        nonisolated func notImportedPredicate(countingLiveMovies: Bool) -> NSPredicate {
+            let notImported = NSCompoundPredicate(notPredicateWithSubpredicate: predicate(countingLiveMovies: countingLiveMovies))
+            guard !exports.isEmpty else { return notImported }
+            return NSCompoundPredicate(andPredicateWithSubpredicates: [
+                notImported, NSCompoundPredicate(notPredicateWithSubpredicate: NSPredicate(format: "localIdentifier IN %@", exports)),
+            ])
         }
     }
 
@@ -522,15 +603,23 @@ final class PhotosLibraryModel {
         if let type = query.filter.mediaType {
             predicates.append(NSPredicate(format: "mediaType == %d", type.rawValue))
         }
-        if query.importFilter == .notImported {
-            predicates.append(NSCompoundPredicate(notPredicateWithSubpredicate: imported))
+        switch query.importFilter {
+        case .all: break
+        case .notImported: predicates.append(query.archived.notImportedPredicate(countingLiveMovies: query.countsLiveMovies))
+        case .exports: predicates.append(NSPredicate(format: "localIdentifier IN %@", query.archived.exports))
         }
         let assets = PHAsset.fetchAssets(with: options(predicates))
         let grouped = days(in: assets)
-        // How much of it is imported: none of it, when it's only what isn't.
-        let importedCount = query.importFilter == .notImported
+        // How much of it is imported: none of it, when it's only what isn't, or only exports.
+        let importedCount = query.importFilter != .all
             ? 0
             : PHAsset.fetchAssets(with: options(predicates + [imported])).count
+        let exportCount = switch query.importFilter {
+        case .all where !query.archived.exports.isEmpty:
+            PHAsset.fetchAssets(with: options(predicates + [NSPredicate(format: "localIdentifier IN %@", query.archived.exports)])).count
+        case .exports: assets.count
+        default: 0
+        }
         var shown = Set<String>()
         if !query.selected.isEmpty {
             let selected = options(predicates + [NSPredicate(format: "localIdentifier IN %@", Array(query.selected))])
@@ -543,6 +632,7 @@ final class PhotosLibraryModel {
             photoCount: assets.countOfAssets(with: .image),
             videoCount: assets.countOfAssets(with: .video),
             importedCount: importedCount,
+            exportCount: exportCount,
             hidden: query.selected.subtracting(shown)
         )
     }
@@ -619,9 +709,18 @@ struct PhotosTileRef: Identifiable, Hashable {
     }
 }
 
+/// A day for the grid to scroll to. Each request is new, so asking twice scrolls twice.
+struct ScrollRequest: Equatable {
+    let dayID: String
+    let id = UUID()
+}
+
 /// How much of an asset — or of the part a tile stands for — the archive holds.
 enum PhotosArchiveStatus {
     case notImported
+    /// Not imported, and not to be: an export of a photo that is, named here — and, for an
+    /// export edited again, the export it was made from.
+    case export(of: String, from: String?)
     /// Some of it: the still, say, but not its Live Photo movie.
     case partial
     /// Without a backup.

@@ -188,6 +188,9 @@ enum PhotosResources {
 
 /// Hands `PhotosImporter` each original's bytes as PhotoKit delivers them.
 struct PhotosLibraryReader: PhotosResourceReader {
+    /// Whether what's only in iCloud downloads. Off, it fails instead.
+    var allowsNetwork = true
+
     func read(
         _ resource: PhotosResource,
         into write: @escaping @Sendable (Data) throws -> Void,
@@ -196,7 +199,7 @@ struct PhotosLibraryReader: PhotosResourceReader {
         let found = await PhotoKitReads.run { Self.original(for: resource).map(Original.init) }
         guard let original = found?.resource else { throw PhotosReadError.gone(resource.filename) }
         let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = allowsNetwork
         options.progressHandler = { progress($0) }
         let request = DataRequest()
         try await withTaskCancellationHandler {

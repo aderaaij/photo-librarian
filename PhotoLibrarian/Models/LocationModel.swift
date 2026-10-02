@@ -238,6 +238,9 @@ final class LocationModel: Identifiable {
     private(set) var unreadableFolders: [URL] = []
     var filter: Filter = .all
     var previewURL: URL?
+    /// A file to pick out in the grid: the original of an iCloud Photos export, say. Until
+    /// the view moves to another folder.
+    private(set) var highlighted: URL?
     /// Tells the app the open folder changed, so the sidebar selects it.
     @ObservationIgnored var onNavigate: (@MainActor (URL) -> Void)?
 
@@ -339,7 +342,26 @@ final class LocationModel: Identifiable {
         moved()
     }
 
+    /// Picks out a file in the grid, which scrolls to it.
+    func highlight(_ url: URL?) {
+        highlighted = url
+    }
+
+    /// The item that is the picked-out file, or holds it — the RAF of a RAW+JPEG pair —
+    /// once the open folder's been read. By name within the open folder: a listing gives
+    /// files under the path its folder resolves to (`/private/tmp` for `/tmp`), not always
+    /// the one it was opened by.
+    func highlightedItemID(in visible: Visible) -> String? {
+        guard let name = highlighted?.lastPathComponent,
+              let section = visible.sections.first(where: { $0.folder.folderKey == folder.folderKey })
+        else { return nil }
+        let item = section.items.first { $0.files.contains { $0.url.lastPathComponent == name } }
+            ?? section.items.first { $0.files.contains { $0.url.lastPathComponent.caseInsensitiveCompare(name) == .orderedSame } }
+        return item?.id
+    }
+
     private func moved() {
+        highlighted = nil
         load()
         let folder = folder
         onNavigate?(folder)
