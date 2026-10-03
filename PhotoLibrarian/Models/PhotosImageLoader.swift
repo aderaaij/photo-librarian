@@ -25,10 +25,11 @@ struct PhotosAssetDetails: Sendable {
 actor PhotosImageLoader {
     static let shared = PhotosImageLoader()
 
-    private let cache = NSCache<NSString, Box>()
+    /// NSCache is safe to use from any thread, so a tile can look in it without the actor.
+    private nonisolated(unsafe) let cache = NSCache<NSString, Box>()
     private var knownDetails: [String: PhotosAssetDetails] = [:]
 
-    private final class Box {
+    private final class Box: Sendable {
         let thumbnail: Thumbnail
         init(_ thumbnail: Thumbnail) { self.thumbnail = thumbnail }
     }
@@ -40,6 +41,12 @@ actor PhotosImageLoader {
     /// Changes when the asset's picture might have: an edit changes its modification date.
     nonisolated static func key(for asset: PHAsset, maxPixelSize: Int) -> String {
         "\(asset.localIdentifier)|\(asset.modificationDate?.timeIntervalSinceReferenceDate ?? 0)|\(maxPixelSize)"
+    }
+
+    /// A thumbnail that's in memory already, without waiting for the actor: a tile scrolled
+    /// back into view has its picture in the first frame it's drawn, not a frame later.
+    nonisolated func cached(for asset: PHAsset, maxPixelSize: Int) -> Thumbnail? {
+        cache.object(forKey: Self.key(for: asset, maxPixelSize: maxPixelSize) as NSString)?.thumbnail
     }
 
     func thumbnail(for asset: PHAsset, maxPixelSize: Int) async -> Thumbnail? {

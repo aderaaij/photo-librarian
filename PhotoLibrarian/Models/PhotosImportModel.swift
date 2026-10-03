@@ -77,12 +77,7 @@ final class PhotosImportModel {
     /// Whether that part of the asset is in the archive: the photo or video — a pair's
     /// RAW — or the picture a pair's app rendered, or a Live Photo's movie.
     func isArchived(_ id: String, part: PhotosPick.Part) -> Bool {
-        guard let state = archive[id] else { return false }
-        switch part {
-        case .main: return state.hasMain
-        case .rendered: return state.hasRendered
-        case .liveMovie: return state.hasLiveMovie
-        }
+        archive[id]?.has(part) ?? false
     }
 
     /// Which part of an asset an original the archive holds is.
@@ -95,11 +90,15 @@ final class PhotosImportModel {
     /// backup to make, what's there without one. A Live Photo's movie only when movies are
     /// copied at all. Never an export of a photo the archive has.
     func importable(_ picks: Set<PhotosPick>) -> [PhotosPick] {
+        // Read once, not once a pick: each read of an observed property is tracked when a
+        // view asks, and a selection can run to thousands.
         let backupConfigured = settings.photosBackup != nil
+        let copyLiveMovies = settings.copyLiveMovies
+        let (archive, exports) = (archive, exports)
         return picks.filter { pick in
-            guard pick.part != .liveMovie || settings.copyLiveMovies, exports[pick.assetID] == nil else { return false }
-            if !isArchived(pick.assetID, part: pick.part) { return true }
-            guard backupConfigured, let state = archive[pick.assetID] else { return false }
+            guard pick.part != .liveMovie || copyLiveMovies, exports[pick.assetID] == nil else { return false }
+            guard let state = archive[pick.assetID], state.has(pick.part) else { return true }
+            guard backupConfigured else { return false }
             return state.withoutBackup.contains { part(of: $0, in: state) == pick.part }
         }
     }
@@ -405,6 +404,18 @@ extension PhotosRemoval.Verdict {
             URL(filePath: path).driveName == "This Mac"
                 ? "Not found at \(path)"
                 : "Not found at \(path) — is \(URL(filePath: path).driveName) connected?"
+        }
+    }
+}
+
+extension PhotosArchiveState {
+    /// Whether that part of the asset is here: the photo or video — a pair's RAW — or the
+    /// picture a pair's app rendered, or a Live Photo's movie.
+    func has(_ part: PhotosPick.Part) -> Bool {
+        switch part {
+        case .main: hasMain
+        case .rendered: hasRendered
+        case .liveMovie: hasLiveMovie
         }
     }
 }

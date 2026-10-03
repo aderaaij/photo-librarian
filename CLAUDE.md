@@ -340,20 +340,25 @@ the list.
 - A section's pictures are whole, in **justified rows** (`JustifiedRows`): every picture
   keeps its shape and each row fills the width, as on Flickr. A row at a time goes into the
   lazy stack, so only the rows on screen are made. Shapes are learned from the
-  thumbnails as they're shown (`LocationModel.aspects`, taken together every 80 ms); until then a
-  picture counts as 3:2. Reading every file's size up front would slow a walk over SMB
+  thumbnails as they're shown, taken together every 80 ms; until then a picture counts as
+  3:2. Each section lays itself out (`SectionPictures`, `SectionLayout`), so a shape learned
+  in one folder lays out that folder again, never the thousands of others in a walk. Reading every file's size up front would slow a walk over SMB
   to a crawl. The View menu's Square Thumbnails (`squareThumbnails`) shows a grid of
   cropped squares instead. Locations has its own size (`locationTileSize`): the rows'
   height, or the squares' smallest width.
 - Pictures fade in and rise into place as they're scrolled into view (`scrollTransition`;
-  only the fade with Reduce Motion), and a thumbnail that had to be read fades in. One
-  already in memory just appears, so rows that reflow don't flicker.
+  only the fade with Reduce Motion), a row at a time: SwiftUI works the effect out for
+  every one on screen every frame. A thumbnail that had to be read fades in. One already
+  in memory is there in the tile's first frame (`ThumbnailLoader.cached`), so rows that
+  reflow don't flicker.
   Subfolders come from `FolderWalk`, which lists one folder each time it's asked for the
   next, so the grid fills as it goes and stopping — leaving the view, opening another
   folder — stops the walk. Over SMB a whole archive takes minutes. A finished walk is kept
   while the app runs and answers for every folder beneath it too; Reload (⌘R) forgets
   them. What the grid shows is worked out once per change (`LocationModel.visible`), not
-  on every redraw.
+  on every redraw, and a walk's new folders are added to it rather than all of it made
+  again. A section's id and heading are worked out once per folder: standardizing a path
+  can ask the file system.
 - A location whose root isn't there is offline: dimmed, not an error, and it doesn't
   expand. `AppModel` checks off the main actor whenever it checks the destinations, and an
   offline location reads itself again when its drive comes back. Nothing watches folders;
@@ -534,6 +539,16 @@ Debug builds also take these flags (`DebugSupport.swift`):
   `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
   file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
   the menu's items.
+- Measuring smoothness: `-debugAutoScroll <points a second>` scrolls the window's grid down
+  and up (`-debugAutoScrollAfter`, `-debugAutoScrollFor`, `-debugAutoScrollRounds`) and
+  reports late frames and how busy the main thread was (`-debugAutoScrollReport <file>`).
+  `-debugToggleClicks <n>` ⌘-clicks the newest iCloud photo in and out of the selection,
+  with the inspector shown and hidden, and reports the main thread's time a click
+  (`-debugToggleClicksReport <file>`; pair it with `-debugSelectNewest <count>`). Profile
+  an optimized build (`SWIFT_OPTIMIZATION_LEVEL=-O`, its own `-derivedDataPath`), and
+  compare main-thread time rather than frame times: a covered window gets no display link,
+  and a busy Mac makes frame times noisy. Run the same measurement on a build of the
+  commit before, since the numbers mean little alone.
 
 Every copy of the app shares one saved window state. A test instance can therefore open
 with a window another copy saved; `-ApplePersistenceIgnoreState YES` rules that out. A

@@ -112,6 +112,22 @@ struct PhotosArchiveSection: View {
     private var importer: PhotosImportModel { library.importer }
     private var single: String? { library.selectedIDs.count == 1 ? library.selectedIDs.first : nil }
 
+    /// In one pass over the selection, reading the archive once rather than once an asset:
+    /// each read of an observed property is tracked, and a selection can run to thousands.
+    private var selectionCounts: (selected: Int, imported: Int, safe: Int, exports: Int) {
+        let ids = library.selectedIDs
+        let (archive, exports) = (importer.archive, importer.exports)
+        var counts = (selected: ids.count, imported: 0, safe: 0, exports: 0)
+        for id in ids {
+            if let state = archive[id] {
+                if state.hasMain { counts.imported += 1 }
+                if state.isOnBothDrives { counts.safe += 1 }
+            }
+            if exports[id] != nil { counts.exports += 1 }
+        }
+        return counts
+    }
+
     var body: some View {
         Section("Archive") {
             if let id = single {
@@ -132,11 +148,9 @@ struct PhotosArchiveSection: View {
                     }
                 }
             } else {
-                let ids = library.selectedIDs
-                let imported = ids.count { importer.isArchived($0, part: .main) }
-                let safe = ids.count { importer.archive[$0]?.isOnBothDrives == true }
-                let exports = ids.count { importer.exports[$0] != nil }
-                Text("\(imported) of \(ids.count) imported · \(safe) on both drives" + (exports > 0 ? " · \(exports) exports" : ""))
+                let counts = selectionCounts
+                Text("\(counts.imported) of \(counts.selected) imported · \(counts.safe) on both drives"
+                     + (counts.exports > 0 ? " · \(counts.exports) exports" : ""))
                     .monospacedDigit()
             }
             if library.importableCount > 0 {

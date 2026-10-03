@@ -87,6 +87,7 @@ struct ImportView: View {
         ) {
             model.previewURL = planned.item.previewFile.url
         }
+        .equatable()
         .onTapGesture { model.toggle(planned) }
         // A double click toggles twice (no change) and opens Quick Look.
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewURL = planned.item.previewFile.url })

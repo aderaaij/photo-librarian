@@ -31,7 +31,7 @@ struct HistoryView: View {
                     } label: {
                         Label("Back Up Now", systemImage: "externaldrive.badge.timemachine")
                     }
-                    .disabled(app.backupProgress != nil || !app.backupOnline)
+                    .disabled(app.isRunningPendingBackups || !app.backupOnline)
                     .help(app.backupOnline ? "Copy the files that are waiting" : "The backup drive isn't connected")
                 }
             }

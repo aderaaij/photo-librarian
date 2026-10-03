@@ -133,13 +133,22 @@ final class FolderNode: Identifiable {
         if nodes.map(\.id) != children?.map(\.id) { children = nodes }
     }
 
-    /// The node for `folder`, if every folder on the way down to it has been listed.
+    /// The node for `folder`, if every folder on the way down to it has been listed. By its
+    /// key against the ids the nodes already have: a walk asks once for every folder it reads.
     func node(for folder: URL) -> FolderNode? {
-        let target = folder.standardizedFileURL.pathComponents
-        let start = url.standardizedFileURL.pathComponents
-        guard target.starts(with: start) else { return nil }
+        let target = folder.folderKey
+        let rest: Substring
+        if target == id {
+            return self
+        } else if id == "/" {
+            rest = target.dropFirst()
+        } else if target.hasPrefix(id + "/") {
+            rest = target.dropFirst(id.count + 1)
+        } else {
+            return nil
+        }
         var node = self
-        for name in target.dropFirst(start.count) {
+        for name in rest.split(separator: "/") {
             guard let next = node.children?.first(where: { $0.name == name }) else { return nil }
             node = next
         }
@@ -171,11 +180,91 @@ final class FolderNode: Identifiable {
 }
 
 /// One folder's photos in the grid. With subfolders shown, each folder is a section.
+///
+/// Everything a section shows of its folder is worked out when the section is made, not
+/// when it's drawn: the grid is drawn again for every batch of thumbnails, and a walk can
+/// bring thousands of sections.
 struct FolderSection: Identifiable {
+    /// The folder's `folderKey`.
+    let id: String
     let folder: URL
     let items: [FolderItem]
+    /// `Thursday 25 September 2026` for a dated folder, its name for any other.
+    let title: String
+    /// Where it is under the location's root, `2026 › 09 › 25`, when that says more.
+    let path: String?
+    let photoCount: Int
+    let videoCount: Int
+    let layout: SectionLayout
+}
 
-    var id: String { folder.folderKey }
+/// One section's pictures in rows that fill the width (`JustifiedRows`), each its own shape
+/// once its thumbnail's been seen.
+///
+/// Each section has its own, so a shape learned in one folder lays out that folder again,
+/// and only that one: the rest of a walk of thousands of folders isn't touched.
+@MainActor @Observable
+final class SectionLayout {
+    struct Row: Identifiable {
+        /// Named by its first picture, so a row keeps its place while the rows after it settle.
+        /// A type of its own, so scrolling to a picture's id never finds its row instead.
+        struct ID: Hashable {
+            let first: String
+        }
+
+        let id: ID
+        /// Which pictures, by their place in the section.
+        let range: Range<Int>
+        let height: Double
+        /// Each picture's width, in the same order.
+        let widths: [Double]
+        let isFirst: Bool
+        let isLast: Bool
+    }
+
+    /// Width over height, by each picture's place in the section. A picture not shown yet is
+    /// taken to be 3:2, like most cameras' photos.
+    private(set) var aspects: [Double]
+    @ObservationIgnored private var learned: [Int: Double] = [:]
+    @ObservationIgnored private var laidOut: (width: Double, height: Double, aspects: [Double], rows: [Row])?
+
+    init(aspects: [Double]) {
+        self.aspects = aspects
+    }
+
+    func rows(of items: [FolderItem], width: Double, height: Double, spacing: Double) -> [Row] {
+        let aspects = aspects
+        if let laidOut, laidOut.width == width, laidOut.height == height, laidOut.aspects == aspects {
+            return laidOut.rows
+        }
+        let rows = JustifiedRows.rows(aspects: aspects, width: width, height: height, spacing: spacing).map { row in
+            Row(
+                id: Row.ID(first: items[row.range.lowerBound].id),
+                range: row.range,
+                height: row.height,
+                widths: row.range.map { aspects[$0] * row.height },
+                isFirst: row.range.lowerBound == 0,
+                isLast: row.range.upperBound == items.count
+            )
+        }
+        laidOut = (width, height, aspects, rows)
+        return rows
+    }
+
+    /// Whether this is news. It's laid out with the others learned with it, by `applyLearned`.
+    fileprivate func learn(_ aspect: Double, at index: Int) -> Bool {
+        guard aspects.indices.contains(index), (learned[index] ?? aspects[index]) != aspect else { return false }
+        learned[index] = aspect
+        return true
+    }
+
+    fileprivate func applyLearned() {
+        guard !learned.isEmpty else { return }
+        var aspects = aspects
+        for (index, aspect) in learned { aspects[index] = aspect }
+        learned = [:]
+        self.aspects = aspects
+    }
 }
 
 /// One location as it's being explored: which folder is open, and its photos — with those
@@ -210,7 +299,8 @@ final class LocationModel: Identifiable {
     }
 
     /// What the grid shows, worked out once for each change rather than on every redraw: a
-    /// walk can bring tens of thousands of photos.
+    /// walk can bring tens of thousands of photos. While a walk goes on, the folders it adds
+    /// are added to it; the ones before stay as they were.
     struct Visible {
         var sections: [FolderSection] = []
         var itemCount = 0
@@ -219,6 +309,10 @@ final class LocationModel: Identifiable {
         var otherFileCount = 0
         var hasPairs = false
         var previewURLs: [URL] = []
+        /// The open folder's own folders, newest first, when it's shown on its own.
+        var subfolders: [URL] = []
+        /// How many of `folders` it's made from.
+        fileprivate var folderCount = 0
     }
 
     let location: Location
@@ -242,10 +336,10 @@ final class LocationModel: Identifiable {
     /// the view moves to another folder.
     private(set) var highlighted: URL?
     /// Each picture's shape, width over height, by the file its thumbnail is made from:
-    /// rows of whole pictures are laid out by them. Learned from the thumbnails as they're
-    /// shown, so a picture not shown yet is taken to be 3:2, like most cameras' photos.
-    private(set) var aspects: [String: Double] = [:]
-    @ObservationIgnored private var learnedAspects: [String: Double] = [:]
+    /// rows of whole pictures are laid out by them (`SectionLayout`). Learned from the
+    /// thumbnails as they're shown, and kept here for the sections a filter makes anew.
+    @ObservationIgnored private var aspects: [String: Double] = [:]
+    @ObservationIgnored private var learning: [SectionLayout] = []
     @ObservationIgnored private var isLearningAspects = false
     /// Tells the app the open folder changed, so the sidebar selects it.
     @ObservationIgnored var onNavigate: (@MainActor (URL) -> Void)?
@@ -261,14 +355,25 @@ final class LocationModel: Identifiable {
     @ObservationIgnored private var loaded: (folder: String, subfolders: Bool)?
     /// Finished walks while the app runs, by folder. Reload forgets them.
     @ObservationIgnored private var walks: [String: Walked] = [:]
+    /// Counts the times `folders` was replaced, rather than added to by a walk.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var visibleCache: (key: VisibleKey, value: Visible)?
+    /// Each folder's key and heading by its path, worked out once: both standardize the
+    /// folder's URL, which can ask the file system.
+    @ObservationIgnored private var named: [String: Named] = [:]
+    @ObservationIgnored private var openKey: (folder: URL, key: String)?
     private let settings: ImportSettings
 
     private struct VisibleKey: Equatable {
         let generation: Int
         let filter: Filter
         let stack: Bool
+    }
+
+    private struct Named {
+        let key: String
+        let title: String
+        let path: String?
     }
 
     init(location: Location, settings: ImportSettings) {
@@ -282,17 +387,30 @@ final class LocationModel: Identifiable {
 
     var folder: URL { trail[trail.count - 1] }
     var isAtRoot: Bool { trail.count == 1 }
+
+    /// The open folder's `folderKey`, worked out once each time it changes.
+    var folderKey: String {
+        let folder = folder
+        if let openKey, openKey.folder == folder { return openKey.key }
+        let key = folder.folderKey
+        openKey = (folder, key)
+        return key
+    }
+
     /// The open folder's own listing, once it's read.
     var contents: FolderContents? {
-        folders.first.flatMap { $0.folder.folderKey == folder.folderKey ? $0 : nil }
+        folders.first.flatMap { named($0.folder).key == folderKey ? $0 : nil }
     }
 
     var visible: Visible {
         let key = VisibleKey(generation: generation, filter: filter, stack: settings.stackPairs)
         let folders = folders   // read, so a view that shows this redraws when it changes
-        if let visibleCache, visibleCache.key == key { return visibleCache.value }
         var visible = Visible()
-        for contents in folders {
+        if let visibleCache, visibleCache.key == key, visibleCache.value.folderCount <= folders.count {
+            if visibleCache.value.folderCount == folders.count { return visibleCache.value }
+            visible = visibleCache.value
+        }
+        for contents in folders[visible.folderCount...] {
             visible.totalItemCount += contents.items.count
             visible.otherFileCount += contents.otherFileCount
             if !visible.hasPairs { visible.hasPairs = contents.items.contains { $0.files.count > 1 } }
@@ -303,30 +421,72 @@ final class LocationModel: Identifiable {
             case .videos: items.removeAll { !$0.isVideo }
             }
             guard !items.isEmpty else { continue }
-            visible.sections.append(FolderSection(folder: contents.folder, items: items))
+            let named = named(contents.folder)
+            let videos = items.count(where: \.isVideo)
+            visible.sections.append(FolderSection(
+                id: named.key,
+                folder: contents.folder,
+                items: items,
+                title: named.title,
+                path: named.path,
+                photoCount: items.count - videos,
+                videoCount: videos,
+                layout: SectionLayout(aspects: items.map { aspects[$0.thumbnailFile.url.path(percentEncoded: false)] ?? 1.5 })
+            ))
             visible.itemCount += items.count
             visible.previewURLs.append(contentsOf: items.map(\.previewFile.url))
         }
+        if !showsSubfolders, visible.folderCount == 0, let contents {
+            visible.subfolders = FolderOrder.newestFirst.sorted(contents.subfolders)
+        }
+        visible.folderCount = folders.count
         visibleCache = (key, visible)
         return visible
     }
 
-    func aspect(of item: FolderItem) -> Double {
-        aspects[item.thumbnailFile.url.path(percentEncoded: false)] ?? 1.5
+    /// A folder's key, and its heading: a dated folder by its date, `Thursday 25 September
+    /// 2026`, over its path from the location's root, `2026 › 09 › 25`; any other by its
+    /// name, over the folders it's in.
+    private func named(_ folder: URL) -> Named {
+        let path = folder.path(percentEncoded: false)
+        if let known = named[path] { return known }
+        let standardized = folder.standardizedFileURL
+        let key = standardized.path(percentEncoded: false)
+        let components = standardized.pathComponents
+        let below = Array(components.dropFirst(location.url.pathComponents.count))
+        let heading: (String, String?)
+        if let date = FolderDate(pathComponents: components) {
+            let shown = below.joined(separator: " › ")
+            heading = (date.title, shown.isEmpty || shown == date.title ? nil : shown)
+        } else if let name = below.last {
+            let parents = below.dropLast()
+            heading = (name, parents.isEmpty ? nil : parents.joined(separator: " › "))
+        } else {
+            heading = (location.name, nil)
+        }
+        let result = Named(
+            key: key.count > 1 && key.hasSuffix("/") ? String(key.dropLast()) : key,
+            title: heading.0,
+            path: heading.1
+        )
+        named[path] = result
+        return result
     }
 
-    /// A thumbnail's been shown. Shapes come in a screenful at a time, so they're taken
-    /// together: the rows are laid out again once, not once for each.
-    func learnAspect(_ aspect: Double, of item: FolderItem) {
-        let key = item.thumbnailFile.url.path(percentEncoded: false)
-        guard aspect.isFinite, aspect > 0, aspects[key] != aspect else { return }
-        learnedAspects[key] = aspect
+    /// A thumbnail's been shown, the `index`th picture in a section. Shapes come in a
+    /// screenful at a time, so they're taken together: each section they're in is laid out
+    /// again once, not once for each, and no other section is.
+    func learnAspect(_ aspect: Double, of item: FolderItem, at index: Int, in layout: SectionLayout) {
+        guard aspect.isFinite, aspect > 0 else { return }
+        aspects[item.thumbnailFile.url.path(percentEncoded: false)] = aspect
+        guard layout.learn(aspect, at: index) else { return }
+        if !learning.contains(where: { $0 === layout }) { learning.append(layout) }
         guard !isLearningAspects else { return }
         isLearningAspects = true
         Task {
             try? await Task.sleep(for: .milliseconds(80))
-            aspects.merge(learnedAspects) { $1 }
-            learnedAspects = [:]
+            for layout in learning { layout.applyLearned() }
+            learning = []
             isLearningAspects = false
         }
     }
@@ -335,7 +495,7 @@ final class LocationModel: Identifiable {
 
     /// Reads the open folder when it hasn't been, or was read another way.
     func loadIfNeeded() {
-        if loaded?.folder != folder.folderKey || loaded?.subfolders != settings.showSubfolders { load() }
+        if loaded?.folder != folderKey || loaded?.subfolders != settings.showSubfolders { load() }
     }
 
     func open(_ subfolder: URL) {
@@ -378,9 +538,9 @@ final class LocationModel: Identifiable {
     /// files under the path its folder resolves to (`/private/tmp` for `/tmp`), not always
     /// the one it was opened by.
     func highlightedItemID(in visible: Visible) -> String? {
-        guard let name = highlighted?.lastPathComponent,
-              let section = visible.sections.first(where: { $0.folder.folderKey == folder.folderKey })
-        else { return nil }
+        guard let name = highlighted?.lastPathComponent else { return nil }
+        let key = folderKey
+        guard let section = visible.sections.first(where: { $0.id == key }) else { return nil }
         let item = section.items.first { $0.files.contains { $0.url.lastPathComponent == name } }
             ?? section.items.first { $0.files.contains { $0.url.lastPathComponent.caseInsensitiveCompare(name) == .orderedSame } }
         return item?.id
@@ -417,7 +577,7 @@ final class LocationModel: Identifiable {
         let folder = folder
         let subfolders = settings.showSubfolders
         if showsSubfolders != subfolders || contents == nil { setFolders([]) }
-        loaded = (folder.folderKey, subfolders)
+        loaded = (folderKey, subfolders)
         showsSubfolders = subfolders
         isWalking = false
         unreadableFolders = []
@@ -463,6 +623,8 @@ final class LocationModel: Identifiable {
         var found: [FolderContents] = []
         var unreadable: [URL] = []
         var shown = ContinuousClock.now
+        /// Whether `folders` is this walk's yet, so what it finds next is added to it.
+        var published = false
         #if DEBUG
         // `-debugSlowWalk <seconds>` waits that long after each folder, the way a share does.
         let slowWalk = UserDefaults.standard.double(forKey: "debugSlowWalk")
@@ -473,6 +635,8 @@ final class LocationModel: Identifiable {
                 #if DEBUG
                 if slowWalk > 0 { try await Task.sleep(for: .seconds(slowWalk)) }
                 #endif
+                // A listing that was under way when the walk was stopped still arrives.
+                if Task.isCancelled { return }
                 switch entry {
                 case .folder(let contents):
                     found.append(contents)
@@ -483,7 +647,8 @@ final class LocationModel: Identifiable {
                 }
                 // Often enough to watch the grid fill, not so often it does nothing but redraw.
                 if phase != .ready || ContinuousClock.now - shown > .milliseconds(250) {
-                    setFolders(found)
+                    setFolders(found, adding: published)
+                    published = true
                     unreadableFolders = unreadable
                     phase = .ready
                     shown = .now
@@ -496,32 +661,35 @@ final class LocationModel: Identifiable {
             return
         }
         guard !Task.isCancelled else { return }
-        setFolders(found)
+        setFolders(found, adding: published)
         unreadableFolders = unreadable
         isWalking = false
         phase = .ready
-        walks[folder.folderKey] = Walked(folders: found, unreadable: unreadable)
+        walks[named(folder).key] = Walked(folders: found, unreadable: unreadable)
         let items = found.reduce(0) { $0 + $1.items.count }
         let folders = found.count
         Log.app.notice("Walked \(folder.path(percentEncoded: false), privacy: .public): \(items) items in \(folders) folders")
     }
 
     /// A finished walk of this folder, or of one above it — everything beneath a folder is
-    /// in its walk, in the same order.
+    /// in its walk, in the same order: the folder, then everything beneath it, in one run.
     private func walked(_ folder: URL) -> Walked? {
-        if let exact = walks[folder.folderKey] { return exact }
+        let target = named(folder).key
+        if let exact = walks[target] { return exact }
+        let prefix = target == "/" ? "/" : target + "/"
         for walked in walks.values {
-            guard let start = walked.folders.first?.folder, folder.isWithin(start) else { continue }
-            let folders = walked.folders.filter { $0.folder.isWithin(folder) }
-            guard folders.first?.folder.folderKey == folder.folderKey else { continue }
+            guard let start = walked.folders.firstIndex(where: { named($0.folder).key == target }) else { continue }
+            let end = walked.folders[(start + 1)...].firstIndex { !named($0.folder).key.hasPrefix(prefix) }
+            let folders = Array(walked.folders[start..<(end ?? walked.folders.endIndex)])
             return Walked(folders: folders, unreadable: walked.unreadable.filter { $0.isWithin(folder) })
         }
         return nil
     }
 
-    private func setFolders(_ folders: [FolderContents]) {
+    /// `adding` says the folders shown so far are the first of these: a walk found more.
+    private func setFolders(_ folders: [FolderContents], adding: Bool = false) {
         self.folders = folders
-        generation += 1
+        if !adding { generation += 1 }
     }
 
     private func wentOffline() {

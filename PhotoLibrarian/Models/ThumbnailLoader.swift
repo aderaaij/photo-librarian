@@ -13,14 +13,15 @@ actor ThumbnailLoader {
     static let shared = ThumbnailLoader()
 
     /// Keyed by the file's path, size and date: a file that changed is a new thumbnail.
-    private let memory = NSCache<NSString, Box>()
+    /// NSCache is safe from any thread, so `cached` reads it without waiting for the actor.
+    nonisolated(unsafe) private let memory = NSCache<NSString, Box>()
     private var lanes: [String: Lane] = [:]
     /// Whether each drive is a network share, asked once.
     private var isNetwork: [String: Bool] = [:]
     private var disk: DiskState = .unopened
     private var pendingWrites = 0
 
-    private final class Box {
+    private final class Box: Sendable {
         let thumbnail: Thumbnail
         init(_ thumbnail: Thumbnail) { self.thumbnail = thumbnail }
     }
@@ -45,7 +46,7 @@ actor ThumbnailLoader {
     /// there, and written to it when it's made.
     func thumbnail(for file: CardFile, maxPixelSize: Int, keepsOnDisk: Bool = false) async -> Thumbnail? {
         let key = ThumbnailKey(file, maxPixelSize: maxPixelSize)
-        let memoryKey = (key?.hex ?? "\(file.url.path(percentEncoded: false))|\(file.size)|\(maxPixelSize)") as NSString
+        let memoryKey = Self.memoryKey(file, key, maxPixelSize)
         if let cached = memory.object(forKey: memoryKey) { return cached.thumbnail }
         let cache = keepsOnDisk ? openDisk() : nil
 
@@ -81,6 +82,18 @@ actor ThumbnailLoader {
             store(thumbnail, as: key, in: cache)
         }
         return thumbnail
+    }
+
+    /// The thumbnail for `file` if it's in memory, right away. A tile that's made again — scrolled
+    /// back into view, or moved to another row — shows its picture in its first frame rather
+    /// than a placeholder until `thumbnail(for:)` has had its turn on the actor.
+    nonisolated func cached(for file: CardFile, maxPixelSize: Int) -> Thumbnail? {
+        let key = ThumbnailKey(file, maxPixelSize: maxPixelSize)
+        return memory.object(forKey: Self.memoryKey(file, key, maxPixelSize))?.thumbnail
+    }
+
+    private nonisolated static func memoryKey(_ file: CardFile, _ key: ThumbnailKey?, _ maxPixelSize: Int) -> NSString {
+        (key?.hex ?? "\(file.url.path(percentEncoded: false))|\(file.size)|\(maxPixelSize)") as NSString
     }
 
     private func readCached(_ key: ThumbnailKey, from cache: ThumbnailCache) async -> ThumbnailCache.Lookup {

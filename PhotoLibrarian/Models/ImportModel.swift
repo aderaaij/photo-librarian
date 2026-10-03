@@ -66,19 +66,45 @@ final class ImportModel: Identifiable {
         case all
     }
 
+    /// What the grid shows, worked out once for each change rather than on every redraw:
+    /// the tiles, the headers and the bar under them all read it, on every click.
+    struct Grid {
+        /// Each RAW+JPEG pair as one tile, or every file on its own.
+        var displayItems: [PlannedItem] = []
+        /// After the filter.
+        var visibleItems: [PlannedItem] = []
+        var sections: [GridSection] = []
+        var previewURLs: [URL] = []
+    }
+
+    /// What's picked, added up once for each change of the selection.
+    struct Picked {
+        /// Tiles with anything picked, counted the way the grid shows them.
+        var count = 0
+        var bytes: Int64 = 0
+        /// The folders the selection lands in, e.g. `2026/09/25` — the same under both roots.
+        var folders: [String] = []
+    }
+
     let source: ImportSource
     let id: String
     private(set) var phase: Phase = .scanning
-    private(set) var items: [PlannedItem] = []
+    private(set) var items: [PlannedItem] = [] {
+        didSet { generation += 1 }
+    }
     /// How this import is filed. Changing it works out every destination again.
     var profile: ImportProfile = .camera {
         didSet { if profile != oldValue { replan() } }
     }
     /// For film: one roll per source folder, editable until the import starts.
-    private(set) var rolls: [FilmRoll] = []
+    private(set) var rolls: [FilmRoll] = [] {
+        didSet { generation += 1 }
+    }
     /// The card files picked for import. Kept per file, so a pair can be unstacked and
     /// stacked again without losing what was picked.
-    var selection: Set<URL> = []
+    var selection: Set<URL> = [] {
+        didSet { selectionGeneration += 1 }
+    }
     var filter: Filter = .all
     var previewURL: URL?
     private(set) var progress: ImportProgress?
@@ -92,9 +118,28 @@ final class ImportModel: Identifiable {
     @ObservationIgnored private var planTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var replanTask: Task<Void, Never>?
+    /// Up by one whenever `items` or `rolls` change, and `selectionGeneration` whenever
+    /// `selection` does: what `grid` and `picked` were last worked out from.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var selectionGeneration = 0
+    @ObservationIgnored private var gridCache: (key: GridKey, value: Grid)?
+    @ObservationIgnored private var pickedCache: (key: PickedKey, value: Picked)?
     private let settings: ImportSettings
     private let store: LibraryStore?
     private let onImported: @MainActor () -> Void
+
+    private struct GridKey: Equatable {
+        let generation: Int
+        let profile: ImportProfile
+        let filter: Filter
+        let stack: Bool
+    }
+
+    private struct PickedKey: Equatable {
+        let generation: Int
+        let selection: Int
+        let stack: Bool
+    }
 
     init(source: ImportSource, settings: ImportSettings, store: LibraryStore?, onImported: @escaping @MainActor () -> Void) {
         self.source = source
@@ -108,25 +153,20 @@ final class ImportModel: Identifiable {
 
     var isImporting: Bool { phase == .importing }
 
-    /// What the grid shows: each RAW+JPEG pair as one tile, or every file on its own.
-    var displayItems: [PlannedItem] {
-        settings.stackPairs ? items : items.flatMap(\.unstacked)
-    }
-
-    /// Whether anything here is a pair — the only time stacking means anything.
-    var hasPairs: Bool { items.contains { $0.files.count > 1 } }
-
-    var visibleItems: [PlannedItem] {
-        switch filter {
-        case .all: displayItems
-        case .notImported: displayItems.filter { $0.status.selectedByDefault || $0.status == .conflict }
+    var grid: Grid {
+        let key = GridKey(generation: generation, profile: profile, filter: filter, stack: settings.stackPairs)
+        // Read, so a view that shows this redraws when they change.
+        let (items, rolls) = (items, rolls)
+        if let gridCache, gridCache.key == key { return gridCache.value }
+        var grid = Grid()
+        grid.displayItems = key.stack ? items : items.flatMap(\.unstacked)
+        grid.visibleItems = switch key.filter {
+        case .all: grid.displayItems
+        case .notImported: grid.displayItems.filter { $0.status.selectedByDefault || $0.status == .conflict }
         }
-    }
-
-    var sections: [GridSection] {
-        switch profile {
+        switch key.profile {
         case .camera:
-            return Dictionary(grouping: visibleItems) { $0.item.capture.dayKey }
+            grid.sections = Dictionary(grouping: grid.visibleItems) { $0.item.capture.dayKey }
                 .sorted { $0.key < $1.key }
                 .map { day, items in
                     GridSection(
@@ -138,26 +178,56 @@ final class ImportModel: Identifiable {
                 }
         case .film:
             // Frames in scan order: every frame of a roll carries the same date.
-            let byRoll = Dictionary(grouping: visibleItems) { $0.item.folderPath }
-            return rolls.compactMap { roll in
+            let byRoll = Dictionary(grouping: grid.visibleItems) { $0.item.folderPath }
+            grid.sections = rolls.compactMap { roll in
                 guard let frames = byRoll[roll.id] else { return nil }
                 let ordered = frames.sorted { $0.item.name.localizedStandardCompare($1.item.name) == .orderedAscending }
                 return GridSection(id: roll.id, title: roll.name, items: ordered, roll: roll)
             }
         }
+        grid.previewURLs = grid.sections.flatMap { $0.items.map(\.item.previewFile.url) }
+        gridCache = (key, grid)
+        return grid
+    }
+
+    /// What the grid shows: each RAW+JPEG pair as one tile, or every file on its own.
+    var displayItems: [PlannedItem] { grid.displayItems }
+
+    /// Whether anything here is a pair — the only time stacking means anything.
+    var hasPairs: Bool { items.contains { $0.files.count > 1 } }
+
+    var visibleItems: [PlannedItem] { grid.visibleItems }
+    var sections: [GridSection] { grid.sections }
+    var previewURLs: [URL] { grid.previewURLs }
+
+    var picked: Picked {
+        let key = PickedKey(generation: generation, selection: selectionGeneration, stack: settings.stackPairs)
+        let (items, selection) = (items, selection)
+        if let pickedCache, pickedCache.key == key { return pickedCache.value }
+        var picked = Picked()
+        var folders = Set<String>()
+        for item in items {
+            let files = item.files.filter { selection.contains($0.source.url) }
+            guard !files.isEmpty else { continue }
+            picked.bytes += files.reduce(0) { $0 + $1.source.size }
+            folders.insert(item.folder)
+        }
+        picked.folders = folders.sorted()
+        picked.count = grid.displayItems.count { selectionState(of: $0) != .none }
+        pickedCache = (key, picked)
+        return picked
     }
 
     /// What an import would copy: each shot narrowed to its picked files.
     var selectedItems: [PlannedItem] { items.compactMap { $0.restricted(to: selection) } }
-    var selectedBytes: Int64 { selectedItems.flatMap(\.files).reduce(0) { $0 + $1.source.size } }
+    var selectedBytes: Int64 { picked.bytes }
     /// Tiles with anything picked, counted the way the grid shows them.
-    var selectedCount: Int { displayItems.count { selectionState(of: $0) != .none } }
+    var selectedCount: Int { picked.count }
     var totalBytes: Int64 { items.reduce(0) { $0 + $1.item.totalSize } }
     var newCount: Int { items.count { $0.status.selectedByDefault } }
-    var previewURLs: [URL] { sections.flatMap { $0.items.map(\.item.previewFile.url) } }
 
     /// The folders the selection lands in, e.g. `2026/09/25` — the same under both roots.
-    var selectedFolders: [String] { Set(selectedItems.map(\.folder)).sorted() }
+    var selectedFolders: [String] { picked.folders }
 
     var subtitle: String {
         guard phase != .scanning else { return "Reading…" }
@@ -177,7 +247,7 @@ final class ImportModel: Identifiable {
     }
 
     func selectionState(of item: PlannedItem) -> SelectionState {
-        let picked = item.fileURLs.count { selection.contains($0) }
+        let picked = item.files.count { selection.contains($0.source.url) }
         if picked == 0 { return .none }
         return picked == item.files.count ? .all : .some
     }
@@ -295,16 +365,17 @@ final class ImportModel: Identifiable {
         progress = nil
         report = nil
         safety = nil
+        let shown = ProgressThrottle<ImportProgress>(urgent: { $0.stage != $1?.stage }) { progress in
+            guard self.phase == .importing else { return }
+            self.progress = progress
+        }
         // The task keeps the model alive until the import is done, on purpose: pulling the
         // card mid-import must still end in a report.
         importTask = Task {
             let report = await importer.run(
                 chosen, primary: primary, backup: backup, sourceName: name, origin: origin, profile: profile, rolls: rolls
             ) { progress in
-                Task { @MainActor in
-                    guard self.phase == .importing else { return }
-                    self.progress = progress
-                }
+                Task { @MainActor in shown.send(progress) }
             }
             await plan(resetSelection: false)
             selection = []

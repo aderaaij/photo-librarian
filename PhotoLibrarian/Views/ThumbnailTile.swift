@@ -3,7 +3,10 @@ import SwiftUI
 
 /// One shot in the grid: its thumbnail, whether it's picked, and whether it's already
 /// imported.
-struct ThumbnailTile: View {
+///
+/// Equatable, and shown with `.equatable()`: a click on one tile otherwise redraws every
+/// tile on screen, since SwiftUI can't tell that `onPreview` is the same as before.
+struct ThumbnailTile: View, @MainActor Equatable {
     let planned: PlannedItem
     let selection: ImportModel.SelectionState
     let size: Double
@@ -13,9 +16,30 @@ struct ThumbnailTile: View {
 
     @State private var thumbnail: Thumbnail?
     @State private var isHovering = false
+    @Environment(\.displayScale) private var displayScale
+
+    /// `onPreview` only ever opens this shot, so it's left out.
+    static func == (a: Self, b: Self) -> Bool {
+        a.planned == b.planned && a.selection == b.selection && a.size == b.size && a.showsTime == b.showsTime
+    }
 
     private var item: CardItem { planned.item }
     private var isSelected: Bool { selection == .all }
+
+    /// As sharp as the picture is shown on this screen, in a few steps so that dragging the
+    /// size slider doesn't read every shot again. At the usual size that's 384 pixels, not
+    /// 640: a third of the memory, so three times as many stay in memory while scrolling a
+    /// big card.
+    private var pixelSize: Int {
+        // The picture sits 8 points in from the tile's edges (`TilePicture`).
+        let needed = (size - 16) * displayScale
+        return [256, 384, 512].first { Double($0) >= needed } ?? 640
+    }
+
+    private struct Request: Equatable {
+        let file: CardFile
+        let pixelSize: Int
+    }
 
     /// Already imported and not picked again: shown, but stepped back.
     private var isDimmed: Bool {
@@ -40,8 +64,10 @@ struct ThumbnailTile: View {
         .contentShape(.rect)
         .onHover { isHovering = $0 }
         // Memory only: a card's thumbnails are wanted until it's imported, not next week.
-        .task(id: item.thumbnailFile) {
-            thumbnail = await ThumbnailLoader.shared.thumbnail(for: item.thumbnailFile, maxPixelSize: 640)
+        .task(id: Request(file: item.thumbnailFile, pixelSize: pixelSize)) {
+            let loaded = await ThumbnailLoader.shared.thumbnail(for: item.thumbnailFile, maxPixelSize: pixelSize)
+            // Replaced by a sharper or smaller one on the way: keep this picture until then.
+            if !Task.isCancelled { thumbnail = loaded }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
@@ -50,7 +76,12 @@ struct ThumbnailTile: View {
     }
 
     private var picture: some View {
-        TilePicture(thumbnail: thumbnail, isVideo: item.isVideo, size: size)
+        // One already in memory is there in the first frame, with no placeholder before it.
+        TilePicture(
+            thumbnail: thumbnail ?? ThumbnailLoader.shared.cached(for: item.thumbnailFile, maxPixelSize: pixelSize),
+            isVideo: item.isVideo,
+            size: size
+        )
             .opacity(isDimmed ? 0.45 : 1)
             .overlay {
                 // Dashed when only part of a pair is picked.

@@ -227,7 +227,10 @@ final class PhotosEditor {
 
     // MARK: Reading
 
-    func load(_ ids: [String]) {
+    /// Reads `ids`, `delay` from now: a selection clicked through quickly is read once it
+    /// settles. A newer load replaces this one, and one that hadn't had its turn at Photos
+    /// yet reads nothing.
+    func load(_ ids: [String], after delay: Duration = .zero) {
         self.ids = ids
         loadTask?.cancel()
         guard !ids.isEmpty else {
@@ -237,8 +240,9 @@ final class PhotosEditor {
         }
         isLoading = true
         loadTask = Task {
-            let read = await Self.read(ids)
-            guard !Task.isCancelled else { return }
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled, let read = await Self.readUnlessCancelled(ids), !Task.isCancelled
+            else { return }
             items = read
             isLoading = false
         }
@@ -265,14 +269,22 @@ final class PhotosEditor {
     }
 
     nonisolated static func read(_ ids: [String]) async -> [PhotosMetadata] {
-        await PhotoKitReads.run {
-            let options = PHFetchOptions()
-            if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = true }
-            let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
-            var items: [PhotosMetadata] = []
-            assets.enumerateObjects { asset, _, _ in items.append(PhotosMetadata(asset)) }
-            return items
-        }
+        await PhotoKitReads.run { readNow(ids) }
+    }
+
+    /// The same, but nil for a task cancelled while it waited its turn.
+    nonisolated static func readUnlessCancelled(_ ids: [String]) async -> [PhotosMetadata]? {
+        await PhotoKitReads.runUnlessCancelled { readNow(ids) }
+    }
+
+    /// Blocks until Photos answers: only ever through `PhotoKitReads`.
+    private nonisolated static func readNow(_ ids: [String]) -> [PhotosMetadata] {
+        let options = PHFetchOptions()
+        if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = true }
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
+        var items: [PhotosMetadata] = []
+        assets.enumerateObjects { asset, _, _ in items.append(PhotosMetadata(asset)) }
+        return items
     }
 
     // MARK: Changing
@@ -332,7 +344,12 @@ final class PhotosEditor {
 
     /// The changes each editable asset in the selection needs.
     private func edit(_ actionName: String, undo: UndoManager?, _ changes: (PhotosMetadata) -> [PhotosChange]) {
-        let edits = items.filter(\.canEdit).map { PhotosAssetEdit(asset: $0.asset, changes: changes($0)) }
+        // Only what's still selected: a selection that just changed is still being read, and
+        // the details showing are the last one's.
+        let selected = Set(ids)
+        let edits = items
+            .filter { $0.canEdit && selected.contains($0.id) }
+            .map { PhotosAssetEdit(asset: $0.asset, changes: changes($0)) }
         apply(edits, actionName: actionName, undo: undo)
     }
 

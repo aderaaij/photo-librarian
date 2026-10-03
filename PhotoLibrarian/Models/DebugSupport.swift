@@ -74,6 +74,49 @@ enum DebugPhotosImport {
     }
 }
 
+/// `-debugToggleClicks <n>` ⌘-clicks the newest asset in and out of the selection n times,
+/// ten a second, once the library's read — with the inspector shown, then again with it
+/// hidden — and logs how much of the main thread the clicks took. With `-debugSelectNewest
+/// <count>`, it's what a click costs beside a selection that size. `-debugToggleClicksReport
+/// <file>` writes it there too. Selecting changes nothing in Photos.
+@MainActor
+enum DebugPhotosClicks {
+    static func runIfRequested(_ model: PhotosLibraryModel) {
+        let defaults = UserDefaults.standard
+        let count = defaults.integer(forKey: "debugToggleClicks")
+        guard count > 0 else { return }
+        let report = defaults.string(forKey: "debugToggleClicksReport")
+        Task {
+            var lines: [String] = []
+            for shown in [true, false] {
+                model.isInspectorShown = shown
+                // Let the grid and the inspector settle first.
+                try? await Task.sleep(for: .seconds(3))
+                let cpu = threadCPUTime()
+                for _ in 0..<count {
+                    model.select(0, parts: [.main], mode: .toggle)
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                // The last click's redraw and reads.
+                try? await Task.sleep(for: .milliseconds(500))
+                let busy = (threadCPUTime() - cpu) * 1000
+                lines.append(String(
+                    format: "inspector %@: %d clicks beside %d picks, main thread busy %.1f ms a click",
+                    shown ? "shown" : "hidden", count, model.picks.count, busy / Double(count)))
+            }
+            let summary = lines.joined(separator: "; ")
+            Log.app.notice("debug: clicks: \(summary, privacy: .public)")
+            if let report { try? summary.write(toFile: report, atomically: true, encoding: .utf8) }
+        }
+    }
+
+    private static func threadCPUTime() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+    }
+}
+
 @MainActor
 enum DebugPhotosRemoval {
     static func confirmIfRequested(_ removal: PhotosRemovalModel) {
@@ -119,6 +162,169 @@ enum DebugMirrors {
             Log.backup.debug("debug: \(run ? "running" : "checking", privacy: .public) \(backup.mirrors.count) mirrors")
             if run { backup.runAll(reason: "debug") } else { backup.checkAll() }
         }
+    }
+}
+
+/// Scrolls the window's grid down and back up at a steady speed and counts the frames that
+/// came late, to measure scrolling without moving the pointer:
+///
+///     -debugAutoScroll 3000 -debugAutoScrollAfter 5 -debugAutoScrollFor 6 \
+///     -debugAutoScrollRounds 2 -debugAutoScrollReport /tmp/pl/scroll.txt
+///
+/// Speed is in points a second; each round scrolls `-debugAutoScrollFor` seconds down, then
+/// as long up. The display link only fires when the main thread is free, so a late frame is
+/// the main thread being busy. The report — frames, hitches (a frame more than half a frame
+/// late), hitch time per second scrolled, the longest frame — is logged in the `app`
+/// category and, with `-debugAutoScrollReport`, written to that file. Run it under
+/// Instruments' Time Profiler to see what the late frames were doing.
+@MainActor
+final class DebugAutoScroll: NSObject {
+    private static var running: DebugAutoScroll?
+
+    static func startIfRequested() {
+        let defaults = UserDefaults.standard
+        let speed = defaults.double(forKey: "debugAutoScroll")
+        guard speed > 0 else { return }
+        let after = defaults.double(forKey: "debugAutoScrollAfter")
+        let duration = defaults.double(forKey: "debugAutoScrollFor")
+        let rounds = max(defaults.integer(forKey: "debugAutoScrollRounds"), 1)
+        let report = defaults.string(forKey: "debugAutoScrollReport")
+        Task {
+            try? await Task.sleep(for: .seconds(after > 0 ? after : 5))
+            guard let scrollView = gridScrollView() else {
+                Log.app.error("debug: auto-scroll found no scroll view")
+                return
+            }
+            let scroller = DebugAutoScroll(scrollView: scrollView, speed: speed,
+                                           legs: rounds * 2, duration: duration > 0 ? duration : 6, report: report)
+            running = scroller
+            scroller.start()
+        }
+    }
+
+    /// The largest scroll view in the main window with somewhere to scroll to.
+    private static func gridScrollView() -> NSScrollView? {
+        func all(_ view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(all)
+        }
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == WindowPresenter.mainID }),
+              let content = window.contentView
+        else { return nil }
+        return all(content)
+            .filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 100 }
+            .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    }
+
+    private let scrollView: NSScrollView
+    private let speed: Double
+    private let legs: Int
+    private let duration: Double
+    private let report: String?
+    private var link: CADisplayLink?
+    /// Instead of the link, for a window that's covered: macOS doesn't run a display link
+    /// for what isn't on screen. Frame times then mean nothing; the main thread's time does.
+    private var timer: Timer?
+    private var leg = 0
+    private var legStarted: CFTimeInterval = 0
+    private var last: CFTimeInterval = 0
+    private var frameTime: CFTimeInterval = 1.0 / 60
+    private var frames: [CFTimeInterval] = []
+    /// The main thread's own CPU time when scrolling started: what it did, however busy the
+    /// rest of the Mac was.
+    private var cpuStarted: Double = 0
+
+    private init(scrollView: NSScrollView, speed: Double, legs: Int, duration: Double, report: String?) {
+        self.scrollView = scrollView
+        self.speed = speed
+        self.legs = legs
+        self.duration = duration
+        self.report = report
+    }
+
+    private func start() {
+        let link = scrollView.displayLink(target: self, selector: #selector(tick))
+        // Without this a ProMotion display's link runs at 60 Hz; a trackpad scrolls at 120.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard last == 0, self.link != nil else { return }
+            Log.app.notice("debug: auto-scroll: the window isn't on screen, so it's scrolled by a timer")
+            self.link?.invalidate()
+            self.link = nil
+            // Kept until `finish` invalidates it.
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+                MainActor.assumeIsolated { self.step(now: CACurrentMediaTime(), interval: 1.0 / 60) }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        step(now: link.timestamp, interval: link.targetTimestamp - link.timestamp)
+    }
+
+    private func step(now: CFTimeInterval, interval: CFTimeInterval) {
+        if interval > 0 { frameTime = interval }
+        guard last > 0 else {
+            last = now
+            legStarted = now
+            cpuStarted = Self.threadCPUTime()
+            return
+        }
+        let elapsed = now - last
+        last = now
+        frames.append(elapsed)
+        let clip = scrollView.contentView
+        let flipped = scrollView.documentView?.isFlipped ?? true
+        let down: Double = leg.isMultiple(of: 2) ? 1 : -1
+        let height = scrollView.documentView?.frame.height ?? 0
+        let maxY = max(0, height - clip.bounds.height)
+        var y = clip.bounds.origin.y + (flipped ? 1 : -1) * down * speed * elapsed
+        y = min(max(y, 0), maxY)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+        scrollView.reflectScrolledClipView(clip)
+        if now - legStarted >= duration {
+            leg += 1
+            legStarted = now
+            if leg >= legs { finish() }
+        }
+    }
+
+    private func finish() {
+        link?.invalidate()
+        link = nil
+        timer?.invalidate()
+        timer = nil
+        // A window that isn't frontmost gets its frames at 60 Hz even on a 120 Hz display,
+        // while the link still says 120: the run's own quickest frames say what's on offer.
+        let lengths = frames
+        let sorted = lengths.sorted()
+        let budget = sorted.isEmpty ? frameTime : max(frameTime, sorted[sorted.count / 10])
+        let late = lengths.filter { $0 > budget * 1.5 }
+        let hitchTime = late.reduce(0) { $0 + ($1 - budget) }
+        let total = lengths.reduce(0, +)
+        let cpu = Self.threadCPUTime() - cpuStarted
+        let summary = String(
+            format: "frames %d (%.0f fps), hitches %d, hitch time %.0f ms (%.1f ms/s), longest frame %.1f ms, frame budget %.1f ms, main thread busy %.0f ms/s",
+            frames.count, total > 0 ? Double(frames.count) / total : 0, late.count, hitchTime * 1000,
+            total > 0 ? hitchTime * 1000 / total : 0, (sorted.last ?? 0) * 1000, budget * 1000,
+            total > 0 ? cpu * 1000 / total : 0)
+        Log.app.notice("debug: auto-scroll: \(summary, privacy: .public)")
+        if let report {
+            let worst = sorted.reversed().prefix(10).map { String(format: "%.1f", $0 * 1000) }.joined(separator: " ")
+            try? "\(summary)\nworst frames (ms): \(worst)\n".write(toFile: report, atomically: true, encoding: .utf8)
+        }
+        Self.running = nil
+    }
+
+    /// Seconds of CPU the calling thread has used.
+    private static func threadCPUTime() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
     }
 }
 

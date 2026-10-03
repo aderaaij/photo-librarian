@@ -108,8 +108,8 @@ struct PhotosLibraryView: View {
                                 alignment: .leading,
                                 spacing: 20
                             ) {
-                                // By place within the day, so a new photo elsewhere doesn't
-                                // rebuild every tile after it.
+                                // By asset, so a new photo at the top of the day doesn't move
+                                // every tile after it onto another asset.
                                 ForEach(model.tiles(in: day)) { ref in
                                     if let asset = model.asset(at: ref.index) {
                                         tile(ref.index, asset: asset, parts: ref.parts)
@@ -122,12 +122,13 @@ struct PhotosLibraryView: View {
                         } header: {
                             PhotosDayHeader(
                                 day: day,
-                                notImported: model.notImportedCount(in: day),
-                                exports: model.exportCount(in: day),
+                                notImported: day.notImported,
+                                exports: day.exports,
                                 allSelected: model.isSelected(day)
                             ) {
                                 model.selectDay(day, !model.isSelected(day))
                             }
+                            .equatable()
                         }
                     }
                 }
@@ -171,6 +172,9 @@ struct PhotosLibraryView: View {
                 if let parent = model.importer.family.parents[asset.localIdentifier] { model.reveal(parent) }
             }
         )
+        // Only the tiles whose picture, selection or status changed draw again: a click
+        // changes one or two of them, not every tile on screen.
+        .equatable()
         .onTapGesture { model.select(index, parts: parts, mode: Self.selectMode) }
         // A double click selects as its first click does, then previews.
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewIndex = index })
@@ -185,36 +189,7 @@ struct PhotosLibraryView: View {
             }
         }
         .contextMenu {
-            let acting = model.contextPicks(asset, parts: parts)
-            let importable = model.importer.importable(acting)
-            let assets = Set(acting.map(\.assetID))
-            Button("Preview") { model.previewIndex = index }
-            Button("Show Info") {
-                model.selectForContextMenu(index, parts: parts)
-                model.isInspectorShown = true
-            }
-            if let export = model.importer.exports[asset.localIdentifier] {
-                Divider()
-                Button("Show Original") { app.showOriginal(of: asset.localIdentifier) }
-                    .help("Open the folder \(export.sourceName) is in")
-                Button("Show Original in Finder") { app.showOriginalInFinder(of: asset.localIdentifier) }
-            }
-            Divider()
-            Button(importable.isEmpty
-                   ? "Imported"
-                   : "Import ^[\(Set(importable.map(\.assetID)).count) Item](inflect: true)") {
-                model.selectForContextMenu(index, parts: parts)
-                model.importSelection()
-            }
-            .disabled(importable.isEmpty || model.importer.isBusy || !app.primaryOnline)
-            Button("Find Lightroom Exports") { model.findExports(assets) }
-                .disabled(model.exports.isFinding || model.exports.worthChecking(assets).isEmpty)
-                .help("Read which file each was exported from, and link it to that photo when the archive has it")
-            Button("Remove from iCloud…") {
-                model.selectForContextMenu(index, parts: parts)
-                model.removeSelectionFromPhotos()
-            }
-            .disabled(!assets.contains { model.importer.archive[$0] != nil })
+            PhotosTileMenu(model: model, index: index, asset: asset, parts: parts)
         }
     }
 
@@ -228,6 +203,7 @@ struct PhotosLibraryView: View {
 
     private var subtitle: Text {
         guard model.phase == .ready else { return Text(verbatim: "") }
+        if model.isRefreshing { return Text("Reading…") }
         let total = model.photoCount + model.videoCount
         if model.importFilter == .notImported {
             return Text("^[\(total) item](inflect: true) not imported")
@@ -308,14 +284,64 @@ struct PhotosLibraryView: View {
     }
 }
 
+/// A tile's context menu. Its own view, so what it works out — over the whole selection,
+/// when the tile's in it — is worked out when the menu opens, not each time the tile draws.
+struct PhotosTileMenu: View {
+    let model: PhotosLibraryModel
+    let index: Int
+    let asset: PHAsset
+    let parts: [PhotosPick.Part]
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let acting = model.contextPicks(asset, parts: parts)
+        let importable = model.importer.importable(acting)
+        let assets = Set(acting.map(\.assetID))
+        Button("Preview") { model.previewIndex = index }
+        Button("Show Info") {
+            model.selectForContextMenu(index, parts: parts)
+            model.isInspectorShown = true
+        }
+        if let export = model.importer.exports[asset.localIdentifier] {
+            Divider()
+            Button("Show Original") { app.showOriginal(of: asset.localIdentifier) }
+                .help("Open the folder \(export.sourceName) is in")
+            Button("Show Original in Finder") { app.showOriginalInFinder(of: asset.localIdentifier) }
+        }
+        Divider()
+        Button(importable.isEmpty
+               ? "Imported"
+               : "Import ^[\(Set(importable.map(\.assetID)).count) Item](inflect: true)") {
+            model.selectForContextMenu(index, parts: parts)
+            model.importSelection()
+        }
+        .disabled(importable.isEmpty || model.importer.isBusy || !app.primaryOnline)
+        Button("Find Lightroom Exports") { model.findExports(assets) }
+            .disabled(model.exports.isFinding || model.exports.worthChecking(assets).isEmpty)
+            .help("Read which file each was exported from, and link it to that photo when the archive has it")
+        Button("Remove from iCloud…") {
+            model.selectForContextMenu(index, parts: parts)
+            model.removeSelectionFromPhotos()
+        }
+        .disabled(!assets.contains { model.importer.archive[$0] != nil })
+    }
+}
+
 /// A day's heading: the date, how much was taken, and how much of it isn't imported.
-struct PhotosDayHeader: View {
+struct PhotosDayHeader: View, Equatable {
     let day: PhotosDay
     let notImported: Int
     /// Exports of photos in the archive: neither imported nor waiting to be.
     var exports = 0
     let allSelected: Bool
     let toggle: () -> Void
+
+    /// What it shows; `toggle` only ever selects this day.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.day.id == rhs.day.id && lhs.day.range == rhs.day.range && lhs.day.date == rhs.day.date
+            && lhs.notImported == rhs.notImported && lhs.exports == rhs.exports
+            && lhs.allSelected == rhs.allSelected
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -388,10 +414,16 @@ struct PhotosTile: View {
     }
 
     @State private var thumbnail: Thumbnail?
-    /// Whose thumbnail is showing. A tile keeps its place in the grid when the library
-    /// changes, so it can come to show a different asset.
-    @State private var thumbnailID: String?
     @State private var details: PhotosAssetDetails?
+    @Environment(\.displayScale) private var displayScale
+
+    /// Pixels enough for the picture as it's drawn, in a few steps so a thumbnail made
+    /// for one size serves the sizes near it: 640 for every size was twice what the
+    /// default size shows, and so half as many fitted in memory.
+    private var pixelSize: Int {
+        let needed = (size - 16) * max(displayScale, 1)
+        return [256, 384, 512].first { Double($0) >= needed } ?? 640
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -409,12 +441,12 @@ struct PhotosTile: View {
         }
         .frame(width: size)
         .contentShape(.rect)
-        .task(id: PhotosImageLoader.key(for: asset, maxPixelSize: 640)) {
-            if thumbnailID != asset.localIdentifier { thumbnail = nil }
-            let loaded = await PhotosImageLoader.shared.thumbnail(for: asset, maxPixelSize: 640)
+        // A tile is always the same asset (`PhotosTileRef`): the picture it has stays up
+        // while one for an edit, or for a new size, is read.
+        .task(id: PhotosImageLoader.key(for: asset, maxPixelSize: pixelSize)) {
+            let loaded = await PhotosImageLoader.shared.thumbnail(for: asset, maxPixelSize: pixelSize)
             guard !Task.isCancelled else { return }
             thumbnail = loaded
-            thumbnailID = asset.localIdentifier
         }
         .task(id: asset.localIdentifier) {
             details = nil
@@ -429,7 +461,7 @@ struct PhotosTile: View {
         ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(.quaternary)
-            if let thumbnail {
+            if let thumbnail = thumbnail ?? PhotosImageLoader.shared.cached(for: asset, maxPixelSize: pixelSize) {
                 Image(decorative: thumbnail.cgImage, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -495,6 +527,27 @@ struct PhotosTile: View {
         }
         if selection == .some { parts.append("partly picked") }
         return parts.joined(separator: ", ")
+    }
+}
+
+extension PhotosTile: Equatable {
+    /// Whether anything it shows changed. The closures only ever act on this asset, so
+    /// they're left out; another fetch's copy of the asset counts as the same when what the
+    /// tile shows of it is.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.parts == rhs.parts && lhs.size == rhs.size && lhs.split == rhs.split
+            && lhs.selection == rhs.selection && lhs.status == rhs.status
+            && (lhs.asset === rhs.asset || lhs.asset.showsTheSame(as: rhs.asset))
+    }
+}
+
+extension PHAsset {
+    /// Whether a tile would show this the way it shows `other`.
+    fileprivate func showsTheSame(as other: PHAsset) -> Bool {
+        localIdentifier == other.localIdentifier && modificationDate == other.modificationDate
+            && creationDate == other.creationDate && isFavorite == other.isFavorite
+            && mediaType == other.mediaType && mediaSubtypes == other.mediaSubtypes
+            && duration == other.duration && ratingValue == other.ratingValue
     }
 }
 

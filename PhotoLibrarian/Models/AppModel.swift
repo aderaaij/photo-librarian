@@ -24,7 +24,15 @@ final class AppModel {
     private(set) var primaryOnline = false
     private(set) var backupOnline = false
     /// Backups that waited for their drive, running now.
-    private(set) var backupProgress: ImportProgress?
+    private(set) var backupProgress: ImportProgress? {
+        didSet {
+            let running = backupProgress != nil
+            if running != isRunningPendingBackups { isRunningPendingBackups = running }
+        }
+    }
+    /// Whether `backupProgress` is set. What the menu bar icon and the toolbars go by, so
+    /// they don't redraw for every file it copies.
+    private(set) var isRunningPendingBackups = false
     private(set) var lastBackupReport: ImportReport?
     /// The import folder, its backup, and folders added to explore.
     private(set) var locations: [Location] = []
@@ -44,6 +52,9 @@ final class AppModel {
 
     @ObservationIgnored private var monitor: VolumeMonitor?
     @ObservationIgnored private var isResumingBackups = false
+    /// The latest read of the history. Each waits for the one before, so an older read
+    /// never lands after a newer one.
+    @ObservationIgnored private var historyRead: Task<Void, Never>?
     /// One for every location, kept while the app runs: each holds its tree in the sidebar
     /// and what it's read.
     @ObservationIgnored private var locationModels: [String: LocationModel] = [:]
@@ -71,7 +82,7 @@ final class AppModel {
         }
         backup.isImporting = { [weak self] in
             guard let self else { return false }
-            return isImporting || backupProgress != nil
+            return isImporting || isRunningPendingBackups
         }
         backup.onShowBackup = { [weak self] in
             self?.selection = .backup
@@ -88,6 +99,7 @@ final class AppModel {
         #if DEBUG
         DebugMirrors.runIfRequested(backup)
         DebugSnapshots.startIfRequested(windows: windows)
+        DebugAutoScroll.startIfRequested()
         if let folder = UserDefaults.standard.string(forKey: "debugOpenFolder") {
             openFolder(URL(filePath: folder, directoryHint: .isDirectory))
         }
@@ -108,7 +120,7 @@ final class AppModel {
     var isImporting: Bool { sources.contains(where: \.isImporting) || photos.importer.isBusy }
 
     /// Anything backing up: imports' backups that waited for their drive, or a mirror.
-    var isBackingUp: Bool { backupProgress != nil || backup.isBusy }
+    var isBackingUp: Bool { isRunningPendingBackups || backup.isBusy }
 
     func model(for id: String) -> ImportModel? { sources.first { $0.id == id } }
 
@@ -200,6 +212,9 @@ final class AppModel {
             let status = await Self.availability(primary, backup)
             primaryOnline = status.primary
             backupOnline = status.backup
+            // What's owed is in the history, and an import just finished may still be
+            // reading it.
+            await historyRead?.value
             if status.backup, pendingBackups > 0 { await resumePendingBackups() }
         }
     }
@@ -336,12 +351,23 @@ final class AppModel {
 
     // MARK: History and backups
 
+    /// Reads the history off the main actor: it adds up every file ever imported.
     func refreshHistory() {
         guard let store else { return }
+        let previous = historyRead
+        historyRead = Task {
+            await previous?.value
+            if let sessions = await Self.sessions(in: store) { history = sessions }
+        }
+    }
+
+    @concurrent
+    nonisolated static func sessions(in store: LibraryStore) async -> [SessionSummary]? {
         do {
-            history = try store.sessions()
+            return try store.sessions()
         } catch {
             Log.store.error("Couldn't read history: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 
@@ -363,11 +389,12 @@ final class AppModel {
         backupProgress = ImportProgress(
             stage: .backingUp, filesDone: 0, fileCount: pendingBackups, bytesDone: 0, byteCount: 0, currentFile: nil
         )
-        let report = await Importer(store: store).resumePendingBackups { [weak self] progress in
-            Task { @MainActor in
-                guard let self, self.isResumingBackups else { return }
-                self.backupProgress = progress
-            }
+        let shown = ProgressThrottle<ImportProgress> { [weak self] progress in
+            guard let self, self.isResumingBackups else { return }
+            self.backupProgress = progress
+        }
+        let report = await Importer(store: store).resumePendingBackups { progress in
+            Task { @MainActor in shown.send(progress) }
         }
         isResumingBackups = false
         backupProgress = nil

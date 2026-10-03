@@ -349,12 +349,14 @@ final class BackupModel {
         }
 
         let plan: MirrorPlan
+        // The last folder goes at once: that's the compare done.
+        let checked = ProgressThrottle<MirrorProgress>(urgent: { new, _ in new.foldersDone == new.folderCount }) { progress in
+            guard self.activity == .checking(id), (self.checkProgress?.foldersDone ?? -1) <= progress.foldersDone else { return }
+            self.checkProgress = progress
+        }
         do {
             plan = try await MirrorRunner.plan(mirror) { progress in
-                Task { @MainActor in
-                    guard self.activity == .checking(id), (self.checkProgress?.foldersDone ?? -1) <= progress.foldersDone else { return }
-                    self.checkProgress = progress
-                }
+                Task { @MainActor in checked.send(progress) }
             }
         } catch {
             if Task.isCancelled || error is CancellationError {
@@ -421,11 +423,12 @@ final class BackupModel {
         let sleepless = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Backing up \(mirror.name)"
         )
+        let copied = ProgressThrottle<ImportProgress> { progress in
+            guard self.activity == .copying(id), self.copyProgress.map(progress.isBehind) != true else { return }
+            self.copyProgress = progress
+        }
         let report = await MirrorRunner.run(plan, shouldPause: { apps.isRunning(any: waitsFor) }) { progress in
-            Task { @MainActor in
-                guard self.activity == .copying(id), self.copyProgress.map(progress.isBehind) != true else { return }
-                self.copyProgress = progress
-            }
+            Task { @MainActor in copied.send(progress) }
         }
         ProcessInfo.processInfo.endActivity(sleepless)
 
