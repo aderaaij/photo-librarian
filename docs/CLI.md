@@ -161,6 +161,14 @@ photolib photos check-removal --archive onBothDrives --to 2024-12-31
 photolib photos remove --archive onBothDrives --to 2024-12-31 --no-wait
 ```
 
+Find photos wherever they are — the SSD, the NAS, an added folder — each once:
+
+```sh
+photolib library find --camera X-T4 --year 2024 lisbon
+photolib library find --year 2015 --facets --limit 0   # what to narrow by next
+photolib library scan                                  # look for what's new now
+```
+
 Look at a photo:
 
 ```sh
@@ -210,10 +218,11 @@ OPTIONS:
 ### `photolib open`
 
 ```
-OVERVIEW: Show a place in the app's window: photos, backup, history, settings, a folder, a file or
-a photo.
+OVERVIEW: Show a place in the app's window: library, photos, backup, history, settings, a folder, a
+file or a photo.
 
-`photolib open photos` also asks for access to the Photos library, the first time.
+`photolib open library` shows All Photos. `photolib open photos` also asks for access to
+the Photos library, the first time.
 A folder's path shows it: a card or folder open for import, or a folder in a location.
 A file's path shows the folder it's in, with the file picked out — the original of an
 iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
@@ -222,8 +231,8 @@ it, selects that photo in iCloud Photos.
 USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>]
 
 ARGUMENTS:
-  <place>                 photos, backup, history, settings, a folder's or file's path, or an asset
-                          id.
+  <place>                 library, photos, backup, history, settings, a folder's or file's path, or
+                          an asset id.
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -824,6 +833,113 @@ ARGUMENTS:
   <mirror>                The mirror.
 
 OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib library`
+
+```
+OVERVIEW: Every photo in every location, each once however many drives hold a copy: find and
+filter.
+
+All Photos in the app. The import folder, its backup and every added location are gone through and
+indexed: a photo on the SSD and the NAS is one item that's in both, and years that are only on the
+NAS are there too. Copies are known by what's in them (size and both ends of the file), not by name
+or folder. It only ever reads.
+
+The app keeps it up to date on its own: a couple of minutes after launch and every six hours, when
+a drive comes back, after an import and after a mirror copies. A folder whose date hasn't changed
+isn't read again, so going through the NAS again is quick; the first time, every file there that
+isn't a copy of one on the SSD is read.
+
+    photolib library find --camera X-T4 --year 2024 lisbon
+    photolib library find --type DNG --limit 0 --json
+    photolib library find --facets --limit 0
+
+USAGE: photolib library <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  status (default)        How much is in the library, its locations, and the last scan.
+  find                    Photos and videos, newest first, narrowed the way the filter bar narrows
+                          them.
+  scan                    Look for photos added to the locations, or gone from them, now.
+
+  See 'photolib help library <subcommand>' for detailed help.
+```
+
+### `photolib library status`
+
+```
+OVERVIEW: How much is in the library, its locations, and the last scan.
+
+USAGE: photolib library status [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib library find`
+
+```
+OVERVIEW: Photos and videos, newest first, narrowed the way the filter bar narrows them.
+
+Values given for one option are alternatives (--camera X-T4 --camera X100S); different options
+narrow each other; every word has to be in a photo's names, folders, camera or lens. --facets
+counts each option's values over what the others let through: what to narrow by next. An empty
+value (--camera "") is a photo whose headers name none.
+
+USAGE: photolib library find [<words> ...] [--year <yyyy> ...] [--camera <camera> ...] [--lens <lens> ...] [--type <type> ...] [--location <location> ...] [--facets] [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <words>                 Words to find in names, folders, cameras and lenses.
+
+OPTIONS:
+  --year <yyyy>           Taken that year: 2024.
+  --camera <camera>       As its headers name it: X-T4, iPhone 14 Pro.
+  --lens <lens>           As its headers name it: XF33mmF1.4 R LM WR.
+  --type <type>           RAF, JPEG, HEIF, TIFF, DNG, MOV …
+  --location <location>   A location's path: a copy in it.
+  --facets                Count each option's values too.
+  --limit <limit>         Items to list at most; 0 lists all. (default: 100)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib library scan`
+
+```
+OVERVIEW: Look for photos added to the locations, or gone from them, now.
+
+Folders whose date hasn't changed aren't read again; --everything reads every folder anyway. Files
+that are as they were are never read again. A location whose drive isn't connected is skipped, and
+keeps what was found there.
+
+USAGE: photolib library scan [--everything] [--no-wait] [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --everything            Read every folder, whatever its date says.
+  --no-wait               Return the job at once instead of following it.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
   -q, --quiet             No progress on standard error.
@@ -1576,6 +1692,15 @@ comment on each field.
   **Run** (also `mirrors history`) is `{mirrorId, mirrorName, startedAt, finishedAt,
   outcome: ok|checked|failed|skipped|cancelled|running, note, sourceFiles, inSync,
   missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
+- `library` → `{files, contents, folders, locations: [{path, name, online, scannedAt}],
+  scanning, progress?, lastScannedAt, lastScan}`.
+- `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
+  location: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+  takenFrom: exif|movie|fileDate, camera, lens, focalLength, fNumber, exposureTime, iso,
+  width, height, latitude, longitude, locations, files: [{type, paths}]}`: one photo,
+  with every copy of each of its files, the import folder's first.
+- `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
+  filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
 - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
 - `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
   raw|image|video, size, modified, exports?}]}], otherFiles, foldersRead, unreadable,

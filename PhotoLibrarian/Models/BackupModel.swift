@@ -91,6 +91,8 @@ final class BackupModel {
     @ObservationIgnored var isImporting: @MainActor () -> Bool = { false }
     /// A notification was clicked: show the Backup view.
     @ObservationIgnored var onShowBackup: (@MainActor () -> Void)?
+    /// A run copied or replaced something: the library has new copies to find.
+    @ObservationIgnored var onCopied: (@MainActor () -> Void)?
 
     private struct Current {
         let job: Job
@@ -431,6 +433,7 @@ final class BackupModel {
             Task { @MainActor in copied.send(progress) }
         }
         ProcessInfo.processInfo.endActivity(sleepless)
+        if report.copied + report.replaced > 0 { onCopied?() }
 
         statuses[id, default: Status()].report = report
         record.copied = report.copied

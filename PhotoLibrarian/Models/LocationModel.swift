@@ -69,13 +69,6 @@ struct Location: Identifiable, Hashable {
 }
 
 extension URL {
-    /// One spelling per folder, whichever way the URL was made: standardized, and without a
-    /// trailing slash.
-    var folderKey: String {
-        let path = standardizedFileURL.path(percentEncoded: false)
-        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-    }
-
     /// Whether this is `folder` or somewhere inside it. By path component: `pictures2`
     /// isn't inside `pictures`.
     func isWithin(_ folder: URL) -> Bool {
@@ -252,13 +245,13 @@ final class SectionLayout {
     }
 
     /// Whether this is news. It's laid out with the others learned with it, by `applyLearned`.
-    fileprivate func learn(_ aspect: Double, at index: Int) -> Bool {
+    func learn(_ aspect: Double, at index: Int) -> Bool {
         guard aspects.indices.contains(index), (learned[index] ?? aspects[index]) != aspect else { return false }
         learned[index] = aspect
         return true
     }
 
-    fileprivate func applyLearned() {
+    func applyLearned() {
         guard !learned.isEmpty else { return }
         var aspects = aspects
         for (index, aspect) in learned { aspects[index] = aspect }

@@ -7,6 +7,8 @@ enum SidebarItem: Hashable {
     case source(String)
     /// A location, at one of its folders: the location's own id, and the folder's `folderKey`.
     case location(String, folder: String)
+    /// Every photo in every location, each once.
+    case library
     case photos
     case backup
     case history
@@ -47,6 +49,8 @@ final class AppModel {
     let photos: PhotosLibraryModel
     /// The mirrors: the archive's second copy of everything.
     let backup: BackupModel
+    /// Every photo in every location, each once however many drives hold a copy.
+    let library: LibraryModel
     let windows = WindowPresenter()
     let loginItem = LoginItem()
 
@@ -72,6 +76,7 @@ final class AppModel {
         }
         photos = PhotosLibraryModel(settings: settings, store: store)
         backup = BackupModel(settings: settings, store: store)
+        library = LibraryModel(settings: settings)
         let monitor = VolumeMonitor()
         monitor.onChange = { [weak self] in self?.volumesChanged() }
         self.monitor = monitor
@@ -79,6 +84,7 @@ final class AppModel {
             self?.refreshHistory()
             self?.refreshDestinations()
             self?.backup.importFinished()
+            self?.library.drivesChanged()
         }
         backup.isImporting = { [weak self] in
             guard let self else { return false }
@@ -88,6 +94,12 @@ final class AppModel {
             self?.selection = .backup
             self?.windows.showMain()
         }
+        backup.onCopied = { [weak self] in self?.library.drivesChanged() }
+        // Reading the drives while they're being written to slows both: a scan waits.
+        library.isBusy = { [weak self] in
+            guard let self else { return false }
+            return isImporting || isRunningPendingBackups || backup.isCopying
+        }
         refreshHistory()
         // What's linked to iCloud Photos, for Locations to show each original's exports.
         // Only the app's own records: Photos isn't asked for anything until its view opens.
@@ -95,6 +107,7 @@ final class AppModel {
         refreshDestinations()
         refreshCards(bringForward: false)
         backup.start()
+        library.startSchedule()
         Task { await ThumbnailLoader.shared.keepWithinBudget() }
         #if DEBUG
         DebugMirrors.runIfRequested(backup)
@@ -104,6 +117,8 @@ final class AppModel {
             openFolder(URL(filePath: folder, directoryHint: .isDirectory))
         }
         if UserDefaults.standard.bool(forKey: "debugShowPhotos") { selection = .photos }
+        if UserDefaults.standard.bool(forKey: "debugShowLibrary") { selection = .library }
+        DebugLibrary.applyIfRequested(library)
         if UserDefaults.standard.bool(forKey: "debugShowBackup") { selection = .backup }
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
             reveal(URL(filePath: path, directoryHint: .isDirectory))
@@ -193,6 +208,7 @@ final class AppModel {
             self?.refreshHistory()
             self?.refreshDestinations()
             self?.backup.importFinished()
+            self?.library.drivesChanged()
         }
     }
 
@@ -339,6 +355,7 @@ final class AppModel {
             let offline = await Self.offlineFolders(urls)
             if offline != offlineLocations { offlineLocations = offline }
             for (id, model) in locationModels { model.availabilityChanged(isOnline: !offline.contains(id)) }
+            library.locationsChanged(self.locations, offline: offline)
         }
     }
 

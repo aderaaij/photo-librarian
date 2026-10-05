@@ -135,6 +135,14 @@ final class CommandServer {
         case "mirrors.cancel": reply.result(try mirrorsCancel(request.params()))
         case "mirrors.history": reply.result(try mirrorsHistory(request.params()))
 
+        case "library.status": reply.result(try await libraryStatus())
+        case "library.find": reply.result(try await libraryFind(request.params()))
+        case "library.scan":
+            switch try libraryScan(request.params()) {
+            case .done(let result): reply.result(result)
+            case .job(let work): await run(work, wait: head.wait, reply)
+            }
+
         case "locations.list": reply.result(await locationsList())
         case "locations.add": reply.result(try await locationsAdd(request.params()))
         case "locations.remove": reply.result(try locationsRemove(request.params()))
@@ -353,6 +361,7 @@ final class CommandServer {
             return MessageResult("Showing \(url.lastPathComponent).")
         }
         switch params.place ?? "" {
+        case "library": app.selection = .library
         case "photos": app.selection = .photos
         case "backup": app.selection = .backup
         case "history": app.selection = .history
@@ -361,7 +370,7 @@ final class CommandServer {
             return MessageResult("Showing Settings.")
         case "", "window": break
         default:
-            throw CommandError(.invalidArgument, "Open takes photos, backup, history, settings, or a folder's path.")
+            throw CommandError(.invalidArgument, "Open takes library, photos, backup, history, settings, or a folder's path.")
         }
         app.windows.showMain()
         return MessageResult("Showing Photo Librarian.")

@@ -1003,6 +1003,230 @@ public struct ThumbnailResult: Codable, Sendable, Hashable {
     }
 }
 
+// MARK: - The library: every photo in every location
+
+/// What `library find` narrows to, as the filter bar does: values in one facet are
+/// alternatives, facets narrow each other, and every word in `text` has to be found.
+public struct LibraryFindParams: Codable, Sendable, Hashable {
+    /// `2024`.
+    public var years: [String]?
+    /// As the photo's headers name it: `X-T4`. An empty string is a photo that names none.
+    public var cameras: [String]?
+    public var lenses: [String]?
+    /// `RAF`, `JPEG`, `HEIF`, `TIFF`, `DNG`, `MOV`.
+    public var types: [String]?
+    /// Locations' paths: a photo with a copy in any of them.
+    public var locations: [String]?
+    /// Words found in its names, its folders, its camera and its lens.
+    public var text: String?
+    /// Items to list at most; 0 lists all. 100 when nil.
+    public var limit: Int?
+    /// Whether to count each facet's values too.
+    public var facets: Bool?
+
+    public init(
+        years: [String]? = nil, cameras: [String]? = nil, lenses: [String]? = nil, types: [String]? = nil,
+        locations: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil
+    ) {
+        self.years = years
+        self.cameras = cameras
+        self.lenses = lenses
+        self.types = types
+        self.locations = locations
+        self.text = text
+        self.limit = limit
+        self.facets = facets
+    }
+}
+
+/// One of a library item's files — a RAW, the JPEG beside it — and every copy of it.
+public struct LibraryFileInfo: Codable, Sendable, Hashable {
+    /// `RAF`, `JPEG`.
+    public var type: String
+    /// Every copy, the import folder's first.
+    public var paths: [String]
+
+    public init(type: String, paths: [String]) {
+        self.type = type
+        self.paths = paths
+    }
+}
+
+/// A photo or video in the library, once however many copies it has.
+public struct LibraryItemInfo: Codable, Sendable, Hashable {
+    /// Its first file's fingerprint: the same whichever drive it's on.
+    public var id: String
+    /// `DSCF1234`.
+    public var name: String
+    /// `2026-09-25 14:03:22`, the camera's clock.
+    public var taken: String
+    /// Where `taken` comes from: `exif`, `movie` (a phone's own record of its clock), or
+    /// `fileDate`.
+    public var takenFrom: String
+    public var camera: String?
+    public var lens: String?
+    public var focalLength: Double?
+    public var fNumber: Double?
+    /// Seconds.
+    public var exposureTime: Double?
+    public var iso: Int?
+    /// As it's shown, turned by its orientation.
+    public var width: Int?
+    public var height: Int?
+    public var latitude: Double?
+    public var longitude: Double?
+    /// The locations holding a copy, by path, the import folder's first.
+    public var locations: [String]
+    public var files: [LibraryFileInfo]
+
+    public init(
+        id: String, name: String, taken: String, takenFrom: String, camera: String?, lens: String?,
+        focalLength: Double?, fNumber: Double?, exposureTime: Double?, iso: Int?, width: Int?, height: Int?,
+        latitude: Double?, longitude: Double?, locations: [String], files: [LibraryFileInfo]
+    ) {
+        self.id = id
+        self.name = name
+        self.taken = taken
+        self.takenFrom = takenFrom
+        self.camera = camera
+        self.lens = lens
+        self.focalLength = focalLength
+        self.fNumber = fNumber
+        self.exposureTime = exposureTime
+        self.iso = iso
+        self.width = width
+        self.height = height
+        self.latitude = latitude
+        self.longitude = longitude
+        self.locations = locations
+        self.files = files
+    }
+}
+
+public struct LibraryFacetValueInfo: Codable, Sendable, Hashable {
+    /// What `library find` takes: `2024`, `X-T4`, a location's path. Empty for photos that
+    /// have none.
+    public var value: String
+    public var title: String
+    public var count: Int
+
+    public init(value: String, title: String, count: Int) {
+        self.value = value
+        self.title = title
+        self.count = count
+    }
+}
+
+public struct LibraryFindResult: Codable, Sendable, Hashable {
+    /// Items in the whole library.
+    public var total: Int
+    /// Items that match.
+    public var matching: Int
+    /// Newest first, up to the limit.
+    public var items: [LibraryItemInfo]
+    /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`), counted over what
+    /// the other facets and the words let through. Only when asked for.
+    public var facets: [String: [LibraryFacetValueInfo]]?
+    /// When the drives were last gone through; nil when they haven't been since the app started.
+    public var scannedAt: Date?
+
+    public init(
+        total: Int, matching: Int, items: [LibraryItemInfo], facets: [String: [LibraryFacetValueInfo]]?,
+        scannedAt: Date?
+    ) {
+        self.total = total
+        self.matching = matching
+        self.items = items
+        self.facets = facets
+        self.scannedAt = scannedAt
+    }
+}
+
+public struct LibraryScanParams: Codable, Sendable, Hashable {
+    /// Read every folder, even those whose date says nothing in them changed.
+    public var everything: Bool?
+
+    public init(everything: Bool?) {
+        self.everything = everything
+    }
+}
+
+/// What a scan of the library's locations found.
+public struct LibraryScanResult: Codable, Sendable, Hashable {
+    /// Locations gone through, and those whose drive isn't there.
+    public var locations: [String]
+    public var offline: [String]
+    public var folders: Int
+    /// Folders that had changed and were read.
+    public var foldersRead: Int
+    /// Files new to the library, or changed.
+    public var filesAdded: Int
+    /// Of those, the files read, and the ones known as copies of a file read before.
+    public var filesRead: Int
+    public var filesRecognised: Int
+    public var filesRemoved: Int
+    /// The first few files and folders that couldn't be read, and how many there were.
+    public var unreadable: [String]
+    public var unreadableCount: Int
+    public var cancelled: Bool
+
+    public init(_ report: LibraryScanner.Report) {
+        locations = report.roots
+        offline = report.offline
+        folders = report.folders
+        foldersRead = report.foldersRead
+        filesAdded = report.filesAdded
+        filesRead = report.filesRead
+        filesRecognised = report.filesRecognised
+        filesRemoved = report.filesRemoved
+        unreadable = report.unreadable
+        unreadableCount = report.unreadableCount
+        cancelled = report.cancelled
+    }
+}
+
+public struct LibraryLocationInfo: Codable, Sendable, Hashable {
+    public var path: String
+    public var name: String
+    public var online: Bool
+    /// When a scan last went all the way through it.
+    public var scannedAt: Date?
+
+    public init(path: String, name: String, online: Bool, scannedAt: Date?) {
+        self.path = path
+        self.name = name
+        self.online = online
+        self.scannedAt = scannedAt
+    }
+}
+
+public struct LibraryStatusResult: Codable, Sendable, Hashable {
+    /// Files found in every location, what's in them — copies count once — and folders.
+    public var files: Int
+    public var contents: Int
+    public var folders: Int
+    public var locations: [LibraryLocationInfo]
+    public var scanning: Bool
+    public var progress: JobProgress?
+    /// The last scan since the app started, and what it found.
+    public var lastScannedAt: Date?
+    public var lastScan: LibraryScanResult?
+
+    public init(
+        files: Int, contents: Int, folders: Int, locations: [LibraryLocationInfo], scanning: Bool,
+        progress: JobProgress?, lastScannedAt: Date?, lastScan: LibraryScanResult?
+    ) {
+        self.files = files
+        self.contents = contents
+        self.folders = folders
+        self.locations = locations
+        self.scanning = scanning
+        self.progress = progress
+        self.lastScannedAt = lastScannedAt
+        self.lastScan = lastScan
+    }
+}
+
 // MARK: - Settings
 
 public struct SettingInfo: Codable, Sendable, Hashable {

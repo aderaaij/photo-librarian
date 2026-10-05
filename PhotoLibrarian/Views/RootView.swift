@@ -30,6 +30,8 @@ struct RootView: View {
             } else {
                 WelcomeView()
             }
+        case .library:
+            LibraryView(model: app.library)
         case .photos:
             PhotosLibraryView(model: app.photos)
         case .backup:

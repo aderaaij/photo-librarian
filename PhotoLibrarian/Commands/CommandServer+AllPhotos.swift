@@ -1,0 +1,132 @@
+import Foundation
+import PhotoLibrarianCore
+
+/// All Photos: every photo in every location, each once (`LibraryModel`).
+extension CommandServer {
+    private var library: LibraryModel { app.library }
+
+    func libraryStatus() async throws -> LibraryStatusResult {
+        guard let index = library.index else { throw unavailableIndex }
+        let state = try await Self.indexState(index)
+        let scanned = Dictionary(state.roots.map { ($0.path, $0.scannedAt) }, uniquingKeysWith: { first, _ in first })
+        return LibraryStatusResult(
+            files: state.counts.files,
+            contents: state.counts.contents,
+            folders: state.counts.folders,
+            locations: library.roots.map { root in
+                LibraryLocationInfo(
+                    path: root.path, name: root.name, online: library.online.contains(root.path), scannedAt: scanned[root.path]
+                )
+            },
+            scanning: library.isScanning,
+            progress: library.scanProgress.map(JobProgress.init),
+            lastScannedAt: library.lastScanned,
+            lastScan: library.lastReport.map(LibraryScanResult.init)
+        )
+    }
+
+    @concurrent
+    nonisolated static func indexState(_ index: LibraryIndex) async throws -> (counts: LibraryIndex.Counts, roots: [IndexedRoot]) {
+        (try index.counts(), try index.roots())
+    }
+
+    func libraryScan(_ params: LibraryScanParams) throws -> Outcome<LibraryScanResult> {
+        guard library.index != nil else { throw unavailableIndex }
+        guard !library.roots.isEmpty else {
+            throw CommandError(.unavailable, "No locations to look through: set an import folder, or `photolib locations add <folder>`.")
+        }
+        let library = library
+        let everything = params.everything ?? false
+        return .job(JobWork(kind: "library.scan", title: "Updating the library") { job in
+            job.onCancel = { library.cancelScan() }
+            let report = await self.polling(job, { library.scanProgress.map(JobProgress.init) }) {
+                await library.scanAndWait(everything: everything)
+            }
+            guard let report else { throw self.unavailableIndex }
+            if report.cancelled || job.isCancelled {
+                throw CommandError(.cancelled, "Stopped. What was read is kept, and the next scan goes on from there.")
+            }
+            return LibraryScanResult(report)
+        })
+    }
+
+    func libraryFind(_ params: LibraryFindParams) async throws -> LibraryFindResult {
+        guard library.index != nil else { throw unavailableIndex }
+        let catalog = try await library.currentCatalog()
+        var filter = LibraryFilter(text: params.text ?? "")
+        func choose(_ values: [String]?, _ facet: LibraryFacet) {
+            if let values, !values.isEmpty { filter.selected[facet] = Set(values) }
+        }
+        choose(params.years, .year)
+        choose(params.cameras, .camera)
+        choose(params.lenses, .lens)
+        choose(params.types?.map { $0.uppercased() }, .type)
+        choose(try params.locations?.map { try Self.absolute($0).folderKey }, .location)
+        let limit = params.limit ?? 100
+        return await Self.find(
+            catalog, filter, limit: limit, facets: params.facets ?? false, scannedAt: library.lastScanned
+        )
+    }
+
+    /// Off the main actor: narrowing tens of thousands of items takes a moment.
+    @concurrent
+    nonisolated static func find(
+        _ catalog: LibraryCatalog, _ filter: LibraryFilter, limit: Int, facets: Bool, scannedAt: Date?
+    ) async -> LibraryFindResult {
+        let result = catalog.apply(filter)
+        let shown = limit > 0 ? Array(result.items.prefix(limit)) : result.items
+        return LibraryFindResult(
+            total: catalog.items.count,
+            matching: result.items.count,
+            items: shown.map(LibraryItemInfo.init),
+            facets: facets
+                ? Dictionary(uniqueKeysWithValues: result.facets.map { facet, values in
+                    (facet.rawValue, values.map { LibraryFacetValueInfo(value: $0.value, title: $0.title, count: $0.count) })
+                })
+                : nil,
+            scannedAt: scannedAt
+        )
+    }
+
+    private var unavailableIndex: CommandError {
+        CommandError(.unavailable, "The library's index couldn't be opened: \(library.indexError ?? "no reason given").")
+    }
+}
+
+extension LibraryItemInfo {
+    init(_ item: LibraryItem) {
+        let preview = item.parts.first { $0.kind == .image }?.content ?? item.parts[0].content
+        self.init(
+            id: item.id,
+            name: item.name,
+            taken: item.capture.description,
+            takenFrom: item.capture.source.rawValue,
+            camera: item.camera,
+            lens: item.lens,
+            focalLength: preview.focalLength,
+            fNumber: preview.fNumber,
+            exposureTime: preview.exposureTime,
+            iso: preview.iso,
+            width: preview.width,
+            height: preview.height,
+            latitude: item.parts.lazy.compactMap(\.content.latitude).first,
+            longitude: item.parts.lazy.compactMap(\.content.longitude).first,
+            locations: item.roots,
+            files: zip(item.parts, item.types).map { part, type in
+                LibraryFileInfo(type: type, paths: part.copies.map(\.path))
+            }
+        )
+    }
+}
+
+extension JobProgress {
+    init(_ progress: LibraryScanner.Progress) {
+        let found = progress.filesRead + progress.filesRecognised
+        self.init(
+            stage: "scanning",
+            done: progress.folders,
+            current: progress.root,
+            message: "Looked through \(progress.folders) folders; \(found) new files"
+        )
+    }
+}

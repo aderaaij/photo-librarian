@@ -15,4 +15,5 @@ public enum Log {
     public static let photos = Logger(subsystem: subsystem, category: "photos")
     public static let backup = Logger(subsystem: subsystem, category: "backup")
     public static let thumbnails = Logger(subsystem: subsystem, category: "thumbnails")
+    public static let library = Logger(subsystem: subsystem, category: "library")
 }

@@ -19,6 +19,7 @@ final class ImportSettings {
         static let openOnCardInsert = "openOnCardInsert"
         static let stackPairs = "stackRawAndJPEG"
         static let libraryPath = "libraryPath"
+        static let indexPath = "indexPath"
         static let locationPaths = "locationPaths"
         static let showSubfolders = "showPhotosInSubfolders"
         static let copyLiveMovies = "copyLiveMovies"
@@ -95,6 +96,10 @@ final class ImportSettings {
     /// Where the import history lives. Nobody sets this in the app. It exists so a
     /// development run can keep its imports out of the real history.
     let libraryPath: String
+    /// Where the library's index lives (`LibraryIndex`), which nobody sets in the app either.
+    /// Nil keeps it in memory: a development build does unless given `-indexPath`, so a
+    /// test instance never writes into the user's index, nor shows what's in it.
+    let indexPath: String?
 
     private let defaults: UserDefaults
 
@@ -128,6 +133,11 @@ final class ImportSettings {
         backupAfterImport = defaults.bool(forKey: Key.backupAfterImport)
         notifyBackupProblems = defaults.bool(forKey: Key.notifyBackupProblems)
         libraryPath = defaults.string(forKey: Key.libraryPath) ?? LibraryStore.defaultPath
+        #if DEBUG
+        indexPath = defaults.string(forKey: Key.indexPath)
+        #else
+        indexPath = defaults.string(forKey: Key.indexPath) ?? LibraryIndex.defaultPath
+        #endif
     }
 
     /// Keeps a changed setting.

@@ -377,6 +377,54 @@ the list.
   **A development build uses a disk cache only with `-thumbnailCachePath <dir>`**, so a
   test instance neither writes into the user's cache nor shows pictures from it.
 
+## All Photos (the library)
+
+Every photo and video in every location — the import folder, its backup, added locations —
+once, however many drives hold a copy (`LibraryIndex`, `LibraryScanner`, `LibraryCatalog`,
+`LibraryModel`, the sidebar's All Photos). The NAS holds years the SSD doesn't; they're in
+the same timeline.
+
+- **A photo is its content; the drives are where its copies are.** Copies are files with the
+  same `ContentHash.quick` fingerprint: the SSD's `2024/05/03/DSCF1234.RAF` and the NAS's are
+  one item that's in both, and a NAS-only year is items with one copy. That's "probably the
+  same", like the fingerprint: it groups and finds, and never drives an action.
+- **The index is a cache** (`Index.sqlite`, beside `Library.sqlite`, apart from the import
+  history): deleting it costs a scan. `file` is a row per copy (path, size, date,
+  fingerprint), `content` a row per fingerprint (capture time; camera, lens, exposure, size
+  as shown, GPS), `folder` each folder's date when it was read and its subfolders, `root`
+  when each location was last gone through.
+- **Scans read as little as they can.** A folder whose own modification date is the one it
+  was read with isn't listed again — anything added, removed or renamed in it moves the
+  date — so going through the NAS again is a question per folder. A file that's as recorded
+  isn't read. A new file with the same name, size and date (2 s) as one already read is taken
+  as its copy without reading it (`LibraryIndex.fingerprint(ofCopy:)`, rsync's rule): the
+  NAS's copies of the SSD cost nothing, and only what's on the NAS alone is read over SMB.
+  The SSD's 18k files take about 90 s the first time. Folder dates come from `stat`, since a
+  URL keeps the resource values it was asked for. A folder where a file couldn't be read is
+  recorded without a date, so it's read again next time.
+- **Unplugged isn't gone.** A location whose drive isn't there is skipped and keeps what was
+  found; its items show dimmed, from the thumbnail cache. Rows go only when a folder that was
+  read no longer has them, or a location is removed (`LibraryIndex.prune`).
+- Dated as an import files them: a still by EXIF, a video by its file date unless it carries
+  a QuickTime date with an offset (a phone's), anything else by its file date. An item is a
+  shot: a RAW and its JPEG are one when they share a folder and base name in any copy, unless
+  pairs are unstacked. Paths stay in the location's spelling (`/tmp/…`, not the
+  `/private/tmp/…` a listing can give).
+- **Narrowing is in memory** (`LibraryCatalog.apply`, off the main actor): tens of thousands
+  of items in tens of milliseconds. Facets are year, camera, lens, file type and location,
+  shown as columns like Lightroom's Library Filter. Values in one facet are alternatives;
+  facets narrow each other; a facet's counts are over what the *other* facets and the words
+  let through, so choosing a camera doesn't hide the other cameras. Words must all be in an
+  item's names, its folders below the location, its camera or its lens.
+- Scans run on their own two minutes after launch and every six hours, when a location's
+  drive comes back, after an import and after a mirror copies, and when asked (⌘R; "Read
+  Every Folder Again" ignores folder dates). One at a time, and not while something imports
+  or a mirror copies. **A development build keeps its index in memory unless launched with
+  `-indexPath <file>`**, and only then scans on its own.
+- Not yet: Lightroom's keywords, picks and ratings (from a copy of the catalog taken while
+  Lightroom has it closed, never the live file), iCloud Photos assets that aren't imported,
+  and a map.
+
 ## The command line (`photolib`)
 
 Everything the window does can be done from `photolib`, for the user at a terminal and for
@@ -429,7 +477,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
-  `LocationModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
+  `LocationModel`, `LibraryModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
   permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
   `photolib` asks).
@@ -522,6 +570,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
   writes it as `NN-sheet.png`). `-debugImportFilter notImported` opens on what isn't
   imported yet. Reading from Photos only reads, but the copies in scratch are the user's
   photos: delete them when done.
+- `-debugShowLibrary YES` opens on All Photos; `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'`
+  narrows it as if the values had been clicked (`LibraryFacet` names, `text` for the
+  search field). Give it `-indexPath <scratch file>` to keep the index between launches.
 - `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
   the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
   of a walk, the way a network share does, to watch the grid fill. Add
@@ -573,11 +624,12 @@ name. Delete scratch copies of real photos when done.
    "safe to format", history. It lives in the menu bar and can open at login, so it's
    watching for cards with its window closed.
 2. **Find everything.** Started: Locations browses the import folder, its backup and any
-   added folder, one folder at a time. Next: a library index over every archive drive and
-   `~/Pictures`: one photo, many copies. Drives are tracked by volume, so an unplugged one
-   is offline, not missing. Identity comes from content fingerprints (size → head/tail →
-   full hash), not paths. Walking a share over SMB is orders of magnitude slower than on the server
-   itself, so large scans should run there when they can.
+   added folder, one folder at a time. All Photos indexes every location — one photo, many
+   copies, by content fingerprint — and narrows it by date, camera, lens, file type and
+   location. Next: Lightroom's keywords, picks and ratings as facets; `~/Pictures` and other
+   drives as locations; a full hash where two fingerprints need telling apart. Walking a
+   share over SMB is orders of magnitude slower than on the server itself, so large scans
+   should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view
    browses the whole library by day; its inspector edits caption, keywords, rating,
    favourite, date and location; it imports originals into the import folder by the day

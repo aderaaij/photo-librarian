@@ -84,6 +84,13 @@ public struct FolderContents: Sendable, Hashable {
 }
 
 extension URL {
+    /// One spelling per folder, whichever way the URL was made: standardized, and without a
+    /// trailing slash.
+    public var folderKey: String {
+        let path = standardizedFileURL.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
     /// Whether a folder is here right now. It asks the file system, which for an asleep NAS
     /// can take seconds, so ask off the main actor.
     public var isExistingFolder: Bool {

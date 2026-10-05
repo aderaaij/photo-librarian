@@ -190,6 +190,14 @@ enum Manual {
         photolib photos remove --archive onBothDrives --to 2024-12-31 --no-wait
         ```
 
+        Find photos wherever they are — the SSD, the NAS, an added folder — each once:
+
+        ```sh
+        photolib library find --camera X-T4 --year 2024 lisbon
+        photolib library find --year 2015 --facets --limit 0   # what to narrow by next
+        photolib library scan                                  # look for what's new now
+        ```
+
         Look at a photo:
 
         ```sh
@@ -252,6 +260,15 @@ enum Manual {
           **Run** (also `mirrors history`) is `{mirrorId, mirrorName, startedAt, finishedAt,
           outcome: ok|checked|failed|skipped|cancelled|running, note, sourceFiles, inSync,
           missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
+        - `library` → `{files, contents, folders, locations: [{path, name, online, scannedAt}],
+          scanning, progress?, lastScannedAt, lastScan}`.
+        - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
+          location: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+          takenFrom: exif|movie|fileDate, camera, lens, focalLength, fNumber, exposureTime, iso,
+          width, height, latitude, longitude, locations, files: [{type, paths}]}`: one photo,
+          with every copy of each of its files, the import folder's first.
+        - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
+          filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
         - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
         - `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
           raw|image|video, size, modified, exports?}]}], otherFiles, foldersRead, unreadable,

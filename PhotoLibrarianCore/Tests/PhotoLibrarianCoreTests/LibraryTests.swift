@@ -1,0 +1,252 @@
+import Foundation
+import Testing
+@testable import PhotoLibrarianCore
+
+/// The library: every photo under its roots, once however many drives hold a copy.
+struct LibraryTests {
+    /// An SSD that holds the recent years, and a NAS that holds them too and everything before.
+    private struct Archive {
+        let scratch: Scratch
+        let ssd: URL
+        let nas: URL
+        let index: LibraryIndex
+
+        init() throws {
+            scratch = try Scratch()
+            ssd = try scratch.folder("ssd/pictures")
+            nas = try scratch.folder("nas/lightroom")
+            index = try LibraryIndex()
+        }
+
+        var roots: [LibraryRoot] {
+            [LibraryRoot(path: ssd.folderKey, name: "SSD"), LibraryRoot(path: nas.folderKey, name: "NAS")]
+        }
+
+        @discardableResult
+        func scan(everything: Bool = false) async -> LibraryScanner.Report {
+            await LibraryScanner(index: index).scan([ssd, nas], everything: everything)
+        }
+
+        func catalog(stacked: Bool = true) throws -> LibraryCatalog {
+            LibraryCatalog(rows: try index.catalogRows(under: roots.map(\.path)), roots: roots, stacked: stacked)
+        }
+
+        /// A copy that keeps its date, as `VerifiedCopier` and rsync make one.
+        func copy(_ relative: String, from: URL, to: URL, as name: String? = nil) throws {
+            let source = from.appending(path: relative)
+            var target = to.appending(path: relative)
+            if let name { target = target.deletingLastPathComponent().appending(path: name) }
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: target)
+            let date = try #require(try Fixture.modificationDate(of: source))
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: target.path(percentEncoded: false))
+        }
+    }
+
+    @Test func aPhotoOnBothDrivesIsOneItemAndOldYearsAreThereToo() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"), taken: "2024:05:03 10:00:00")
+        try archive.copy("2024/05/03/DSCF0001.JPG", from: archive.ssd, to: archive.nas)
+        try Fixture.jpeg(at: archive.nas.appending(path: "2015/01/01/IMG_0001.JPG"), taken: "2015:01:01 12:00:00", model: "Canon EOS 40D")
+
+        let report = await archive.scan()
+        let items = try archive.catalog().items
+
+        #expect(items.map(\.name) == ["DSCF0001", "IMG_0001"])
+        #expect(items[0].roots == [archive.ssd.folderKey, archive.nas.folderKey])
+        #expect(items[0].parts[0].copies.count == 2)
+        #expect(items[1].roots == [archive.nas.folderKey])
+        #expect(items[1].camera == "Canon EOS 40D")
+        // The NAS's copy is known by its name, size and date, without reading it.
+        #expect(report.filesRead == 2)
+        #expect(report.filesRecognised == 1)
+    }
+
+    @Test func aCopyUnderAnotherNameIsStillOnePhoto() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        try archive.copy("2024/05/03/DSCF0001.JPG", from: archive.ssd, to: archive.nas, as: "holiday.jpg")
+
+        let report = await archive.scan()
+
+        #expect(try archive.catalog().items.count == 1)
+        #expect(report.filesRead == 2)
+    }
+
+    @Test func differentPhotosWithTheSameNameStayApart() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"), taken: "2024:05:03 10:00:00", shade: 0.1)
+        try Fixture.jpeg(at: archive.nas.appending(path: "2019/02/01/DSCF0001.JPG"), taken: "2019:02:01 10:00:00", shade: 0.9)
+
+        await archive.scan()
+
+        #expect(try archive.catalog().items.map(\.capture.year) == [2024, 2019])
+    }
+
+    @Test func aRawAndItsJPEGAreOneItemUnlessUnstacked() async throws {
+        let archive = try Archive()
+        try Fixture.bytes(4096, at: archive.ssd.appending(path: "2026/09/25/DSCF0001.RAF"))
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2026/09/25/DSCF0001.JPG"))
+        try archive.copy("2026/09/25/DSCF0001.RAF", from: archive.ssd, to: archive.nas)
+        try archive.copy("2026/09/25/DSCF0001.JPG", from: archive.ssd, to: archive.nas)
+
+        await archive.scan()
+
+        let stacked = try archive.catalog().items
+        #expect(stacked.count == 1)
+        #expect(stacked[0].types == ["RAF", "JPEG"])
+        // Dated by the JPEG, which says when it was taken: the RAF here has no headers.
+        #expect(stacked[0].capture.description == "2026-09-25 14:03:22")
+        let files = stacked[0].files(online: [archive.ssd.folderKey, archive.nas.folderKey])
+        #expect(files.map(\.url.lastPathComponent) == ["DSCF0001.RAF", "DSCF0001.JPG"])
+        #expect(files.allSatisfy { $0.url.path(percentEncoded: false).hasPrefix(archive.ssd.folderKey) })
+        #expect(try archive.catalog(stacked: false).items.count == 2)
+    }
+
+    /// Unplugged isn't gone: what's on a drive that isn't there stays, and shows from the
+    /// copies that are.
+    @Test func anUnpluggedDriveKeepsItsPhotos() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        try archive.copy("2024/05/03/DSCF0001.JPG", from: archive.ssd, to: archive.nas)
+        try Fixture.jpeg(at: archive.nas.appending(path: "2015/01/01/IMG_0001.JPG"), taken: "2015:01:01 12:00:00")
+        await archive.scan()
+
+        let unplugged = archive.scratch.path("nas-unplugged")
+        try FileManager.default.moveItem(at: archive.scratch.path("nas"), to: unplugged)
+        let report = await archive.scan()
+
+        #expect(report.offline == [archive.nas.folderKey])
+        let items = try archive.catalog().items
+        #expect(items.map(\.name) == ["DSCF0001", "IMG_0001"])
+        let files = items[0].files(online: [archive.ssd.folderKey])
+        #expect(files[0].url.path(percentEncoded: false).hasPrefix(archive.ssd.folderKey))
+    }
+
+    @Test func findsWhatWasAddedAndForgetsWhatWentAway() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/04/DSCF0002.JPG"), taken: "2024:05:04 09:00:00", shade: 0.2)
+        await archive.scan()
+
+        try FileManager.default.removeItem(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        try FileManager.default.removeItem(at: archive.ssd.appending(path: "2024/05/04"))
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2026/10/01/DSCF0003.JPG"), taken: "2026:10:01 09:00:00", shade: 0.3)
+        let report = await archive.scan()
+
+        let names = try archive.catalog().items.map(\.name)
+        #expect(names == ["DSCF0003"])
+        #expect(report.filesRemoved == 1)
+        // Until they're pruned, what the files that went away held is still known.
+        let before = try archive.index.counts()
+        #expect(before.contents == 3)
+        try archive.index.prune(keeping: archive.roots.map(\.path))
+        let after = try archive.index.counts()
+        #expect(after.contents == 1)
+    }
+
+    /// A folder with the date it was read with is taken as recorded: going through the NAS
+    /// again asks once per folder instead of listing every file.
+    @Test func anUnchangedFolderIsNotReadAgain() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        try Fixture.jpeg(at: archive.nas.appending(path: "2015/01/01/IMG_0001.JPG"), taken: "2015:01:01 12:00:00")
+        await archive.scan()
+
+        let again = await archive.scan()
+        #expect(again.folders > 0)
+        #expect(again.foldersRead == 0)
+        #expect(again.filesRead == 0)
+
+        let everything = await archive.scan(everything: true)
+        #expect(everything.foldersRead == everything.folders)
+        // Listed, but no file that's as it was is read again.
+        #expect(everything.filesRead == 0)
+        #expect(try archive.catalog().items.count == 2)
+    }
+
+    @Test func removingALocationForgetsWhatWasFoundThere() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.nas.appending(path: "2015/01/01/IMG_0001.JPG"))
+        await archive.scan()
+
+        try archive.index.prune(keeping: [archive.ssd.folderKey])
+
+        let counts = try archive.index.counts()
+        #expect(counts.files == 0)
+        #expect(counts.contents == 0)
+        #expect(try archive.index.catalogRows(under: [archive.nas.folderKey]).isEmpty)
+    }
+
+    @Test func rootsInsideAnotherAreGoneThroughAsPartOfIt() {
+        let roots = ["/Volumes/SSD/pictures", "/Volumes/SSD/pictures/film", "/Volumes/SSD/pictures2", "/Volumes/SSD/pictures"]
+            .map { URL(filePath: $0, directoryHint: .isDirectory) }
+
+        #expect(LibraryScanner.outermost(roots).map(\.folderKey) == ["/Volumes/SSD/pictures", "/Volumes/SSD/pictures2"])
+    }
+
+    // MARK: Narrowing
+
+    @Test func facetsNarrowEachOtherButNotThemselves() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"), taken: "2024:05:03 10:00:00", model: "X-T4", shade: 0.1)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/06/01/DSCF0002.JPG"), taken: "2024:06:01 10:00:00", model: "X100S", shade: 0.2)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2026/01/01/DSCF0003.JPG"), taken: "2026:01:01 10:00:00", model: "X-T4", shade: 0.3)
+        await archive.scan()
+        let catalog = try archive.catalog()
+
+        let fuji = catalog.apply(LibraryFilter(selected: [.camera: ["X-T4"]]))
+        #expect(fuji.items.map(\.name) == ["DSCF0003", "DSCF0001"])
+        #expect(counts(fuji, .year) == ["2026": 1, "2024": 1])
+        // The camera chosen doesn't narrow the cameras: another can be added.
+        #expect(counts(fuji, .camera) == ["X-T4": 2, "X100S": 1])
+
+        let both = catalog.apply(LibraryFilter(selected: [.camera: ["X-T4"], .year: ["2024"]]))
+        #expect(both.items.map(\.name) == ["DSCF0001"])
+        #expect(counts(both, .camera) == ["X-T4": 1, "X100S": 1])
+        #expect(counts(both, .year) == ["2026": 1, "2024": 1])
+
+        let either = catalog.apply(LibraryFilter(selected: [.camera: ["X-T4", "X100S"], .year: ["2024"]]))
+        #expect(either.items.map(\.name) == ["DSCF0002", "DSCF0001"])
+    }
+
+    @Test func aChosenValueStaysWhenNothingHasIt() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        await archive.scan()
+
+        let result = try archive.catalog().apply(LibraryFilter(selected: [.camera: ["X-T4"]], text: "nothing"))
+
+        #expect(result.items.isEmpty)
+        #expect(counts(result, .camera) == ["X-T4": 0])
+    }
+
+    @Test func wordsFindNamesFoldersAndCameras() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "film/2026/Roll8264 G200 2343/01.jpg"), model: "PF2700", shade: 0.1)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2026/09/25/DSCF0001.JPG"), shade: 0.2)
+        await archive.scan()
+        let catalog = try archive.catalog()
+
+        #expect(catalog.apply(LibraryFilter(text: "roll8264")).items.map(\.name) == ["01"])
+        #expect(catalog.apply(LibraryFilter(text: "x-t4 dscf")).items.map(\.name) == ["DSCF0001"])
+        #expect(catalog.apply(LibraryFilter(text: "pf2700 x-t4")).items.isEmpty)
+    }
+
+    @Test func daysAreNewestFirstAndEachDayInTheOrderItWasTaken() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/A.JPG"), taken: "2024:05:03 09:00:00", shade: 0.1)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/B.JPG"), taken: "2024:05:03 18:00:00", shade: 0.2)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/04/C.JPG"), taken: "2024:05:04 08:00:00", shade: 0.3)
+        await archive.scan()
+
+        let days = try archive.catalog().apply(LibraryFilter()).days
+
+        #expect(days.map(\.day.description) == ["2024-05-04", "2024-05-03"])
+        #expect(days.map { $0.items.map(\.name) } == [["C"], ["A", "B"]])
+    }
+
+    private func counts(_ result: LibraryCatalog.Result, _ facet: LibraryFacet) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: (result.facets[facet] ?? []).map { ($0.value, $0.count) })
+    }
+}

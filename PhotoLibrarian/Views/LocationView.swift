@@ -359,7 +359,7 @@ private struct SectionPictures: View {
 
 /// Pictures fade in, rising into place, as they're scrolled into view; with Reduce Motion
 /// they only fade.
-private struct ScrollingIntoView: ViewModifier {
+struct ScrollingIntoView: ViewModifier {
     let reduceMotion: Bool
 
     func body(content: Content) -> some View {
@@ -547,6 +547,10 @@ struct FolderItemTile: View {
     var exports: [String] = []
     /// Its shape, width over height, once its thumbnail's here.
     var onAspect: (Double) -> Void = { _ in }
+    /// A line under its name when it's hovered: where its copies are, in the library.
+    var caption: String?
+    /// Every copy's on a drive that isn't connected: shown from the cache, faded.
+    var isDimmed = false
     let onPreview: () -> Void
 
     @State private var thumbnail: Thumbnail?
@@ -576,7 +580,8 @@ struct FolderItemTile: View {
             }
             if let loaded, loaded.height > 0 { onAspect(Double(loaded.width) / Double(loaded.height)) }
         }
-        .help(item.files.map(\.name).joined(separator: " + "))
+        .opacity(isDimmed ? 0.5 : 1)
+        .help([item.files.map(\.name).joined(separator: " + "), caption].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.name), \(item.formatLabel)")
         .accessibilityAddTraits(.isButton)

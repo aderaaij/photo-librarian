@@ -6,7 +6,7 @@ import PhotoLibrarianCore
 public struct Photolib: ParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "photolib",
-        abstract: "Photo Librarian from the command line: import, back up, browse and look after iCloud Photos.",
+        abstract: "Photo Librarian from the command line: import, back up, browse, find and look after iCloud Photos.",
         discussion: """
             photolib asks the running Photo Librarian app to do things, and the app does them \
             exactly as its window would: the same verified copies, the same backups, the same \
@@ -30,7 +30,7 @@ public struct Photolib: ParsableCommand {
             Status.self, Open.self,
             Sources.self, Plan.self, Import.self, Eject.self, Close.self,
             History.self, Backups.self, Mirrors.self,
-            Locations.self, Ls.self, Thumbnail.self,
+            Library.self, Locations.self, Ls.self, Thumbnail.self,
             Photos.self,
             Settings.self, Jobs.self, Reference.self,
         ]
@@ -82,9 +82,10 @@ struct Status: ParsableCommand {
 
 struct Open: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Show a place in the app's window: photos, backup, history, settings, a folder, a file or a photo.",
+        abstract: "Show a place in the app's window: library, photos, backup, history, settings, a folder, a file or a photo.",
         discussion: """
-            `photolib open photos` also asks for access to the Photos library, the first time.
+            `photolib open library` shows All Photos. `photolib open photos` also asks for access to
+            the Photos library, the first time.
             A folder's path shows it: a card or folder open for import, or a folder in a location.
             A file's path shows the folder it's in, with the file picked out — the original of an
             iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
@@ -92,7 +93,7 @@ struct Open: ParsableCommand {
             """
     )
 
-    @Argument(help: ArgumentHelp("photos, backup, history, settings, a folder's or file's path, or an asset id.", valueName: "place"))
+    @Argument(help: ArgumentHelp("library, photos, backup, history, settings, a folder's or file's path, or an asset id.", valueName: "place"))
     var place: String?
 
     @OptionGroup var options: GlobalOptions

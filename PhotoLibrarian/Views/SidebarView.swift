@@ -57,6 +57,9 @@ struct SidebarView: View {
                 .help("Add a folder to explore. It's only listed here; nothing in it changes.")
             }
             Section("Library") {
+                Label("All Photos", systemImage: "photo.on.rectangle.angled")
+                    .tag(SidebarItem.library)
+                    .help("Every photo in every location, once however many drives hold a copy")
                 Label("iCloud Photos", systemImage: "icloud")
                     .tag(SidebarItem.photos)
                 BackupSidebarRow(model: app.backup)
