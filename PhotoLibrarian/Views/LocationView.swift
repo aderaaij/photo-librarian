@@ -547,8 +547,12 @@ struct FolderItemTile: View {
     var exports: [String] = []
     /// Its shape, width over height, once its thumbnail's here.
     var onAspect: (Double) -> Void = { _ in }
-    /// A line under its name when it's hovered: where its copies are, in the library.
+    /// More about it in its tooltip: in the library, which copy it's shown by and where
+    /// the others are.
     var caption: String?
+    /// The drive the file it's shown by is on, `Extreme SSD`, after its name on the hover
+    /// label: in the library, where one photo can be on several.
+    var source: String?
     /// Every copy's on a drive that isn't connected: shown from the cache, faded.
     var isDimmed = false
     let onPreview: () -> Void
@@ -583,7 +587,7 @@ struct FolderItemTile: View {
         .opacity(isDimmed ? 0.5 : 1)
         .help([item.files.map(\.name).joined(separator: " + "), caption].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.name), \(item.formatLabel)")
+        .accessibilityLabel([item.name, item.formatLabel, source].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Quick Look", onPreview)
     }
@@ -631,7 +635,7 @@ struct FolderItemTile: View {
                 if isHovering {
                     HStack(spacing: 4) {
                         QuickLookButton(action: onPreview)
-                        Text("\(item.name) · \(item.formatLabel)")
+                        Text([item.name, item.formatLabel, source].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption2.weight(.semibold))
                             .lineLimit(1)
                             .padding(.horizontal, 6)

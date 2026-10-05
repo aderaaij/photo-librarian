@@ -202,11 +202,13 @@ private struct LibrarySectionPictures: View {
 
     private func tile(_ tile: FolderItem, at index: Int, family: ExportFamily) -> some View {
         let item = section.items[index]
+        let whereabouts = model.whereabouts(of: item, shown: tile)
         return FolderItemTile(
             item: tile,
             exports: tile.files.flatMap { family.exports(ofFile: $0.url) },
             onAspect: { [layout = section.layout] in model.learnAspect($0, of: tile, at: index, in: layout) },
-            caption: model.whereabouts(of: item),
+            caption: whereabouts.detail,
+            source: whereabouts.drive,
             isDimmed: section.offline.contains(item.id)
         ) {
             model.previewURL = tile.previewFile.url

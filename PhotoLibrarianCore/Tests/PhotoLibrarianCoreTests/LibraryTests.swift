@@ -121,6 +121,24 @@ struct LibraryTests {
         #expect(items.map(\.name) == ["DSCF0001", "IMG_0001"])
         let files = items[0].files(online: [archive.ssd.folderKey])
         #expect(files[0].url.path(percentEncoded: false).hasPrefix(archive.ssd.folderKey))
+        #expect(items[0].root(of: files[0]) == archive.ssd.folderKey)
+        // With nothing connected, the NAS's photo is shown by the copy whose thumbnail may be cached.
+        let away = items[1].files(online: [archive.ssd.folderKey])
+        #expect(items[1].root(of: away[0]) == archive.nas.folderKey)
+    }
+
+    /// The import folder's copy is shown while its drive is there, and the backup's when it isn't.
+    @Test func showsTheImportFoldersCopyFirstThenTheBackups() async throws {
+        let archive = try Archive()
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"))
+        try archive.copy("2024/05/03/DSCF0001.JPG", from: archive.ssd, to: archive.nas)
+        await archive.scan()
+        let item = try #require(try archive.catalog().items.first)
+
+        let both = item.files(online: [archive.ssd.folderKey, archive.nas.folderKey])
+        #expect(item.root(of: both[0]) == archive.ssd.folderKey)
+        let nasOnly = item.files(online: [archive.nas.folderKey])
+        #expect(item.root(of: nasOnly[0]) == archive.nas.folderKey)
     }
 
     @Test func findsWhatWasAddedAndForgetsWhatWentAway() async throws {

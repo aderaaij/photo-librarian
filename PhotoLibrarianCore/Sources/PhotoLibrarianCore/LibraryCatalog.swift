@@ -74,6 +74,12 @@ public struct LibraryItem: Sendable, Hashable, Identifiable {
         }
     }
 
+    /// Which of its roots a file it's shown by is in: the copy `files(online:)` picked.
+    public func root(of file: CardFile) -> String? {
+        let folder = file.url.deletingLastPathComponent().folderKey
+        return roots.filter { Self.isUnder(folder, $0) }.max { $0.count < $1.count }
+    }
+
     /// Every copy's path, a part at a time.
     public var paths: [String] { parts.flatMap { $0.copies.map(\.path) } }
 

@@ -235,10 +235,25 @@ final class LibraryModel {
         return Days(days: days, facets: result.facets, itemCount: result.items.count, previewURLs: previewURLs)
     }
 
-    /// Where an item's copies are, for its tile: `On Extreme SSD and photography`.
-    func whereabouts(of item: LibraryItem) -> String {
-        let names = item.roots.compactMap { root in roots.first { $0.path == root }?.name }
-        return "In " + names.formatted(.list(type: .and))
+    /// Which copy a tile shows and where else the photo is, for its hover text. `drive` is
+    /// the shown copy's drive, `Extreme SSD`, for the label on the tile; `detail` names the
+    /// locations, a line each:
+    ///
+    ///     Showing: pictures on Extreme SSD
+    ///     Also in: lightroom on photography
+    func whereabouts(of item: LibraryItem, shown tile: FolderItem) -> (drive: String?, detail: String) {
+        let shown = tile.files.first.flatMap(item.root(of:))
+        func name(_ root: String) -> String {
+            let name = roots.first { $0.path == root }?.name ?? root
+            return online.contains(root) ? name : "\(name) (not connected)"
+        }
+        let others = item.roots.filter { $0 != shown }
+        var lines: [String] = []
+        if let shown {
+            lines.append(others.isEmpty ? "Showing its only copy: \(name(shown))" : "Showing: \(name(shown))")
+        }
+        if !others.isEmpty { lines.append("Also in: \(others.map(name).joined(separator: ", "))") }
+        return (shown.map { URL(filePath: $0).driveName }, lines.joined(separator: "\n"))
     }
 
     // MARK: Narrowing
