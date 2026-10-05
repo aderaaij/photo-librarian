@@ -337,6 +337,12 @@ extension CommandServer {
             }
         ),
         Setting(
+            key: "lightroom-catalog", defaultsKey: ImportSettings.Key.lightroomCatalog, type: "path", choices: nil,
+            description: "A Lightroom Classic catalog (.lrcat) whose keywords, flags, ratings, labels and collections All Photos narrows by. Read from a copy while Lightroom is closed, never changed. Empty: none.",
+            get: { .string($0.settings.lightroomCatalogPath) },
+            set: { server, value in try await server.setLightroomCatalog(value) }
+        ),
+        Setting(
             key: "locations", defaultsKey: nil, type: "paths", choices: nil,
             description: "Folders added to Locations. `photolib locations add|remove` changes them.",
             get: { .array($0.settings.locationPaths.map(JSONValue.string)) }, set: nil
@@ -347,6 +353,26 @@ extension CommandServer {
             get: { .string($0.settings.libraryPath) }, set: nil
         ),
     ]
+
+    /// A catalog that's there now, or none.
+    func setLightroomCatalog(_ value: String) async throws {
+        guard !value.isEmpty else {
+            settings.lightroomCatalogPath = ""
+            return
+        }
+        let expanded = (value as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else {
+            throw CommandError(.invalidArgument, "“\(value)” isn't an absolute path.")
+        }
+        let url = URL(filePath: expanded, directoryHint: .notDirectory).standardizedFileURL
+        guard url.pathExtension.lowercased() == "lrcat" else {
+            throw CommandError(.invalidArgument, "\(url.lastPathComponent) isn't a Lightroom catalog: those end in .lrcat.")
+        }
+        guard await Self.isFile(url) else {
+            throw CommandError(.unavailable, "\(url.path(percentEncoded: false)) isn't there: is its drive connected?")
+        }
+        settings.lightroomCatalogPath = url.path(percentEncoded: false)
+    }
 
     func settingsGet(_ params: SettingParams) throws -> [SettingInfo] {
         let table = try params.key.map { [try Self.setting($0)] } ?? Self.settingsTable
@@ -373,6 +399,8 @@ extension CommandServer {
             app.photos.importSettingsChanged()
         case "notify-backup-problems":
             if settings.notifyBackupProblems { app.backup.prepareNotifications() }
+        case "lightroom-catalog":
+            app.library.lightroomChanged()
         default:
             break
         }

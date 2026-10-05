@@ -103,6 +103,26 @@ public struct IndexedRoot: Codable, Sendable, Hashable, FetchableRecord, Persist
     public var scannedAt: Date
 }
 
+/// The Lightroom catalog whose photos are in the index (`LightroomPhoto`): which file, as
+/// it was when it was read.
+public struct LightroomCatalogRecord: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "lightroomCatalog"
+
+    public var path: String
+    public var size: Int64
+    public var modified: Double
+    public var readAt: Date
+    public var photos: Int
+
+    public init(path: String, size: Int64, modified: Double, readAt: Date = .now, photos: Int) {
+        self.path = path
+        self.size = size
+        self.modified = modified
+        self.readAt = readAt
+        self.photos = photos
+    }
+}
+
 /// A file and what's in it: one row of what the library shows.
 public struct CatalogRow: Sendable, Hashable, FetchableRecord {
     public var file: IndexedFile
@@ -215,6 +235,27 @@ public final class LibraryIndex: Sendable {
                 t.column("scannedAt", .datetime).notNull()
             }
         }
+        migrator.registerMigration("v2 Lightroom") { db in
+            // What a Lightroom catalog holds about each photo, by where Lightroom has it.
+            try db.create(table: "lightroomPhoto") { t in
+                t.primaryKey("path", .text)
+                t.column("name", .text).notNull()
+                t.column("capture", .text)
+                t.column("rating", .integer)
+                t.column("pick", .integer).notNull()
+                t.column("label", .text)
+                t.column("keywords", .text).notNull()
+                t.column("collections", .text).notNull()
+                t.column("caption", .text)
+            }
+            try db.create(table: "lightroomCatalog") { t in
+                t.primaryKey("path", .text)
+                t.column("size", .integer).notNull()
+                t.column("modified", .double).notNull()
+                t.column("readAt", .datetime).notNull()
+                t.column("photos", .integer).notNull()
+            }
+        }
         return migrator
     }
 
@@ -302,6 +343,35 @@ public final class LibraryIndex: Sendable {
 
     public func roots() throws -> [IndexedRoot] {
         try db.read { db in try IndexedRoot.fetchAll(db) }
+    }
+
+    // MARK: Lightroom
+
+    /// The catalog last read, if one was.
+    public func lightroomCatalog() throws -> LightroomCatalogRecord? {
+        try db.read { db in try LightroomCatalogRecord.fetchOne(db) }
+    }
+
+    public func lightroomPhotos() throws -> [LightroomPhoto] {
+        try db.read { db in try LightroomPhoto.fetchAll(db) }
+    }
+
+    /// What a catalog holds now, in place of whatever was read before.
+    public func replaceLightroom(_ catalog: LightroomCatalogRecord, photos: [LightroomPhoto]) throws {
+        try db.write { db in
+            try LightroomPhoto.deleteAll(db)
+            try LightroomCatalogRecord.deleteAll(db)
+            for photo in photos { try photo.insert(db) }
+            try catalog.insert(db)
+        }
+    }
+
+    /// Lightroom's no longer used: what was read of it goes.
+    public func forgetLightroom() throws {
+        try db.write { db in
+            try LightroomPhoto.deleteAll(db)
+            try LightroomCatalogRecord.deleteAll(db)
+        }
     }
 
     public struct Counts: Sendable, Hashable {

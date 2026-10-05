@@ -214,6 +214,7 @@ struct Settings: ParsableCommand {
               back-up-after-import          Run the mirrors after an import.
               notify-backup-problems        Notify when a backup fails or goes stale.
               open-at-login                 Start in the menu bar at login.
+              lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
               locations, library-path       Read-only here.
 
             Template tokens: \(FolderTemplate.tokens).

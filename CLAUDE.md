@@ -425,9 +425,40 @@ the same timeline.
   since that's what the window's for (`AppModel.fallbackSelection`). Closing the last card
   comes back to it, and with no location yet the window shows the setup. The sidebar runs
   Import, Library, Locations.
-- Not yet: Lightroom's keywords, picks and ratings (from a copy of the catalog taken while
-  Lightroom has it closed, never the live file), iCloud Photos assets that aren't imported,
-  and a map.
+- Not yet: iCloud Photos assets that aren't imported, smart collections, and a map.
+
+### Lightroom Classic, if there is one
+
+The app needs no Lightroom. With a catalog set (`lightroomCatalogPath`: Settings › General ›
+Lightroom Classic, or `photolib settings set lightroom-catalog …`; empty is none), All Photos
+narrows by what's in it too — keywords, collections, flag, stars, colour label — and finds
+captions (`LightroomCatalog`, `LightroomPhoto`, `LibraryModel.syncLightroom`).
+
+- **Only ever a copy, taken while Lightroom has let go of the catalog**: Lightroom isn't
+  running, and the lock file and write-ahead log are empty (`Mirror.lightroomInUse`, the
+  catalog mirror's own test). The copy is checked against the catalog's size and date before
+  it's read, and removed after. It's opened read-write — SQLite opens a WAL database only
+  where it may make the `-shm` beside it — which is why it's never the catalog itself.
+  Nothing is ever written to the catalog or to a photo.
+- Read again only when the catalog's size or date changed since (`lightroomCatalog` in the
+  index): after each scan, the moment Lightroom quits, when the setting changes, and when All
+  Photos is first shown. The real catalog — 44k photos, 580 MB — reads in about a second. **A
+  development build reads one only when launched with `-lightroomCatalogPath <file>`.**
+- What's kept (`lightroomPhoto`, by Lightroom's path): each master photo's flag, stars and
+  label; its keywords with every keyword above them (`lisbon` brings `portugal`); its
+  regular collections (smart ones are rules in Lightroom's own code: not read); its caption.
+  A virtual copy brings its keywords and collections to its master.
+- **Matching** (`LightroomMatch`): each of an item's files by any copy's path, exactly and
+  then ignoring case, else by base name and capture time — Lightroom has phone photos in
+  `~/Pictures`, the library their NAS copies. What's found for a RAW and its JPEG is put
+  together (`LightroomPhoto.merged`): with "Treat JPEG files next to raw files as separate
+  photos", as in the user's catalog, the flag and stars are often on the JPEG.
+- An item Lightroom doesn't have has no value in its facets, so choosing one leaves it out:
+  Unflagged means in Lightroom, unflagged. Without a catalog the facets aren't offered, and a
+  choice left in one is dropped.
+- The filter bar's columns are chosen from each column's header, as in Lightroom's Library
+  Filter (`libraryFilterColumns`); with a catalog the default is Date, Keyword, Camera, Lens,
+  Flag.
 
 ## The command line (`photolib`)
 
@@ -574,6 +605,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
   writes it as `NN-sheet.png`). `-debugImportFilter notImported` opens on what isn't
   imported yet. Reading from Photos only reads, but the copies in scratch are the user's
   photos: delete them when done.
+- `-lightroomCatalogPath <file>` gives a test instance a Lightroom catalog; give it a copy
+  whose `AgLibraryRootFolder.absolutePath`s are rewritten to the scratch roots, never the
+  real one.
 - `-debugShowLibrary YES` opens on All Photos; `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'`
   narrows it as if the values had been clicked (`LibraryFacet` names, `text` for the
   search field). Give it `-indexPath <scratch file>` to keep the index between launches.
@@ -630,8 +664,9 @@ name. Delete scratch copies of real photos when done.
 2. **Find everything.** Started: Locations browses the import folder, its backup and any
    added folder, one folder at a time. All Photos indexes every location — one photo, many
    copies, by content fingerprint — and narrows it by date, camera, lens, file type and
-   location. Next: Lightroom's keywords, picks and ratings as facets; `~/Pictures` and other
-   drives as locations; a full hash where two fingerprints need telling apart. Walking a
+   location — and, with a Lightroom catalog, its keywords, collections, flags, stars and
+   labels. Next: `~/Pictures` and other drives as locations; smart collections; a full hash
+   where two fingerprints need telling apart. Walking a
    share over SMB is orders of magnitude slower than on the server itself, so large scans
    should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view

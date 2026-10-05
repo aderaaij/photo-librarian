@@ -21,7 +21,24 @@ extension CommandServer {
             scanning: library.isScanning,
             progress: library.scanProgress.map(JobProgress.init),
             lastScannedAt: library.lastScanned,
-            lastScan: library.lastReport.map(LibraryScanResult.init)
+            lastScan: library.lastReport.map(LibraryScanResult.init),
+            lightroom: lightroomStatus
+        )
+    }
+
+    private var lightroomStatus: LibraryLightroomStatus? {
+        guard !settings.lightroomCatalogPath.isEmpty else { return nil }
+        let (state, message): (String, String?) = switch library.lightroom {
+        case .off: ("off", "A development build reads a catalog only when given -lightroomCatalogPath.")
+        case .waiting: ("waiting", "Lightroom has it open: it's read when Lightroom quits.")
+        case .reading: ("reading", nil)
+        case .read: ("read", nil)
+        case .failed(let message): ("failed", message)
+        }
+        let record = library.lightroomRecord
+        return LibraryLightroomStatus(
+            catalog: settings.lightroomCatalogPath, state: state, message: message, readAt: record?.readAt,
+            photos: record?.photos, matched: record == nil ? nil : library.catalog?.lightroomItems
         )
     }
 
@@ -62,6 +79,20 @@ extension CommandServer {
         choose(params.lenses, .lens)
         choose(params.types?.map { $0.uppercased() }, .type)
         choose(try params.locations?.map { try Self.absolute($0).folderKey }, .location)
+        let lightroomAsked = [params.keywords, params.collections, params.flags, params.labels].contains { $0?.isEmpty == false }
+            || params.ratings?.isEmpty == false
+        if lightroomAsked, !catalog.hasLightroom {
+            throw CommandError(.unavailable, settings.lightroomCatalogPath.isEmpty
+                ? "No Lightroom catalog is set: `photolib settings set lightroom-catalog <path>`."
+                : "The Lightroom catalog hasn't been read yet. `photolib library` says why.")
+        }
+        choose(params.keywords, .keyword)
+        choose(params.collections, .collection)
+        choose(try params.flags?.map(Self.flagValue), .flag)
+        choose(params.ratings?.map(String.init), .rating)
+        choose(params.labels, .label)
+        // Typed the way it comes to mind: `--keyword Lisbon` finds `lisbon`.
+        if !filter.selected.isEmpty { filter.selected = await Self.matchingCase(filter.selected, in: catalog) }
         let limit = params.limit ?? 100
         return await Self.find(
             catalog, filter, limit: limit, facets: params.facets ?? false, scannedAt: library.lastScanned
@@ -86,6 +117,29 @@ extension CommandServer {
                 : nil,
             scannedAt: scannedAt
         )
+    }
+
+    static func flagValue(_ flag: String) throws -> String {
+        switch flag.lowercased() {
+        case "picked", "pick", "flagged": return "picked"
+        case "rejected", "reject": return "rejected"
+        case "unflagged", "none", "": return ""
+        default: throw CommandError(.invalidArgument, "“\(flag)” isn't a flag: use picked, rejected or unflagged.")
+        }
+    }
+
+    /// Each value as the library spells it, where it has one that differs only in case.
+    @concurrent
+    nonisolated static func matchingCase(
+        _ selected: [LibraryFacet: Set<String>], in catalog: LibraryCatalog
+    ) async -> [LibraryFacet: Set<String>] {
+        let known = catalog.apply(LibraryFilter()).facets
+        return selected.reduce(into: [:]) { result, entry in
+            let spellings = Dictionary(
+                (known[entry.key] ?? []).map { ($0.value.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first }
+            )
+            result[entry.key] = Set(entry.value.map { spellings[$0.lowercased()] ?? $0 })
+        }
     }
 
     private var unavailableIndex: CommandError {
@@ -114,7 +168,8 @@ extension LibraryItemInfo {
             locations: item.roots,
             files: zip(item.parts, item.types).map { part, type in
                 LibraryFileInfo(type: type, paths: part.copies.map(\.path))
-            }
+            },
+            lightroom: item.lightroom.map(LibraryLightroomInfo.init)
         )
     }
 }

@@ -101,9 +101,95 @@ struct GeneralSettings: View {
             } footer: {
                 Text("Photos from iCloud are copied into the import folder, filed by the day each was taken, and backed up like camera imports. A RAW pair — Halide's DNG and HEIC, ProRAW with HEIF — is the RAW to edit and the picture the app rendered from it; unstack a pair to copy its HEIC too. A Live Photo's movie goes next to its photo, with the same name.")
             }
+
+            LightroomSection()
         }
         .formStyle(.grouped)
         .frame(width: 580)
+    }
+}
+
+/// Lightroom Classic's catalog, whose keywords, flags, ratings, labels and collections All
+/// Photos can narrow by. Off unless one's chosen: the app needs no Lightroom.
+struct LightroomSection: View {
+    @Environment(AppModel.self) private var app
+    @State private var choosing = false
+    @State private var suggestion: URL?
+
+    var body: some View {
+        let settings = app.settings
+        let library = app.library
+        Section {
+            LabeledContent("Catalog") {
+                HStack(spacing: 8) {
+                    if settings.lightroomCatalogPath.isEmpty {
+                        Text("Not used")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Label(
+                            ((settings.lightroomCatalogPath as NSString).lastPathComponent as NSString).deletingPathExtension,
+                            systemImage: "camera.aperture"
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(settings.lightroomCatalogPath)
+                    }
+                    Button("Choose…") { choosing = true }
+                    if !settings.lightroomCatalogPath.isEmpty {
+                        Button("Stop Using") { set("") }
+                    }
+                }
+            }
+            if settings.lightroomCatalogPath.isEmpty, let suggestion {
+                LabeledContent {
+                    Button("Use This Catalog") { set(suggestion.path(percentEncoded: false)) }
+                } label: {
+                    Text(suggestion.deletingPathExtension().lastPathComponent)
+                    Text((suggestion.deletingLastPathComponent().path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)
+                }
+            }
+            if !settings.lightroomCatalogPath.isEmpty, let status = status(library) {
+                Text(status)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Lightroom Classic")
+        } footer: {
+            Text("All Photos can narrow by the keywords, flags, ratings, colour labels and collections you've given photos in Lightroom, and find their captions. Photo Librarian reads a copy of the catalog while Lightroom is closed, and never changes it. Without a catalog, everything else works the same.")
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "lrcat") ?? .data]) { result in
+            if case .success(let url) = result { set(url.path(percentEncoded: false)) }
+        }
+        .task(id: settings.lightroomCatalogPath) {
+            guard settings.lightroomCatalogPath.isEmpty else { return }
+            let sources = settings.mirrors.filter { $0.pausedWhileRunning.contains(Mirror.lightroomBundleID) }.map(\.source)
+            suggestion = await LibraryModel.suggestedCatalogs(mirrorSources: sources).first
+        }
+    }
+
+    private func set(_ path: String) {
+        app.settings.lightroomCatalogPath = path
+        app.library.lightroomChanged()
+    }
+
+    private func status(_ library: LibraryModel) -> String? {
+        let read = library.lightroomRecord.map { record in
+            let matched = library.catalog.map { " — \($0.lightroomItems.formatted()) of them in All Photos" } ?? ""
+            return "\(record.photos.formatted()) photos, read \(record.readAt.formatted(.relative(presentation: .named)))\(matched)."
+        }
+        switch library.lightroom {
+        case .off:
+            #if DEBUG
+            return "A development build reads a catalog only when given -lightroomCatalogPath."
+            #else
+            return nil
+            #endif
+        case .waiting: return "Lightroom has it open: it's read when Lightroom quits." + (read.map { " Until then: \($0)" } ?? "")
+        case .reading: return "Reading…"
+        case .read: return read
+        case .failed(let message): return message
+        }
     }
 }
 

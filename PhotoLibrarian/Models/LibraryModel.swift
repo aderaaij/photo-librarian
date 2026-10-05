@@ -1,6 +1,9 @@
-import Foundation
+import AppKit
 import Observation
 import PhotoLibrarianCore
+
+/// The library's, not SwiftUI's: AppKit brings in the one Xcode's library uses.
+typealias LibraryItem = PhotoLibrarianCore.LibraryItem
 
 /// One day's photos in the library's grid.
 struct LibrarySection: Identifiable {
@@ -60,6 +63,22 @@ final class LibraryModel {
     private(set) var roots: [LibraryRoot] = []
     /// The roots whose drive is connected.
     private(set) var online: Set<String> = []
+    /// Where the Lightroom catalog stands, when one's set.
+    private(set) var lightroom: LightroomState = .off
+    /// The catalog as it was when it was last read.
+    private(set) var lightroomRecord: LightroomCatalogRecord?
+
+    enum LightroomState: Equatable, Sendable {
+        /// No catalog is set: All Photos goes by the files alone.
+        case off
+        /// Lightroom has the catalog open. It's read once Lightroom quits; until then what was
+        /// read before is shown.
+        case waiting
+        case reading
+        case read
+        /// It isn't there, or couldn't be read.
+        case failed(String)
+    }
 
     let index: LibraryIndex?
     let indexError: String?
@@ -78,6 +97,8 @@ final class LibraryModel {
     @ObservationIgnored private var aspects: [String: Double] = [:]
     @ObservationIgnored private var learning: [SectionLayout] = []
     @ObservationIgnored private var isLearningAspects = false
+    @ObservationIgnored private var lightroomTask: Task<Void, Never>?
+    @ObservationIgnored private var lightroomObserver: (any NSObjectProtocol)?
 
     init(settings: ImportSettings) {
         self.settings = settings
@@ -93,6 +114,14 @@ final class LibraryModel {
             index = nil
             indexError = error.localizedDescription
             Log.library.error("Couldn't open the library's index: \(error.localizedDescription, privacy: .public)")
+        }
+        // The moment Lightroom quits, its catalog is whole: read what changed.
+        lightroomObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == Mirror.lightroomBundleID else { return }
+            MainActor.assumeIsolated { self?.syncLightroom() }
         }
     }
 
@@ -127,7 +156,10 @@ final class LibraryModel {
     /// The view's on screen: read the catalog, and the drives if they haven't been.
     func shown() {
         isShown = true
-        if catalog == nil { reloadCatalog() }
+        if catalog == nil {
+            reloadCatalog()
+            syncLightroom()
+        }
         if lastScanned == nil, !isScanning { scan() }
     }
 
@@ -145,11 +177,17 @@ final class LibraryModel {
         let previous = catalogRead
         let roots = roots
         let stacked = settings.stackPairs
+        let lightroom = lightroomCatalogURL != nil
         catalogRead = Task {
             await previous?.value
             do {
-                let catalog = try await Self.readCatalog(index, roots: roots, stacked: stacked)
+                let catalog = try await Self.readCatalog(index, roots: roots, stacked: stacked, lightroom: lightroom)
                 self.catalog = catalog
+                // Without a catalog, Lightroom's facets have no columns: a choice in one would
+                // narrow the grid unseen.
+                if !catalog.hasLightroom, filter.selected.keys.contains(where: \.isLightroom) {
+                    filter.selected = filter.selected.filter { !$0.key.isLightroom }
+                }
                 refreshVisible()
             } catch {
                 phase = .failed(error.localizedDescription)
@@ -159,10 +197,13 @@ final class LibraryModel {
     }
 
     @concurrent
-    nonisolated static func readCatalog(_ index: LibraryIndex, roots: [LibraryRoot], stacked: Bool) async throws -> LibraryCatalog {
+    nonisolated static func readCatalog(
+        _ index: LibraryIndex, roots: [LibraryRoot], stacked: Bool, lightroom: Bool
+    ) async throws -> LibraryCatalog {
         let started = ContinuousClock.now
         let rows = try index.catalogRows(under: roots.map(\.path))
-        let catalog = LibraryCatalog(rows: rows, roots: roots, stacked: stacked)
+        let photos = lightroom ? try index.lightroomPhotos() : []
+        let catalog = LibraryCatalog(rows: rows, roots: roots, stacked: stacked, lightroom: photos)
         Log.library.notice("Read the library: \(rows.count) files, \(catalog.items.count) items in \(ContinuousClock.now - started, privacy: .public)")
         return catalog
     }
@@ -254,6 +295,113 @@ final class LibraryModel {
         }
         if !others.isEmpty { lines.append("Also in: \(others.map(name).joined(separator: ", "))") }
         return (shown.map { URL(filePath: $0).driveName }, lines.joined(separator: "\n"))
+    }
+
+    // MARK: Lightroom
+
+    /// The catalog to read, if one's set. A development build reads one only when given
+    /// `-lightroomCatalogPath`: the copy it makes is the catalog's whole size, every launch.
+    var lightroomCatalogURL: URL? {
+        let path = settings.lightroomCatalogPath
+        guard !path.isEmpty else { return nil }
+        #if DEBUG
+        guard settings.isGivenOnCommandLine(ImportSettings.Key.lightroomCatalog) else { return nil }
+        #endif
+        return URL(filePath: path)
+    }
+
+    /// The setting changed: read the new catalog, or forget the old one.
+    func lightroomChanged() {
+        syncLightroom()
+        reloadCatalog()
+    }
+
+    /// Reads the catalog again if it's changed since it was read and Lightroom has let go of
+    /// it; forgets what was read once no catalog is set. A look at the catalog's size and date
+    /// when nothing's changed.
+    func syncLightroom() {
+        guard let index else { return }
+        let previous = lightroomTask
+        lightroomTask = Task {
+            await previous?.value
+            let catalog = lightroomCatalogURL
+            let running = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == Mirror.lightroomBundleID }
+            if catalog != nil, !running, lightroomRecord == nil { lightroom = .reading }
+            let sync = await Self.syncLightroom(index, catalog: catalog, lightroomIsRunning: running) { [weak self] in
+                Task { @MainActor in self?.lightroom = .reading }
+            }
+            lightroom = sync.state
+            lightroomRecord = sync.record
+            if sync.changed { reloadCatalog() }
+        }
+    }
+
+    struct LightroomSync: Sendable {
+        var state: LightroomState
+        var record: LightroomCatalogRecord?
+        /// What the index holds of Lightroom changed: the catalog's to be read again.
+        var changed = false
+    }
+
+    @concurrent
+    nonisolated static func syncLightroom(
+        _ index: LibraryIndex, catalog: URL?, lightroomIsRunning: Bool, reading: @Sendable () -> Void
+    ) async -> LightroomSync {
+        var known = try? index.lightroomCatalog()
+        var forgot = false
+        // No catalog, or another one than was read: what was read isn't what's set.
+        if let record = known, record.path != catalog?.path(percentEncoded: false) {
+            try? index.forgetLightroom()
+            known = nil
+            forgot = true
+        }
+        guard let catalog else { return LightroomSync(state: .off, changed: forgot) }
+        if lightroomIsRunning { return LightroomSync(state: .waiting, record: known, changed: forgot) }
+        switch LightroomCatalog.state(of: catalog) {
+        case .missing:
+            let message = "\(catalog.lastPathComponent) isn't there: is its drive connected?"
+            return LightroomSync(state: .failed(message), record: known, changed: forgot)
+        case .inUse:
+            return LightroomSync(state: .waiting, record: known, changed: forgot)
+        case .closed(let size, let modified):
+            if let known, known.size == size, known.modified == modified {
+                return LightroomSync(state: .read, record: known, changed: forgot)
+            }
+            reading()
+            do {
+                let photos = try await LightroomCatalog.read(catalog)
+                let record = LightroomCatalogRecord(
+                    path: catalog.path(percentEncoded: false), size: size, modified: modified, photos: photos.count
+                )
+                try index.replaceLightroom(record, photos: photos)
+                return LightroomSync(state: .read, record: record, changed: true)
+            } catch LightroomCatalog.ReadError.changedWhileCopied, LightroomCatalog.ReadError.inUse {
+                return LightroomSync(state: .waiting, record: known, changed: forgot)
+            } catch {
+                Log.library.error("Couldn't read \(catalog.path(percentEncoded: false), privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return LightroomSync(state: .failed(error.localizedDescription), record: known, changed: forgot)
+            }
+        }
+    }
+
+    /// Catalogs that might be the one to use: those in `~/Pictures/Lightroom`, where Lightroom
+    /// makes its first, and in the folders mirrors back up while waiting for Lightroom.
+    @concurrent
+    nonisolated static func suggestedCatalogs(mirrorSources: [String]) async -> [URL] {
+        let folders = [URL.picturesDirectory.appending(path: "Lightroom", directoryHint: .isDirectory)]
+            + mirrorSources.map { URL(filePath: $0, directoryHint: .isDirectory) }
+        var found: [(url: URL, modified: Date)] = []
+        for folder in folders {
+            let urls = (try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]
+            )) ?? []
+            for url in urls where url.pathExtension.lowercased() == "lrcat" {
+                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                found.append((url, modified ?? .distantPast))
+            }
+        }
+        var seen = Set<String>()
+        return found.sorted { $0.modified > $1.modified }.map(\.url).filter { seen.insert($0.path(percentEncoded: false)).inserted }
     }
 
     // MARK: Narrowing
@@ -359,7 +507,9 @@ final class LibraryModel {
         guard let index else { throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: indexError ?? "No index."]) }
         await catalogRead?.value
         if let catalog { return catalog }
-        let catalog = try await Self.readCatalog(index, roots: roots, stacked: settings.stackPairs)
+        let catalog = try await Self.readCatalog(
+            index, roots: roots, stacked: settings.stackPairs, lightroom: lightroomCatalogURL != nil
+        )
         if self.catalog == nil {
             self.catalog = catalog
             if isShown { refreshVisible() }
@@ -390,6 +540,7 @@ final class LibraryModel {
         lastReport = report
         if !report.cancelled { lastScanned = .now }
         reloadCatalog()
+        syncLightroom()
     }
 
     @concurrent

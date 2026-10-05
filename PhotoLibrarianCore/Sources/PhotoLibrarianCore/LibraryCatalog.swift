@@ -46,6 +46,8 @@ public struct LibraryItem: Sendable, Hashable, Identifiable {
     public let types: [String]
     /// Width over height as it's shown, when its headers said.
     public let aspect: Double?
+    /// What Lightroom holds about it, when a catalog is read and has it.
+    public let lightroom: LightroomPhoto?
     /// Lower-cased: its names, the folders it's in, its camera and lens.
     let searchText: String
 
@@ -95,6 +97,12 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
     case lens
     case type
     case location
+    // What a Lightroom catalog says, when one is read.
+    case keyword
+    case collection
+    case flag
+    case rating
+    case label
 
     public var title: String {
         switch self {
@@ -103,6 +111,19 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
         case .lens: "Lens"
         case .type: "File Type"
         case .location: "Location"
+        case .keyword: "Keyword"
+        case .collection: "Collection"
+        case .flag: "Flag"
+        case .rating: "Rating"
+        case .label: "Label"
+        }
+    }
+
+    /// Known only from a Lightroom catalog.
+    public var isLightroom: Bool {
+        switch self {
+        case .year, .camera, .lens, .type, .location: false
+        case .keyword, .collection, .flag, .rating, .label: true
         }
     }
 }
@@ -148,10 +169,19 @@ public struct LibraryCatalog: Sendable {
     /// Newest first, by capture time.
     public let items: [LibraryItem]
 
+    /// Whether a Lightroom catalog's been read: its facets mean something.
+    public let hasLightroom: Bool
+    /// How many items Lightroom has something to say about.
+    public let lightroomItems: Int
+
     /// `stacked` makes a RAW and its JPEG one item, as Locations does unless pairs are
     /// unstacked; they pair when they share a folder and a base name in any copy.
-    public init(rows: [CatalogRow], roots: [LibraryRoot], stacked: Bool = true) {
+    /// `lightroom` is what a catalog holds (`LightroomCatalog`), found for each item by the
+    /// path of any of its copies, or else by its name and when it was taken.
+    public init(rows: [CatalogRow], roots: [LibraryRoot], stacked: Bool = true, lightroom: [LightroomPhoto] = []) {
         self.roots = roots
+        hasLightroom = !lightroom.isEmpty
+        let lightroom = LightroomMatch(lightroom)
         let rootPaths = roots.map(\.path)
         let order = Dictionary(rootPaths.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -196,15 +226,17 @@ public struct LibraryCatalog: Sendable {
                 a.kind != b.kind ? a.kind < b.kind : a.copies[0].name < b.copies[0].name
             }
             guard let first = parts.first else { continue }
-            items.append(Self.item(parts, first: first, roots: rootPaths, root: root))
+            items.append(Self.item(parts, first: first, roots: rootPaths, root: root, lightroom: lightroom.photo(for: parts)))
         }
         self.items = items.sorted { a, b in
             a.capture != b.capture ? a.capture > b.capture : a.name > b.name
         }
+        lightroomItems = hasLightroom ? items.count { $0.lightroom != nil } : 0
     }
 
     private static func item(
-        _ parts: [LibraryItem.Part], first: LibraryItem.Part, roots: [String], root: (String) -> String?
+        _ parts: [LibraryItem.Part], first: LibraryItem.Part, roots: [String], root: (String) -> String?,
+        lightroom: LightroomPhoto?
     ) -> LibraryItem {
         // Dated and described by the picture a camera showed, as an import is.
         let preview = parts.first { $0.kind == .image } ?? first
@@ -215,7 +247,9 @@ public struct LibraryCatalog: Sendable {
         } })
         let camera = preview.content.cameraModel ?? parts.lazy.compactMap(\.content.cameraModel).first
         let lens = preview.content.lensModel ?? parts.lazy.compactMap(\.content.lensModel).first
-        let search = ([camera, lens].compactMap { $0 } + Array(names) + Array(folders)).joined(separator: "\n")
+        var words = [camera, lens, lightroom?.caption].compactMap { $0 } + Array(names) + Array(folders)
+        words += (lightroom?.keywords ?? []) + (lightroom?.collections ?? [])
+        let search = words.joined(separator: "\n")
         let aspect = preview.content.width.flatMap { width in
             preview.content.height.flatMap { $0 > 0 && width > 0 ? Double(width) / Double($0) : nil }
         }
@@ -229,6 +263,7 @@ public struct LibraryCatalog: Sendable {
             lens: lens,
             types: parts.map { typeLabel($0.copies[0].name) },
             aspect: aspect,
+            lightroom: lightroom,
             searchText: search.lowercased()
         )
     }
@@ -301,13 +336,23 @@ public struct LibraryCatalog: Sendable {
         return Result(items: matching, facets: result)
     }
 
+    /// An item Lightroom doesn't have has no value in its facets: choosing any leaves it out.
     static func values(of facet: LibraryFacet, for item: LibraryItem) -> [String] {
         switch facet {
-        case .year: [String(format: "%04d", item.capture.year)]
-        case .camera: [item.camera ?? ""]
-        case .lens: [item.lens ?? ""]
-        case .type: Array(Set(item.types))
-        case .location: item.roots
+        case .year: return [String(format: "%04d", item.capture.year)]
+        case .camera: return [item.camera ?? ""]
+        case .lens: return [item.lens ?? ""]
+        case .type: return Array(Set(item.types))
+        case .location: return item.roots
+        case .keyword:
+            guard let lightroom = item.lightroom else { return [] }
+            return lightroom.keywords.isEmpty ? [""] : lightroom.keywords
+        case .collection: return item.lightroom?.collections ?? []
+        case .flag:
+            guard let lightroom = item.lightroom else { return [] }
+            return [lightroom.pick > 0 ? "picked" : lightroom.pick < 0 ? "rejected" : ""]
+        case .rating: return item.lightroom.map { [String($0.rating ?? 0)] } ?? []
+        case .label: return item.lightroom.map { [$0.label ?? ""] } ?? []
         }
     }
 
@@ -316,6 +361,10 @@ public struct LibraryCatalog: Sendable {
         case .camera where value.isEmpty: "Unknown Camera"
         case .lens where value.isEmpty: "Unknown Lens"
         case .location: roots.first { $0.path == value }?.name ?? value
+        case .keyword where value.isEmpty: "No Keywords"
+        case .flag: value == "picked" ? "Picked" : value == "rejected" ? "Rejected" : "Unflagged"
+        case .rating: Int(value).map { $0 > 0 ? String(repeating: "★", count: min($0, 5)) : "Unrated" } ?? value
+        case .label where value.isEmpty: "No Label"
         default: value
         }
     }
@@ -327,7 +376,12 @@ public struct LibraryCatalog: Sendable {
         case .location:
             let order = roots.map(\.path)
             return values.sorted { (order.firstIndex(of: $0.value) ?? .max) < (order.firstIndex(of: $1.value) ?? .max) }
-        case .camera, .lens, .type:
+        case .rating:
+            return values.sorted { (Int($0.value) ?? 0) > (Int($1.value) ?? 0) }
+        case .flag:
+            let order = ["picked", "", "rejected"]
+            return values.sorted { (order.firstIndex(of: $0.value) ?? .max) < (order.firstIndex(of: $1.value) ?? .max) }
+        case .camera, .lens, .type, .keyword, .collection, .label:
             // Unknown last; otherwise the most used first.
             return values.sorted { a, b in
                 if a.value.isEmpty != b.value.isEmpty { return b.value.isEmpty }
@@ -352,6 +406,54 @@ extension LibraryCatalog.Result {
             }
         }
         return days.map { ($0.day, $0.items.reversed()) }
+    }
+}
+
+/// Finds what a Lightroom catalog holds about an item: each of its files by the path of any
+/// of its copies, and failing that by its base name and when it was taken, for a copy
+/// Lightroom knows at another path (a phone photo Lightroom has in `~/Pictures`, which the
+/// backup has under its own folder).
+///
+/// Lightroom keeps a RAW and its JPEG as one photo, or — with "Treat JPEG files next to raw
+/// files as separate photos" — as two, and then a flag or stars can be on either. Both are
+/// one item here, so what's found for each file is put together (`LightroomPhoto.merged`).
+private struct LightroomMatch {
+    private var byPath: [String: LightroomPhoto] = [:]
+    private var byLowercasedPath: [String: LightroomPhoto] = [:]
+    private var byNameAndTime: [String: LightroomPhoto] = [:]
+
+    init(_ photos: [LightroomPhoto]) {
+        for photo in photos {
+            byPath[photo.path] = byPath[photo.path] ?? photo
+            byLowercasedPath[photo.path.lowercased()] = byLowercasedPath[photo.path.lowercased()] ?? photo
+            if let capture = photo.capture {
+                let key = Self.key((photo.name as NSString).deletingPathExtension, capture)
+                byNameAndTime[key] = byNameAndTime[key] ?? photo
+            }
+        }
+    }
+
+    func photo(for parts: [LibraryItem.Part]) -> LightroomPhoto? {
+        guard !byPath.isEmpty else { return nil }
+        var found: [LightroomPhoto] = []
+        for part in parts {
+            if let photo = part.copies.lazy.compactMap({ byPath[$0.path] }).first
+                ?? part.copies.lazy.compactMap({ byLowercasedPath[$0.path.lowercased()] }).first {
+                found.append(photo)
+            }
+        }
+        if found.isEmpty {
+            for part in parts {
+                let key = Self.key((part.copies[0].name as NSString).deletingPathExtension, part.content.capture)
+                if let photo = byNameAndTime[key] { found.append(photo) }
+            }
+        }
+        var seen = Set<String>()
+        return LightroomPhoto.merged(found.filter { seen.insert($0.path).inserted })
+    }
+
+    private static func key(_ base: String, _ capture: String) -> String {
+        base.lowercased() + "|" + capture
     }
 }
 

@@ -1017,7 +1017,17 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     public var types: [String]?
     /// Locations' paths: a photo with a copy in any of them.
     public var locations: [String]?
-    /// Words found in its names, its folders, its camera and its lens.
+    /// From the Lightroom catalog, when one's set. A keyword brings the keywords beneath it.
+    public var keywords: [String]?
+    public var collections: [String]?
+    /// `picked`, `rejected` or `unflagged`.
+    public var flags: [String]?
+    /// 1 to 5 stars; 0 is none.
+    public var ratings: [Int]?
+    /// `Red`, `Yellow`, `Green`, `Blue`, `Purple`; an empty string is none.
+    public var labels: [String]?
+    /// Words found in its names, its folders, its camera and its lens — and in Lightroom's
+    /// keywords, collections and caption.
     public var text: String?
     /// Items to list at most; 0 lists all. 100 when nil.
     public var limit: Int?
@@ -1026,13 +1036,19 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
 
     public init(
         years: [String]? = nil, cameras: [String]? = nil, lenses: [String]? = nil, types: [String]? = nil,
-        locations: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil
+        locations: [String]? = nil, keywords: [String]? = nil, collections: [String]? = nil, flags: [String]? = nil,
+        ratings: [Int]? = nil, labels: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil
     ) {
         self.years = years
         self.cameras = cameras
         self.lenses = lenses
         self.types = types
         self.locations = locations
+        self.keywords = keywords
+        self.collections = collections
+        self.flags = flags
+        self.ratings = ratings
+        self.labels = labels
         self.text = text
         self.limit = limit
         self.facets = facets
@@ -1078,11 +1094,14 @@ public struct LibraryItemInfo: Codable, Sendable, Hashable {
     /// The locations holding a copy, by path, the import folder's first.
     public var locations: [String]
     public var files: [LibraryFileInfo]
+    /// What the Lightroom catalog says, when one's read and has it.
+    public var lightroom: LibraryLightroomInfo?
 
     public init(
         id: String, name: String, taken: String, takenFrom: String, camera: String?, lens: String?,
         focalLength: Double?, fNumber: Double?, exposureTime: Double?, iso: Int?, width: Int?, height: Int?,
-        latitude: Double?, longitude: Double?, locations: [String], files: [LibraryFileInfo]
+        latitude: Double?, longitude: Double?, locations: [String], files: [LibraryFileInfo],
+        lightroom: LibraryLightroomInfo? = nil
     ) {
         self.id = id
         self.name = name
@@ -1100,6 +1119,32 @@ public struct LibraryItemInfo: Codable, Sendable, Hashable {
         self.longitude = longitude
         self.locations = locations
         self.files = files
+        self.lightroom = lightroom
+    }
+}
+
+/// What a Lightroom catalog holds about a photo.
+public struct LibraryLightroomInfo: Codable, Sendable, Hashable {
+    /// Where Lightroom has it.
+    public var path: String
+    /// `picked`, `rejected`, or nil.
+    public var flag: String?
+    /// 1 to 5; nil for none.
+    public var rating: Int?
+    public var label: String?
+    /// With every keyword above them: `lisbon` brings `portugal`.
+    public var keywords: [String]
+    public var collections: [String]
+    public var caption: String?
+
+    public init(_ photo: LightroomPhoto) {
+        path = photo.path
+        flag = photo.pick > 0 ? "picked" : photo.pick < 0 ? "rejected" : nil
+        rating = photo.rating
+        label = photo.label
+        keywords = photo.keywords
+        collections = photo.collections
+        caption = photo.caption
     }
 }
 
@@ -1124,8 +1169,9 @@ public struct LibraryFindResult: Codable, Sendable, Hashable {
     public var matching: Int
     /// Newest first, up to the limit.
     public var items: [LibraryItemInfo]
-    /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`), counted over what
-    /// the other facets and the words let through. Only when asked for.
+    /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`, and from Lightroom
+    /// `keyword`, `collection`, `flag`, `rating`, `label`), counted over what the other facets
+    /// and the words let through. Only when asked for.
     public var facets: [String: [LibraryFacetValueInfo]]?
     /// When the drives were last gone through; nil when they haven't been since the app started.
     public var scannedAt: Date?
@@ -1200,6 +1246,28 @@ public struct LibraryLocationInfo: Codable, Sendable, Hashable {
     }
 }
 
+/// The Lightroom catalog All Photos reads, if one's set.
+public struct LibraryLightroomStatus: Codable, Sendable, Hashable {
+    public var catalog: String
+    /// `waiting` (Lightroom has it open), `reading`, `read`, `failed`, or `off` (a development
+    /// build given no `-lightroomCatalogPath`).
+    public var state: String
+    public var message: String?
+    /// When it was last read, how many photos it had, and how many of them are in All Photos.
+    public var readAt: Date?
+    public var photos: Int?
+    public var matched: Int?
+
+    public init(catalog: String, state: String, message: String?, readAt: Date?, photos: Int?, matched: Int?) {
+        self.catalog = catalog
+        self.state = state
+        self.message = message
+        self.readAt = readAt
+        self.photos = photos
+        self.matched = matched
+    }
+}
+
 public struct LibraryStatusResult: Codable, Sendable, Hashable {
     /// Files found in every location, what's in them — copies count once — and folders.
     public var files: Int
@@ -1211,11 +1279,14 @@ public struct LibraryStatusResult: Codable, Sendable, Hashable {
     /// The last scan since the app started, and what it found.
     public var lastScannedAt: Date?
     public var lastScan: LibraryScanResult?
+    /// Nil when no catalog is set.
+    public var lightroom: LibraryLightroomStatus?
 
     public init(
         files: Int, contents: Int, folders: Int, locations: [LibraryLocationInfo], scanning: Bool,
-        progress: JobProgress?, lastScannedAt: Date?, lastScan: LibraryScanResult?
+        progress: JobProgress?, lastScannedAt: Date?, lastScan: LibraryScanResult?, lightroom: LibraryLightroomStatus? = nil
     ) {
+        self.lightroom = lightroom
         self.files = files
         self.contents = contents
         self.folders = folders

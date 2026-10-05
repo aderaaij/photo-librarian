@@ -17,7 +17,12 @@ struct Library: ParsableCommand {
             folder whose date hasn't changed isn't read again, so going through the NAS again \
             is quick; the first time, every file there that isn't a copy of one on the SSD is read.
 
+            With a Lightroom Classic catalog set (`photolib settings set lightroom-catalog …`), \
+            its keywords, flags, ratings, colour labels and collections narrow it too, and its \
+            captions are found. It's read from a copy, only while Lightroom is closed.
+
                 photolib library find --camera X-T4 --year 2024 lisbon
+                photolib library find --keyword japan --flag picked
                 photolib library find --type DNG --limit 0 --json
                 photolib library find --facets --limit 0
             """,
@@ -43,9 +48,10 @@ struct Library: ParsableCommand {
             discussion: """
                 Values given for one option are alternatives (--camera X-T4 --camera X100S); \
                 different options narrow each other; every word has to be in a photo's names, \
-                folders, camera or lens. --facets counts each option's values over what the \
-                others let through: what to narrow by next. An empty value (--camera "") is a \
-                photo whose headers name none.
+                folders, camera or lens (and Lightroom's keywords, collections and caption). \
+                --facets counts each option's values over what the others let through: what to \
+                narrow by next. An empty value (--camera "") is a photo whose headers name none. \
+                The Lightroom options need a catalog set, and leave out photos Lightroom doesn't have.
                 """
         )
 
@@ -67,6 +73,21 @@ struct Library: ParsableCommand {
         @Option(name: .customLong("location"), help: "A location's path: a copy in it.")
         var locations: [String] = []
 
+        @Option(name: .customLong("keyword"), help: "Lightroom: a keyword, or one above it (portugal finds lisbon).")
+        var keywords: [String] = []
+
+        @Option(name: .customLong("collection"), help: "Lightroom: a collection (not a smart one).")
+        var collections: [String] = []
+
+        @Option(name: .customLong("flag"), help: "Lightroom: picked, rejected or unflagged.")
+        var flags: [String] = []
+
+        @Option(name: .customLong("rating"), help: ArgumentHelp("Lightroom: stars, 1 to 5; 0 for none.", valueName: "stars"))
+        var ratings: [Int] = []
+
+        @Option(name: .customLong("label"), help: "Lightroom: Red, Yellow, Green, Blue, Purple; \"\" for none.")
+        var labels: [String] = []
+
         @Flag(help: "Count each option's values too.")
         var facets = false
 
@@ -78,7 +99,8 @@ struct Library: ParsableCommand {
         func run() throws {
             let params = LibraryFindParams(
                 years: years, cameras: cameras, lenses: lenses, types: types,
-                locations: locations.map(Parse.path), text: words.joined(separator: " "),
+                locations: locations.map(Parse.path), keywords: keywords, collections: collections,
+                flags: flags, ratings: ratings, labels: labels, text: words.joined(separator: " "),
                 limit: limit, facets: facets
             )
             try options.run("library.find", params, as: LibraryFindResult.self, text: Text.libraryFind)
@@ -123,6 +145,15 @@ extension Text {
                 [location.name, location.online ? "online" : "offline", "scanned \(Format.ago(location.scannedAt))", location.path]
             }, indent: "  "))
         }
+        if let lightroom = status.lightroom {
+            var line = "Lightroom: \((lightroom.catalog as NSString).lastPathComponent), \(lightroom.state)"
+            if let photos = lightroom.photos {
+                line += "; \(Format.count(photos, "photo")) read \(Format.ago(lightroom.readAt))"
+                if let matched = lightroom.matched { line += ", \(matched) of them in the library" }
+            }
+            if let message = lightroom.message { line += ". \(message)" }
+            lines.append(line)
+        }
         if status.scanning {
             lines.append("Scanning now" + (status.progress?.message.map { ": \($0)" } ?? ""))
         } else if let scan = status.lastScan {
@@ -155,6 +186,12 @@ extension Text {
             var head = "\(item.taken.prefix(16))  \(item.name)  \(item.files.map(\.type).joined(separator: "+"))"
             let gear = [item.camera, item.lens].compactMap { $0 }
             if !gear.isEmpty { head += "  \(gear.joined(separator: " · "))" }
+            if let lightroom = item.lightroom {
+                var marks = [lightroom.flag?.capitalized, lightroom.rating.map { String(repeating: "★", count: $0) }, lightroom.label]
+                    .compactMap { $0 }
+                marks += lightroom.keywords.prefix(6)
+                if !marks.isEmpty { head += "  [\(marks.joined(separator: ", "))]" }
+            }
             lines.append(head)
             guard let first = item.files.first?.paths.first else { continue }
             let copies = item.files.reduce(0) { $0 + $1.paths.count } - item.files.count

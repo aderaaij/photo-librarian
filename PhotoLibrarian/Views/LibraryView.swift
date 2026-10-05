@@ -30,7 +30,10 @@ struct LibraryView: View {
             }
             .navigationTitle("All Photos")
             .navigationSubtitle(subtitle(visible))
-            .searchable(text: $model.filter.text, placement: .toolbar, prompt: "Names, folders, cameras")
+            .searchable(
+                text: $model.filter.text, placement: .toolbar,
+                prompt: model.catalog?.hasLightroom == true ? "Names, folders, keywords" : "Names, folders, cameras"
+            )
             .toolbar { toolbar }
             .quickLookPreview($model.previewURL, in: visible.previewURLs)
             .onAppear { model.shown() }
@@ -117,7 +120,7 @@ struct LibraryView: View {
                 Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
             }
             .toggleStyle(.button)
-            .help(showsFilters ? "Hide the filter bar" : "Narrow by date, camera, lens, file type or location")
+            .help(showsFilters ? "Hide the filter bar" : "Narrow by date, camera, lens, file type, location — or what Lightroom says")
         }
         ToolbarItem {
             Toggle(isOn: stackPairs) {
@@ -236,18 +239,25 @@ private struct LibrarySectionPictures: View {
     }
 }
 
-/// The filter bar: a column for each facet, the way Lightroom's Library Filter shows
-/// metadata. Each value says how many photos it would show given what's chosen in the other
-/// columns. Click to choose one, ⌘-click to choose several.
+/// The filter bar: columns of facets, the way Lightroom's Library Filter shows metadata.
+/// Each value says how many photos it would show given what's chosen in the other columns.
+/// Click to choose one, ⌘-click to choose several. A column's header picks what it shows,
+/// and adds or removes columns; Lightroom's facets are there once a catalog's been read.
 struct LibraryFilterBar: View {
     let model: LibraryModel
     let facets: [LibraryFacet: [LibraryFacetValue]]
+    /// The columns, as chosen: `year,keyword,camera`. Empty until they're changed.
+    @AppStorage("libraryFilterColumns") private var stored = ""
+
+    static let maxColumns = 8
 
     var body: some View {
+        let available = LibraryFacet.allCases.filter { !$0.isLightroom || model.catalog?.hasLightroom == true }
+        let columns = columns(available)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(LibraryFacet.allCases, id: \.self) { facet in
-                    if facet != LibraryFacet.allCases.first { Divider() }
+                ForEach(Array(columns.enumerated()), id: \.element) { index, facet in
+                    if index > 0 { Divider() }
                     FacetColumn(
                         facet: facet,
                         values: facets[facet] ?? [],
@@ -255,6 +265,15 @@ struct LibraryFilterBar: View {
                         selection: Binding(
                             get: { model.filter.selected[facet] ?? [] },
                             set: { model.setSelection($0, for: facet) }
+                        ),
+                        header: ColumnMenu(
+                            facet: facet,
+                            available: available,
+                            canAdd: columns.count < Self.maxColumns && columns.count < available.count,
+                            canRemove: columns.count > 1,
+                            choose: { show($0, at: index, in: columns) },
+                            add: { add(after: index, to: columns, from: available) },
+                            remove: { remove(at: index, from: columns) }
                         )
                     )
                 }
@@ -264,6 +283,82 @@ struct LibraryFilterBar: View {
         }
         .background(.bar)
     }
+
+    /// What was chosen, of what there is; otherwise the date, the camera and lens, and — with
+    /// a Lightroom catalog — keywords and flags, or else file types and locations.
+    private func columns(_ available: [LibraryFacet]) -> [LibraryFacet] {
+        let chosen = stored.split(separator: ",").compactMap { LibraryFacet(rawValue: String($0)) }.filter(available.contains)
+        if !chosen.isEmpty { return chosen }
+        return available.contains(.keyword) ? [.year, .keyword, .camera, .lens, .flag] : [.year, .camera, .lens, .type, .location]
+    }
+
+    private func save(_ columns: [LibraryFacet]) {
+        stored = columns.map(\.rawValue).joined(separator: ",")
+    }
+
+    /// A column shows another facet. One that's shown already elsewhere swaps places with it.
+    private func show(_ facet: LibraryFacet, at index: Int, in columns: [LibraryFacet]) {
+        var columns = columns
+        let old = columns[index]
+        guard old != facet else { return }
+        if let other = columns.firstIndex(of: facet) {
+            columns.swapAt(index, other)
+        } else {
+            columns[index] = facet
+            // A choice in a column that's gone would narrow the grid unseen.
+            model.setSelection([], for: old)
+        }
+        save(columns)
+    }
+
+    private func add(after index: Int, to columns: [LibraryFacet], from available: [LibraryFacet]) {
+        guard let next = available.first(where: { !columns.contains($0) }) else { return }
+        var columns = columns
+        columns.insert(next, at: index + 1)
+        save(columns)
+    }
+
+    private func remove(at index: Int, from columns: [LibraryFacet]) {
+        var columns = columns
+        model.setSelection([], for: columns.remove(at: index))
+        save(columns)
+    }
+}
+
+/// A column's header: what it shows, and a menu to show something else.
+private struct ColumnMenu: View {
+    let facet: LibraryFacet
+    let available: [LibraryFacet]
+    let canAdd: Bool
+    let canRemove: Bool
+    let choose: (LibraryFacet) -> Void
+    let add: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        Menu {
+            Picker("Show", selection: Binding(get: { facet }, set: choose)) {
+                ForEach(available, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("Add Column", action: add)
+                .disabled(!canAdd)
+            Button("Remove Column", action: remove)
+                .disabled(!canRemove)
+        } label: {
+            Text(facet.title)
+                .font(.caption.weight(.semibold))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.visible)
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .help("Choose what this column shows")
+    }
 }
 
 private struct FacetColumn: View {
@@ -272,13 +367,12 @@ private struct FacetColumn: View {
     /// Values that are locations whose drive isn't connected.
     let offline: Set<String>
     @Binding var selection: Set<String>
+    let header: ColumnMenu
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(facet.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                header
                 Spacer()
                 if !selection.isEmpty {
                     Button("All") { selection = [] }
@@ -291,7 +385,12 @@ private struct FacetColumn: View {
             .padding(.top, 6)
             .padding(.bottom, 2)
             List(values, selection: $selection) { value in
-                HStack {
+                HStack(spacing: 6) {
+                    if facet == .label, let color = Self.labelColor(value.value) {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 8, height: 8)
+                    }
                     Text(value.title)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -312,6 +411,18 @@ private struct FacetColumn: View {
             .scrollContentBackground(.hidden)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// Lightroom's own five; a label set's other names have no colour of their own.
+    private static func labelColor(_ label: String) -> Color? {
+        switch label.lowercased() {
+        case "red": .red
+        case "yellow": .yellow
+        case "green": .green
+        case "blue": .blue
+        case "purple": .purple
+        default: nil
+        }
     }
 }
 

@@ -20,6 +20,7 @@ final class ImportSettings {
         static let stackPairs = "stackRawAndJPEG"
         static let libraryPath = "libraryPath"
         static let indexPath = "indexPath"
+        static let lightroomCatalog = "lightroomCatalogPath"
         static let locationPaths = "locationPaths"
         static let showSubfolders = "showPhotosInSubfolders"
         static let copyLiveMovies = "copyLiveMovies"
@@ -83,6 +84,9 @@ final class ImportSettings {
     /// Whether an import from iCloud Photos copies only the RAW of a RAW pair — Halide's DNG
     /// without the HEIC it rendered. Unstacked, the HEIC can still be picked on its own.
     var copyRawOnly: Bool { didSet { save(copyRawOnly, Key.copyRawOnly) } }
+    /// A Lightroom Classic catalog whose keywords, flags, ratings, labels and collections All
+    /// Photos shows (`LightroomCatalog`). Empty: none, and All Photos goes by the files alone.
+    var lightroomCatalogPath: String { didSet { save(lightroomCatalogPath, Key.lightroomCatalog) } }
     /// Folders kept copied into others: the archive's backup (`Mirror`).
     var mirrors: [Mirror] { didSet { saveMirrors() } }
     var backupSchedule: BackupSchedule { didSet { save(backupSchedule.rawValue, Key.backupSchedule) } }
@@ -127,6 +131,7 @@ final class ImportSettings {
         showSubfolders = defaults.bool(forKey: Key.showSubfolders)
         copyLiveMovies = defaults.bool(forKey: Key.copyLiveMovies)
         copyRawOnly = defaults.bool(forKey: Key.copyRawOnly)
+        lightroomCatalogPath = defaults.string(forKey: Key.lightroomCatalog) ?? ""
         mirrors = Self.readMirrors(defaults)
         backupSchedule = defaults.string(forKey: Key.backupSchedule).flatMap(BackupSchedule.init) ?? .every6Hours
         backupOnMount = defaults.bool(forKey: Key.backupOnMount)

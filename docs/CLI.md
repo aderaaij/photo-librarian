@@ -166,6 +166,7 @@ Find photos wherever they are — the SSD, the NAS, an added folder — each onc
 ```sh
 photolib library find --camera X-T4 --year 2024 lisbon
 photolib library find --year 2015 --facets --limit 0   # what to narrow by next
+photolib library find --keyword japan --flag picked    # with a Lightroom catalog set
 photolib library scan                                  # look for what's new now
 ```
 
@@ -858,7 +859,12 @@ a drive comes back, after an import and after a mirror copies. A folder whose da
 isn't read again, so going through the NAS again is quick; the first time, every file there that
 isn't a copy of one on the SSD is read.
 
+With a Lightroom Classic catalog set (`photolib settings set lightroom-catalog …`), its keywords,
+flags, ratings, colour labels and collections narrow it too, and its captions are found. It's read
+from a copy, only while Lightroom is closed.
+
     photolib library find --camera X-T4 --year 2024 lisbon
+    photolib library find --keyword japan --flag picked
     photolib library find --type DNG --limit 0 --json
     photolib library find --facets --limit 0
 
@@ -900,11 +906,12 @@ OPTIONS:
 OVERVIEW: Photos and videos, newest first, narrowed the way the filter bar narrows them.
 
 Values given for one option are alternatives (--camera X-T4 --camera X100S); different options
-narrow each other; every word has to be in a photo's names, folders, camera or lens. --facets
-counts each option's values over what the others let through: what to narrow by next. An empty
-value (--camera "") is a photo whose headers name none.
+narrow each other; every word has to be in a photo's names, folders, camera or lens (and
+Lightroom's keywords, collections and caption). --facets counts each option's values over what the
+others let through: what to narrow by next. An empty value (--camera "") is a photo whose headers
+name none. The Lightroom options need a catalog set, and leave out photos Lightroom doesn't have.
 
-USAGE: photolib library find [<words> ...] [--year <yyyy> ...] [--camera <camera> ...] [--lens <lens> ...] [--type <type> ...] [--location <location> ...] [--facets] [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib library find [<options>] [<words> ...]
 
 ARGUMENTS:
   <words>                 Words to find in names, folders, cameras and lenses.
@@ -915,6 +922,12 @@ OPTIONS:
   --lens <lens>           As its headers name it: XF33mmF1.4 R LM WR.
   --type <type>           RAF, JPEG, HEIF, TIFF, DNG, MOV …
   --location <location>   A location's path: a copy in it.
+  --keyword <keyword>     Lightroom: a keyword, or one above it (portugal finds lisbon).
+  --collection <collection>
+                          Lightroom: a collection (not a smart one).
+  --flag <flag>           Lightroom: picked, rejected or unflagged.
+  --rating <stars>        Lightroom: stars, 1 to 5; 0 for none.
+  --label <label>         Lightroom: Red, Yellow, Green, Blue, Purple; "" for none.
   --facets                Count each option's values too.
   --limit <limit>         Items to list at most; 0 lists all. (default: 100)
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -1474,6 +1487,7 @@ Settings:
   back-up-after-import          Run the mirrors after an import.
   notify-backup-problems        Notify when a backup fails or goes stale.
   open-at-login                 Start in the menu bar at login.
+  lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
   locations, library-path       Read-only here.
 
 Template tokens: {yyyy} year · {yy} short year · {MM} month · {dd} day · {camera} camera model ·
@@ -1693,12 +1707,15 @@ comment on each field.
   outcome: ok|checked|failed|skipped|cancelled|running, note, sourceFiles, inSync,
   missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
 - `library` → `{files, contents, folders, locations: [{path, name, online, scannedAt}],
-  scanning, progress?, lastScannedAt, lastScan}`.
+  scanning, progress?, lastScannedAt, lastScan, lightroom?: {catalog, state:
+  waiting|reading|read|failed|off, message, readAt, photos, matched}}`.
 - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
   location: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
   takenFrom: exif|movie|fileDate, camera, lens, focalLength, fNumber, exposureTime, iso,
-  width, height, latitude, longitude, locations, files: [{type, paths}]}`: one photo,
-  with every copy of each of its files, the import folder's first.
+  width, height, latitude, longitude, locations, files: [{type, paths}], lightroom?:
+  {path, flag: picked|rejected|null, rating, label, keywords, collections, caption}}`:
+  one photo, with every copy of each of its files, the import folder's first. Facets
+  with a catalog also have `keyword`, `collection`, `flag`, `rating` and `label`.
 - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
   filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
 - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
