@@ -171,7 +171,7 @@ final class AppModel {
         // A card that was pulled goes away, unless it's mid-import — that fails on its own
         // and says so.
         sources.removeAll { $0.source.isCard && !mounted.contains($0.id) && !$0.isImporting }
-        if case .source(let id)? = selection, model(for: id) == nil { selection = nil }
+        if case .source(let id)? = selection, model(for: id) == nil { selection = fallbackSelection }
 
         for card in cards where model(for: card.id) == nil {
             let model = makeModel(.card(card))
@@ -180,7 +180,15 @@ final class AppModel {
             Log.cards.notice("Card mounted: \(card.name, privacy: .public)")
             if bringForward && settings.openOnCardInsert { show(model) }
         }
-        if selection == nil, let first = sources.first { selection = .source(first.id) }
+        if selection == nil { selection = fallbackSelection }
+    }
+
+    /// What the window shows when nothing else is chosen: a card or folder that's open —
+    /// that's what the window's for then — and otherwise All Photos. Nothing, and so the
+    /// setup, until there's a location to show.
+    private var fallbackSelection: SidebarItem? {
+        if let first = sources.first { return .source(first.id) }
+        return locations.isEmpty ? nil : .library
     }
 
     /// Opens a folder to import from. `photolib` opens one without showing it: the window
@@ -200,7 +208,7 @@ final class AppModel {
 
     func close(_ model: ImportModel) {
         sources.removeAll { $0 === model }
-        if selection == .source(model.id) { selection = sources.first.map { .source($0.id) } }
+        if selection == .source(model.id) { selection = fallbackSelection }
     }
 
     private func makeModel(_ source: ImportSource) -> ImportModel {
@@ -216,6 +224,8 @@ final class AppModel {
 
     func settingsChanged() {
         refreshDestinations()
+        // Set up for the first time: there's a library to show now.
+        if selection == nil { selection = fallbackSelection }
         for source in sources { source.replan() }
         backup.volumesChanged()
     }
@@ -349,7 +359,7 @@ final class AppModel {
             }
             locationModels[id] = model
         }
-        if case .location(let id, _)? = selection, !ids.contains(id) { selection = nil }
+        if case .location(let id, _)? = selection, !ids.contains(id) { selection = fallbackSelection }
         let urls = locations.map(\.url)
         Task {
             let offline = await Self.offlineFolders(urls)

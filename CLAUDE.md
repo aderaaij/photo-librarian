@@ -421,6 +421,10 @@ the same timeline.
   Every Folder Again" ignores folder dates). One at a time, and not while something imports
   or a mirror copies. **A development build keeps its index in memory unless launched with
   `-indexPath <file>`**, and only then scans on its own.
+- **It's what the window opens on**, unless a card or folder is open for import: then that,
+  since that's what the window's for (`AppModel.fallbackSelection`). Closing the last card
+  comes back to it, and with no location yet the window shows the setup. The sidebar runs
+  Import, Library, Locations.
 - Not yet: Lightroom's keywords, picks and ratings (from a copy of the catalog taken while
   Lightroom has it closed, never the live file), iCloud Photos assets that aren't imported,
   and a map.
