@@ -25,17 +25,44 @@ public enum Thumbnailer {
     /// Stills come from the preview the camera embedded in the file, which is quick even
     /// for a RAW — decoding the RAW itself takes about a second a photo. Only when that
     /// preview is missing or tiny is the image decoded.
+    ///
+    /// The embedded preview does when it's at least `embeddedAtLeast` on its long edge, by
+    /// default half the size asked for. The viewer takes a RAW's at any size worth showing,
+    /// and decodes the RAW only to look at it at 100% (`fullSize`).
     @concurrent
-    public static func thumbnail(for url: URL, kind: MediaKind, maxPixelSize: Int) async -> Thumbnail? {
+    public static func thumbnail(
+        for url: URL, kind: MediaKind, maxPixelSize: Int, embeddedAtLeast: Int? = nil
+    ) async -> Thumbnail? {
         switch kind {
         case .video:
             return await videoFrame(url, maxPixelSize: maxPixelSize)
         case .raw, .image:
-            return still(url, maxPixelSize: maxPixelSize)
+            return still(url, maxPixelSize: maxPixelSize, embeddedAtLeast: embeddedAtLeast ?? maxPixelSize / 2)
         }
     }
 
-    static func still(_ url: URL, maxPixelSize: Int) -> Thumbnail? {
+    /// Every pixel of a still, upright: to look at it at 100%. A RAW is decoded, which takes
+    /// one to one and a half seconds for an X-T4 RAF; a JPEG from the same camera, a tenth
+    /// of that. Nil for a video.
+    @concurrent
+    public static func fullSize(for url: URL, kind: MediaKind) async -> Thumbnail? {
+        guard kind != .video,
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        // Asked for no size, ImageIO makes nothing from a RAF.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(Thumbnail.init)
+    }
+
+    static func still(_ url: URL, maxPixelSize: Int, embeddedAtLeast: Int) -> Thumbnail? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
         var options: [CFString: Any] = [
@@ -45,7 +72,7 @@ public enum Thumbnailer {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         if let embedded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-           max(embedded.width, embedded.height) >= maxPixelSize / 2 {
+           max(embedded.width, embedded.height) >= embeddedAtLeast {
             return Thumbnail(cgImage: embedded)
         }
         options[kCGImageSourceCreateThumbnailFromImageAlways] = true

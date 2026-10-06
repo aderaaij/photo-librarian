@@ -555,6 +555,7 @@ struct FolderItemTile: View {
     var source: String?
     /// Every copy's on a drive that isn't connected: shown from the cache, faded.
     var isDimmed = false
+    var preview = TilePreview.quickLook
     let onPreview: () -> Void
 
     @State private var thumbnail: Thumbnail?
@@ -589,7 +590,7 @@ struct FolderItemTile: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([item.name, item.formatLabel, source].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "Quick Look", onPreview)
+        .accessibilityAction(named: Text(preview.title), onPreview)
     }
 
     /// Filling the frame: cropped to a square, or very nearly not at all in a row — only
@@ -634,7 +635,7 @@ struct FolderItemTile: View {
             .overlay(alignment: .topLeading) {
                 if isHovering {
                     HStack(spacing: 4) {
-                        QuickLookButton(action: onPreview)
+                        QuickLookButton(preview: preview, action: onPreview)
                         Text([item.name, item.formatLabel, source].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption2.weight(.semibold))
                             .lineLimit(1)

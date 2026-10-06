@@ -425,6 +425,21 @@ the same timeline.
   since that's what the window's for (`AppModel.fallbackSelection`). Closing the last card
   comes back to it, and with no location yet the window shows the setup. The sidebar runs
   Import, Library, Locations.
+- **A photo is looked at in the window, never a panel or a sheet** (`PhotoViewer`, over the
+  grid; the user doesn't want pop-up windows). A click picks one (`LibraryModel.selected`)
+  and the arrow keys move it — up and down to the picture above or below in rows of
+  different widths (`GridMove`). Space, Return or a double click shows it; Escape, Space or
+  G goes back to the grid, at the photo it's on. It opens out of its tile and closes back
+  into it (the picked tile says where it is, `selectedFrame`). ← → and a sideways swipe
+  step, Z or a click zooms to 100% where it's clicked, a pinch anywhere to 400%: AppKit's
+  scroll view zooms (`PhotoScrollView`). A filmstrip shows the photos either side. Quick
+  Look is still in a tile's menu.
+- **The picture comes in stages** (`ViewerImages`, in memory only): the grid's thumbnail at
+  once, then one the size of the space it has — a RAW's own embedded preview, never the RAW
+  (an X-T4's is 4416 px, read in ~0.2 s) — read ahead for the photo after, the one before
+  and the next again, so stepping doesn't wait. Only zoomed in is every pixel read
+  (`Thumbnailer.fullSize`): an X-T4 RAF decodes in 1–1.5 s, and only the last is kept. A
+  pair shows its JPEG; an item whose drive isn't connected, its cached thumbnail.
 - Not yet: iCloud Photos assets that aren't imported, smart collections, and a map.
 
 ### Lightroom Classic, if there is one
@@ -611,6 +626,13 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-debugShowLibrary YES` opens on All Photos; `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'`
   narrows it as if the values had been clicked (`LibraryFacet` names, `text` for the
   search field). Give it `-indexPath <scratch file>` to keep the index between launches.
+- `-debugViewer 'select 3; key space; key right; click 0.5 0.5; key escape'` drives All
+  Photos' viewer once it has photos, a command a second (`-debugViewerEvery <s>`): `open`
+  and `select <n>` (the grid's nth item), `next`, `previous`, `zoom`, `grid`, `wait`, and —
+  through the window, the way a keyboard or mouse would — `key <left|right|up|down|space|
+  return|escape|z|g>` and `click <x> <y>` (fractions of the window, from the top left). The
+  `library` log category says at debug level how long each photo took and whether it had
+  been read ahead. Window snapshots don't capture a playing video; `screencapture -l` does.
 - `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
   the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
   of a walk, the way a network share does, to watch the grid fill. Add
@@ -665,8 +687,11 @@ name. Delete scratch copies of real photos when done.
    added folder, one folder at a time. All Photos indexes every location — one photo, many
    copies, by content fingerprint — and narrows it by date, camera, lens, file type and
    location — and, with a Lightroom catalog, its keywords, collections, flags, stars and
-   labels. Next: `~/Pictures` and other drives as locations; smart collections; a full hash
-   where two fingerprints need telling apart. Walking a
+   labels, and shows a photo large in the window (`PhotoViewer`). Next: the same viewer for
+   Locations, the import grid and iCloud Photos (whose preview is still a sheet, and the
+   others Quick Look), with an info panel (⌘I) and full screen; `~/Pictures` and other drives
+   as locations; smart collections; a full hash where two fingerprints need telling apart.
+   Walking a
    share over SMB is orders of magnitude slower than on the server itself, so large scans
    should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view

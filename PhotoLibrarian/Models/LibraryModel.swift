@@ -22,6 +22,24 @@ struct LibrarySection: Identifiable {
     let layout: SectionLayout
 }
 
+/// Where an item is in the grid: its day, its place in the day, and its place in the whole
+/// grid's order — what the arrow keys and the viewer step through.
+struct LibraryPlace: Sendable, Hashable {
+    let section: Int
+    let index: Int
+    let position: Int
+}
+
+/// One item as the viewer shows it.
+struct LibraryEntry {
+    /// What's shown for it: its copies on a drive that's connected, where it has one.
+    let tile: FolderItem
+    let item: LibraryItem
+    let position: Int
+    /// Every copy's on a drive that isn't connected: only its thumbnail can be shown.
+    let isOffline: Bool
+}
+
 /// Every photo and video in every location, each once however many drives hold a copy —
 /// newest day first, narrowed by facets and words (`LibraryCatalog`).
 ///
@@ -43,6 +61,9 @@ final class LibraryModel {
         var itemCount = 0
         var facets: [LibraryFacet: [LibraryFacetValue]] = [:]
         var previewURLs: [URL] = []
+        /// Every item's id in the grid's order, and where each is.
+        var order: [String] = []
+        var places: [String: LibraryPlace] = [:]
     }
 
     private(set) var phase: Phase = .idle
@@ -53,6 +74,21 @@ final class LibraryModel {
         didSet { if filter != oldValue { refreshVisible() } }
     }
     var previewURL: URL?
+    /// The item picked out in the grid, by id: where the arrow keys move from, and what the
+    /// viewer shows.
+    private(set) var selected: String?
+    /// The viewer's over the grid, showing `selected`.
+    private(set) var isViewing = false
+    /// The viewer's been asked to go: it shrinks back into its tile, then calls `viewerClosed`.
+    private(set) var isLeavingViewer = false
+    /// The viewer's photo is closer than fitted.
+    var isZoomed = false
+    /// Counts the times zooming's been asked for, from the toolbar or a script: the viewer
+    /// zooms in or back out each time it changes.
+    private(set) var zoomRequests = 0
+    /// Where the selected item's tile is, in All Photos' space, while it's laid out: what the
+    /// viewer opens out of and closes back into.
+    @ObservationIgnored var selectedFrame: CGRect?
     /// A scan under way, and how far it's got.
     private(set) var scanProgress: LibraryScanner.Progress?
     private(set) var isScanning = false
@@ -233,8 +269,15 @@ final class LibraryModel {
             }
             visible.itemCount = days.itemCount
             visible.previewURLs = days.previewURLs
+            visible.order = days.order
+            visible.places = days.places
             self.visible = visible
             phase = .ready
+            // Narrowed out of the grid, or unstacked into another item: nothing's picked.
+            if let selected, visible.places[selected] == nil {
+                select(nil)
+                if isViewing { viewerClosed() }
+            }
         }
     }
 
@@ -252,6 +295,8 @@ final class LibraryModel {
         let facets: [LibraryFacet: [LibraryFacetValue]]
         let itemCount: Int
         let previewURLs: [URL]
+        let order: [String]
+        let places: [String: LibraryPlace]
     }
 
     @concurrent
@@ -259,11 +304,20 @@ final class LibraryModel {
         let result = catalog.apply(filter)
         var previewURLs: [URL] = []
         previewURLs.reserveCapacity(result.items.count)
-        let days = result.days.map { day, items in
+        var order: [String] = []
+        order.reserveCapacity(result.items.count)
+        var places: [String: LibraryPlace] = [:]
+        places.reserveCapacity(result.items.count)
+        let days = result.days.enumerated().map { section, entry in
+            let (day, items) = entry
             let tiles = items.map { item in
                 FolderItem(id: item.id, name: item.name, files: item.files(online: online))
             }
             previewURLs.append(contentsOf: tiles.map(\.previewFile.url))
+            for (index, tile) in tiles.enumerated() {
+                places[tile.id] = LibraryPlace(section: section, index: index, position: order.count)
+                order.append(tile.id)
+            }
             return Days.Day(
                 id: day.description,
                 title: FolderDate.day(year: day.year, month: day.month, day: day.day).title,
@@ -273,7 +327,10 @@ final class LibraryModel {
                 videoCount: items.count(where: \.isVideo)
             )
         }
-        return Days(days: days, facets: result.facets, itemCount: result.items.count, previewURLs: previewURLs)
+        return Days(
+            days: days, facets: result.facets, itemCount: result.items.count, previewURLs: previewURLs,
+            order: order, places: places
+        )
     }
 
     /// Which copy a tile shows and where else the photo is, for its hover text. `drive` is
@@ -295,6 +352,72 @@ final class LibraryModel {
         }
         if !others.isEmpty { lines.append("Also in: \(others.map(name).joined(separator: ", "))") }
         return (shown.map { URL(filePath: $0).driveName }, lines.joined(separator: "\n"))
+    }
+
+    // MARK: Picking and viewing
+
+    var selectedPlace: LibraryPlace? { selected.flatMap { visible.places[$0] } }
+
+    func select(_ id: String?) {
+        guard id != selected else { return }
+        selected = id
+        // Its tile says where it is once it's laid out.
+        selectedFrame = nil
+    }
+
+    /// Picks the item `delta` places after the selected one in the grid's order, or the first
+    /// when none is. False at either end.
+    @discardableResult
+    func step(_ delta: Int) -> Bool {
+        let order = visible.order
+        guard let place = selectedPlace else {
+            guard let first = order.first else { return false }
+            select(first)
+            return true
+        }
+        let next = place.position + delta
+        guard order.indices.contains(next) else { return false }
+        select(order[next])
+        return true
+    }
+
+    func entry(_ id: String) -> LibraryEntry? {
+        guard let place = visible.places[id], visible.sections.indices.contains(place.section) else { return nil }
+        let section = visible.sections[place.section]
+        guard section.tiles.indices.contains(place.index) else { return nil }
+        let item = section.items[place.index]
+        return LibraryEntry(
+            tile: section.tiles[place.index], item: item, position: place.position,
+            isOffline: section.offline.contains(item.id)
+        )
+    }
+
+    func entry(at position: Int) -> LibraryEntry? {
+        visible.order.indices.contains(position) ? entry(visible.order[position]) : nil
+    }
+
+    /// Shows the item in the viewer, in place of the grid.
+    func view(_ id: String) {
+        select(id)
+        isViewing = true
+        isLeavingViewer = false
+    }
+
+    /// Back to the grid, at the item the viewer's on.
+    func leaveViewer() {
+        if isViewing { isLeavingViewer = true }
+    }
+
+    /// The viewer's gone.
+    func viewerClosed() {
+        isViewing = false
+        isLeavingViewer = false
+        isZoomed = false
+        ViewerImages.shared.forgetFullSize()
+    }
+
+    func toggleZoom() {
+        zoomRequests += 1
     }
 
     // MARK: Lightroom

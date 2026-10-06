@@ -147,19 +147,40 @@ struct TilePicture: View {
     }
 }
 
-/// The eye a tile shows on hover.
+/// What a tile's hover button opens: Quick Look, or — in All Photos — the window's own viewer.
+enum TilePreview {
+    case quickLook
+    case viewer
+
+    var title: String {
+        switch self {
+        case .quickLook: "Quick Look"
+        case .viewer: "View"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .quickLook: "eye"
+        case .viewer: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}
+
+/// The button a tile shows on hover: an eye for Quick Look.
 struct QuickLookButton: View {
+    var preview = TilePreview.quickLook
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "eye")
+            Image(systemName: preview.symbol)
                 .font(.caption.weight(.semibold))
                 .padding(6)
                 .background(.regularMaterial, in: Circle())
         }
         .buttonStyle(.plain)
-        .help("Quick Look")
+        .help(preview.title)
     }
 }
 

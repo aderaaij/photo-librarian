@@ -5,6 +5,9 @@ import SwiftUI
 
 /// Every photo and video in every location, each once however many drives hold a copy:
 /// newest day first, narrowed by the filter bar's columns and the search field.
+///
+/// A click picks a photo and the arrow keys move from it; Space, Return or a double click
+/// shows it large, in the viewer over the grid (`PhotoViewer`).
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Environment(AppModel.self) private var app
@@ -12,7 +15,13 @@ struct LibraryView: View {
     @AppStorage("libraryTileSize") private var tileSize = 150.0
     @AppStorage("squareThumbnails") private var squareThumbnails = false
     @AppStorage("libraryShowsFilters") private var showsFilters = true
+    @AppStorage("viewerShowsFilmstrip") private var showsFilmstrip = true
     @State private var width = 0.0
+    @FocusState private var gridFocused: Bool
+
+    /// The space tiles and the viewer measure themselves in, so the viewer can open out of
+    /// a tile and close back into it.
+    static let space = "allPhotos"
 
     var body: some View {
         let visible = model.visible
@@ -28,6 +37,12 @@ struct LibraryView: View {
                     LibraryScanBar(model: model, progress: progress)
                 }
             }
+            .overlay {
+                if model.isViewing {
+                    PhotoViewer(model: model)
+                }
+            }
+            .coordinateSpace(.named(Self.space))
             .navigationTitle("All Photos")
             .navigationSubtitle(subtitle(visible))
             .searchable(
@@ -86,26 +101,105 @@ struct LibraryView: View {
     }
 
     private func sections(_ visible: LibraryModel.Visible) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                ForEach(visible.sections) { section in
-                    Section {
-                        LibrarySectionPictures(
-                            model: model, section: section, width: width, height: tileSize, square: squareThumbnails
-                        )
-                    } header: {
-                        FolderSectionHeader(
-                            title: section.title,
-                            path: nil,
-                            photos: section.photoCount,
-                            videos: section.videoCount,
-                            isOpenFolder: true
-                        ) {}
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    ForEach(visible.sections) { section in
+                        Section {
+                            LibrarySectionPictures(
+                                model: model, section: section, width: width, height: tileSize, square: squareThumbnails,
+                                focus: $gridFocused
+                            )
+                        } header: {
+                            FolderSectionHeader(
+                                title: section.title,
+                                path: nil,
+                                photos: section.photoCount,
+                                videos: section.videoCount,
+                                isOpenFolder: true
+                            ) {}
+                        }
                     }
                 }
+                // A click between the pictures picks nothing.
+                .background {
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            model.select(nil)
+                            gridFocused = true
+                        }
+                }
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($gridFocused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
+                // An arrow key carries the function and keypad flags; ⌘, ⌥ and ⌃ are for others.
+                guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+                return key(press.key, in: visible)
+            }
+            .onAppear { gridFocused = true }
+            // The picked photo stays in sight as the keys move it, and as the viewer steps
+            // through: closing, the viewer goes back into its tile.
+            .onChange(of: model.selected) { _, id in
+                guard let id, let target = scrollTarget(id, in: visible) else { return }
+                proxy.scrollTo(target)
+            }
+            .onChange(of: model.isViewing) { _, viewing in
+                if !viewing { gridFocused = true }
             }
         }
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private func key(_ key: KeyEquivalent, in visible: LibraryModel.Visible) -> KeyPress.Result {
+        switch key {
+        case .leftArrow: model.step(-1)
+        case .rightArrow: model.step(1)
+        case .upArrow, .downArrow:
+            guard let place = model.selectedPlace else {
+                model.step(0)
+                return .handled
+            }
+            let sections = visible.sections
+            let target = GridMove.vertical(
+                from: GridMove.Place(section: place.section, index: place.index), up: key == .upArrow,
+                sectionCount: sections.count, spacing: LibrarySectionPictures.gap
+            ) { rows(of: sections[$0]) }
+            if let target { model.select(sections[target.section].tiles[target.index].id) }
+        case .space, .return:
+            guard let selected = model.selected else { return .ignored }
+            model.view(selected)
+        case .escape:
+            guard model.selected != nil else { return .ignored }
+            model.select(nil)
+        default:
+            return .ignored
+        }
+        return .handled
+    }
+
+    /// A section's rows as the grid lays them out, for the arrow keys.
+    private func rows(of section: LibrarySection) -> [GridMove.Row] {
+        let width = width - 2 * LibrarySectionPictures.margin
+        if squareThumbnails {
+            let columns = GridMove.columns(width: width, minimum: tileSize, spacing: LibrarySectionPictures.gap)
+            return GridMove.squares(count: section.tiles.count, columns: columns)
+        }
+        return section.layout.rows(of: section.tiles, width: width, height: tileSize, spacing: LibrarySectionPictures.gap)
+            .map { GridMove.Row(range: $0.range, widths: $0.widths) }
+    }
+
+    /// What to scroll to for an item: the row it's in, when pictures are in rows.
+    private func scrollTarget(_ id: String, in visible: LibraryModel.Visible) -> AnyHashable? {
+        if squareThumbnails { return id }
+        guard let place = visible.places[id], visible.sections.indices.contains(place.section) else { return nil }
+        let section = visible.sections[place.section]
+        return section.layout.rows(
+            of: section.tiles, width: width - 2 * LibrarySectionPictures.margin, height: tileSize,
+            spacing: LibrarySectionPictures.gap
+        ).first { $0.range.contains(place.index) }?.id
     }
 
     private func subtitle(_ visible: LibraryModel.Visible) -> Text {
@@ -115,6 +209,55 @@ struct LibraryView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if model.isViewing {
+            viewerToolbar
+        } else {
+            gridToolbar
+        }
+        ToolbarItem {
+            Menu {
+                Button("Read Every Folder Again") { model.scan(everything: true) }
+                    .help("Read every folder, even those whose date says nothing changed")
+            } label: {
+                Label("Update Library", systemImage: "arrow.clockwise")
+            } primaryAction: {
+                model.scan()
+            }
+            .keyboardShortcut("r")
+            .help("Look for photos added to your locations, or gone from them")
+        }
+    }
+
+    @ToolbarContentBuilder private var viewerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button {
+                model.leaveViewer()
+            } label: {
+                Label("All Photos", systemImage: "chevron.backward")
+            }
+            .help("Back to the grid (Esc)")
+        }
+        ToolbarItem {
+            Toggle(isOn: zoomed) {
+                Label("Zoom", systemImage: "plus.magnifyingglass")
+            }
+            .toggleStyle(.button)
+            .help("Zoom to 100%, or back to fitting the window (Z)")
+        }
+        ToolbarItem {
+            Toggle(isOn: $showsFilmstrip) {
+                Label("Filmstrip", systemImage: "film")
+            }
+            .toggleStyle(.button)
+            .help(showsFilmstrip ? "Hide the photos either side" : "Show the photos either side")
+        }
+    }
+
+    private var zoomed: Binding<Bool> {
+        Binding(get: { model.isZoomed }, set: { if $0 != model.isZoomed { model.toggleZoom() } })
+    }
+
+    @ToolbarContentBuilder private var gridToolbar: some ToolbarContent {
         ToolbarItem {
             Toggle(isOn: $showsFilters) {
                 Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
@@ -136,18 +279,6 @@ struct LibraryView: View {
             .frame(width: 110)
             .help("Thumbnail size")
         }
-        ToolbarItem {
-            Menu {
-                Button("Read Every Folder Again") { model.scan(everything: true) }
-                    .help("Read every folder, even those whose date says nothing changed")
-            } label: {
-                Label("Update Library", systemImage: "arrow.clockwise")
-            } primaryAction: {
-                model.scan()
-            }
-            .keyboardShortcut("r")
-            .help("Look for photos added to your locations, or gone from them")
-        }
     }
 
     /// Remembered for every card and folder, so it lives in the settings.
@@ -164,6 +295,7 @@ private struct LibrarySectionPictures: View {
     let width: Double
     let height: Double
     let square: Bool
+    let focus: FocusState<Bool>.Binding
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -212,13 +344,21 @@ private struct LibrarySectionPictures: View {
             onAspect: { [layout = section.layout] in model.learnAspect($0, of: tile, at: index, in: layout) },
             caption: whereabouts.detail,
             source: whereabouts.drive,
-            isDimmed: section.offline.contains(item.id)
+            isDimmed: section.offline.contains(item.id),
+            preview: .viewer
         ) {
-            model.previewURL = tile.previewFile.url
+            model.view(tile.id)
         }
+        .overlay { LibrarySelectionRing(model: model, id: tile.id) }
         .id(tile.id)
-        .onTapGesture(count: 2) { model.previewURL = tile.previewFile.url }
+        .onTapGesture {
+            model.select(tile.id)
+            focus.wrappedValue = true
+        }
+        // A double click picks it as its first click does, then shows it.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(tile.id) })
         .contextMenu {
+            Button("View") { model.view(tile.id) }
             Button("Quick Look") { model.previewURL = tile.previewFile.url }
             Button("Show in Locations") {
                 if !app.reveal(file: tile.files[0].url) {
@@ -235,6 +375,28 @@ private struct LibrarySectionPictures: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The ring round the picked photo. A view of its own, so picking another redraws two of
+/// these rather than every tile. The picked one says where it is, for the viewer to open
+/// out of and close back into.
+private struct LibrarySelectionRing: View {
+    let model: LibraryModel
+    let id: String
+
+    var body: some View {
+        if model.selected == id {
+            RoundedRectangle(cornerRadius: 3)
+                .strokeBorder(Color.accentColor, lineWidth: 3)
+                .allowsHitTesting(false)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LibraryView.space)) } action: {
+                    model.selectedFrame = $0
+                }
+                .onDisappear {
+                    if model.selected == id { model.selectedFrame = nil }
+                }
         }
     }
 }

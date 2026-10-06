@@ -119,6 +119,7 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "debugShowPhotos") { selection = .photos }
         if UserDefaults.standard.bool(forKey: "debugShowLibrary") { selection = .library }
         DebugLibrary.applyIfRequested(library)
+        DebugLibrary.runViewerScript(library)
         if UserDefaults.standard.bool(forKey: "debugShowBackup") { selection = .backup }
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
             reveal(URL(filePath: path, directoryHint: .isDirectory))
