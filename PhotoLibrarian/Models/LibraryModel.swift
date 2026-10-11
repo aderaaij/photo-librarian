@@ -220,7 +220,12 @@ final class LibraryModel {
             phase = .failed(indexError ?? "The library's index couldn't be opened.")
             return
         }
-        guard isShown || catalog != nil else { return }
+        guard isShown || catalog != nil else {
+            // No one's looked at All Photos, so there's no catalog to read; a renamed roll's
+            // details still follow it, for Locations and `photolib film`.
+            if followRenames { followRenamedRolls(index) }
+            return
+        }
         if catalog == nil { phase = .loading }
         let previous = catalogRead
         let roots = roots
@@ -244,12 +249,36 @@ final class LibraryModel {
                     filter.selected[.film] = nil
                 }
                 refreshVisible()
-                followMoves(moves)
+                await followMoves(moves)
             } catch {
                 phase = .failed(error.localizedDescription)
                 Log.library.error("Couldn't read the library: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Renamed rolls found from the index's file names alone, without a catalog.
+    private func followRenamedRolls(_ index: LibraryIndex) {
+        let previous = catalogRead
+        let roots = roots.map(\.path)
+        catalogRead = Task {
+            await previous?.value
+            await filmRolls.waitUntilRead()
+            let rolls = FilmFolders(filmRolls.records)
+            guard !rolls.isEmpty else { return }
+            do {
+                await followMoves(try await Self.renamedRolls(index, roots: roots, rolls: rolls))
+            } catch {
+                Log.library.error("Couldn't look for renamed rolls: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    @concurrent
+    nonisolated static func renamedRolls(
+        _ index: LibraryIndex, roots: [String], rolls: FilmFolders
+    ) async throws -> [(id: Int64, folder: String)] {
+        rolls.moved(folders: try index.fileNames(under: roots), roots: roots)
     }
 
     /// The catalog, and the film rolls whose folders were renamed (`FilmFolders.moved`).
@@ -273,10 +302,10 @@ final class LibraryModel {
     }
 
     /// Rolls found again under another name: their details follow them, once.
-    private func followMoves(_ moves: [(id: Int64, folder: String)]) {
+    private func followMoves(_ moves: [(id: Int64, folder: String)]) async {
         let new = moves.filter { followedMoves.insert("\($0.id)→\($0.folder)").inserted }
         guard !new.isEmpty else { return }
-        Task { await filmRolls.moved(new) }
+        await filmRolls.moved(new)
     }
 
     /// Narrows the catalog and lays it out in days, off the main actor: tens of thousands of
@@ -656,6 +685,8 @@ final class LibraryModel {
         guard index != nil else { return nil }
         scan(everything: everything)
         await scanTask?.value
+        // And the rolls it found renamed, so `photolib film` has them at once.
+        await catalogRead?.value
         return lastReport
     }
 

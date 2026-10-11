@@ -115,8 +115,9 @@ What's being imported decides how it's filed (`ImportProfile`, `Filing`):
   there. `filmRoll` stays what an import was given. A record's folder is relative to its
   root (`film/2026/Roll8264 G200 2343`) and matched by the end of any folder's path
   (`FilmFolders`), so the SSD's and the NAS's copies share it and nothing stats a drive. Its
-  frames' names find it again after a rename (`FilmFolders.moved`, followed after each
-  catalog read): names, not fingerprints, because Lightroom writes keywords into scans.
+  frames' names find it again after a rename (`FilmFolders.moved`, followed after each full
+  scan from the index's file names, whether or not All Photos has been opened): names, not
+  fingerprints, because Lightroom writes keywords into scans.
   **Nothing is written into the scans, and the app never renames a folder** (the one rule):
   the name a roll's details give it is shown, to rename by on both drives, with Lightroom.
   `photolib film` and Locations' headings (`FolderRollAccessory`) set them after import.

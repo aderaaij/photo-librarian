@@ -295,6 +295,35 @@ struct LibraryTests {
         #expect(catalog.items.first { $0.capture.dayKey == DayKey(year: 2026, month: 9, day: 12) }?.camera == "SP-3000")
     }
 
+    /// Renamed on both drives, a roll's folder is found again from what the index holds,
+    /// whether or not anyone's looked at All Photos.
+    @Test func aRollRenamedOnBothDrivesIsFoundInTheIndex() async throws {
+        let archive = try Archive()
+        let old = "film/2026/Roll8264 G200 2343"
+        let new = "film/2026/2026-08-31 Kodak Gold 200 (8264)"
+        for (number, name) in ["01.jpg", "02.jpg"].enumerated() {
+            try Fixture.jpeg(at: archive.ssd.appending(path: "\(old)/\(name)"), shade: 0.1 * Double(number + 1))
+            try archive.copy("\(old)/\(name)", from: archive.ssd, to: archive.nas)
+        }
+        await archive.scan()
+        var roll = RollDetailsRecord(
+            folder: old, frames: ["01.jpg", "02.jpg"], details: FilmDetails(developed: DayKey(year: 2026, month: 8, day: 31))
+        )
+        roll.id = 1
+        let rolls = FilmFolders([roll])
+        let roots = archive.roots.map(\.path)
+        #expect(rolls.moved(folders: try archive.index.fileNames(under: roots), roots: roots).isEmpty)
+
+        for drive in [archive.ssd, archive.nas] {
+            try FileManager.default.moveItem(at: drive.appending(path: old), to: drive.appending(path: new))
+        }
+        await archive.scan()
+
+        let moves = rolls.moved(folders: try archive.index.fileNames(under: roots), roots: roots)
+        #expect(moves.map(\.id) == [1])
+        #expect(moves.map(\.folder) == [new])
+    }
+
     private func counts(_ result: LibraryCatalog.Result, _ facet: LibraryFacet) -> [String: Int] {
         Dictionary(uniqueKeysWithValues: (result.facets[facet] ?? []).map { ($0.value, $0.count) })
     }

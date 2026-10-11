@@ -341,6 +341,19 @@ public final class LibraryIndex: Sendable {
         return rows.filter { row in roots.contains { row.file.folder == $0 || row.file.folder.hasPrefix($0 + "/") } }
     }
 
+    /// The names of the files in each folder under `roots`, and nothing else: where a film
+    /// roll's frames are now (`FilmFolders.moved`), without reading a catalog's worth.
+    public func fileNames(under roots: [String]) throws -> [String: Set<String>] {
+        let rows = try db.read { db in try Row.fetchAll(db, sql: "SELECT folder, name FROM file") }
+        var names: [String: Set<String>] = [:]
+        for row in rows {
+            let folder: String = row["folder"]
+            guard roots.contains(where: { folder == $0 || folder.hasPrefix($0 + "/") }) else { continue }
+            names[folder, default: []].insert(row["name"])
+        }
+        return names
+    }
+
     public func roots() throws -> [IndexedRoot] {
         try db.read { db in try IndexedRoot.fetchAll(db) }
     }
