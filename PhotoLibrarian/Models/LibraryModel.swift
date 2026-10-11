@@ -122,6 +122,10 @@ final class LibraryModel {
     @ObservationIgnored var isBusy: @MainActor () -> Bool = { false }
 
     @ObservationIgnored private let settings: ImportSettings
+    /// Film rolls the library has details for: their frames are dated and described by them.
+    @ObservationIgnored private let filmRolls: FilmRollsModel
+    /// Renamed rolls already followed, so a move that can't be made isn't tried every read.
+    @ObservationIgnored private var followedMoves: Set<String> = []
     @ObservationIgnored private var isShown = false
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var scanAgain = false
@@ -136,8 +140,9 @@ final class LibraryModel {
     @ObservationIgnored private var lightroomTask: Task<Void, Never>?
     @ObservationIgnored private var lightroomObserver: (any NSObjectProtocol)?
 
-    init(settings: ImportSettings) {
+    init(settings: ImportSettings, filmRolls: FilmRollsModel) {
         self.settings = settings
+        self.filmRolls = filmRolls
         do {
             if let path = settings.indexPath {
                 index = try LibraryIndex(path: path)
@@ -187,6 +192,11 @@ final class LibraryModel {
         reloadCatalog()
     }
 
+    /// A film roll's details changed: its frames are dated and described by them.
+    func rollsChanged() {
+        reloadCatalog()
+    }
+
     // MARK: Showing
 
     /// The view's on screen: read the catalog, and the drives if they haven't been.
@@ -203,7 +213,9 @@ final class LibraryModel {
         isShown = false
     }
 
-    private func reloadCatalog() {
+    /// `followRenames` once a scan's gone through every location: only then is a roll whose
+    /// folder isn't there renamed, rather than not read yet (`FilmFolders.moved`).
+    private func reloadCatalog(followRenames: Bool = false) {
         guard let index else {
             phase = .failed(indexError ?? "The library's index couldn't be opened.")
             return
@@ -216,15 +228,23 @@ final class LibraryModel {
         let lightroom = lightroomCatalogURL != nil
         catalogRead = Task {
             await previous?.value
+            await filmRolls.waitUntilRead()
+            let rolls = filmRolls.records
             do {
-                let catalog = try await Self.readCatalog(index, roots: roots, stacked: stacked, lightroom: lightroom)
+                let (catalog, moves) = try await Self.readCatalog(
+                    index, roots: roots, stacked: stacked, lightroom: lightroom, rolls: rolls, followRenames: followRenames
+                )
                 self.catalog = catalog
                 // Without a catalog, Lightroom's facets have no columns: a choice in one would
-                // narrow the grid unseen.
+                // narrow the grid unseen. Nor has Film without a roll.
                 if !catalog.hasLightroom, filter.selected.keys.contains(where: \.isLightroom) {
                     filter.selected = filter.selected.filter { !$0.key.isLightroom }
                 }
+                if catalog.filmItems == 0, filter.selected[.film] != nil {
+                    filter.selected[.film] = nil
+                }
                 refreshVisible()
+                followMoves(moves)
             } catch {
                 phase = .failed(error.localizedDescription)
                 Log.library.error("Couldn't read the library: \(error.localizedDescription, privacy: .public)")
@@ -232,16 +252,31 @@ final class LibraryModel {
         }
     }
 
+    /// The catalog, and the film rolls whose folders were renamed (`FilmFolders.moved`).
     @concurrent
     nonisolated static func readCatalog(
-        _ index: LibraryIndex, roots: [LibraryRoot], stacked: Bool, lightroom: Bool
-    ) async throws -> LibraryCatalog {
+        _ index: LibraryIndex, roots: [LibraryRoot], stacked: Bool, lightroom: Bool, rolls: [RollDetailsRecord],
+        followRenames: Bool = false
+    ) async throws -> (LibraryCatalog, [(id: Int64, folder: String)]) {
         let started = ContinuousClock.now
         let rows = try index.catalogRows(under: roots.map(\.path))
         let photos = lightroom ? try index.lightroomPhotos() : []
-        let catalog = LibraryCatalog(rows: rows, roots: roots, stacked: stacked, lightroom: photos)
+        let folders = FilmFolders(rolls)
+        let catalog = LibraryCatalog(rows: rows, roots: roots, stacked: stacked, lightroom: photos, rolls: folders)
+        var moves: [(id: Int64, folder: String)] = []
+        if followRenames, !folders.isEmpty {
+            let names = Dictionary(grouping: rows, by: \.file.folder).mapValues { Set($0.map(\.file.name)) }
+            moves = folders.moved(folders: names, roots: roots.map(\.path))
+        }
         Log.library.notice("Read the library: \(rows.count) files, \(catalog.items.count) items in \(ContinuousClock.now - started, privacy: .public)")
-        return catalog
+        return (catalog, moves)
+    }
+
+    /// Rolls found again under another name: their details follow them, once.
+    private func followMoves(_ moves: [(id: Int64, folder: String)]) {
+        let new = moves.filter { followedMoves.insert("\($0.id)→\($0.folder)").inserted }
+        guard !new.isEmpty else { return }
+        Task { await filmRolls.moved(new) }
     }
 
     /// Narrows the catalog and lays it out in days, off the main actor: tens of thousands of
@@ -630,8 +665,9 @@ final class LibraryModel {
         guard let index else { throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: indexError ?? "No index."]) }
         await catalogRead?.value
         if let catalog { return catalog }
-        let catalog = try await Self.readCatalog(
-            index, roots: roots, stacked: settings.stackPairs, lightroom: lightroomCatalogURL != nil
+        await filmRolls.waitUntilRead()
+        let (catalog, _) = try await Self.readCatalog(
+            index, roots: roots, stacked: settings.stackPairs, lightroom: lightroomCatalogURL != nil, rolls: filmRolls.records
         )
         if self.catalog == nil {
             self.catalog = catalog
@@ -662,7 +698,7 @@ final class LibraryModel {
         scanProgress = nil
         lastReport = report
         if !report.cancelled { lastScanned = .now }
-        reloadCatalog()
+        reloadCatalog(followRenames: !report.cancelled)
         syncLightroom()
     }
 

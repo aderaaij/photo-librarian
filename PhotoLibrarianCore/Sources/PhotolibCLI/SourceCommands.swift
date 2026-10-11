@@ -25,19 +25,23 @@ struct PickOptions: ParsableArguments {
     }
 }
 
-/// A film roll's details, typed in before importing it.
-struct RollOptions: ParsableArguments {
-    @Option(name: .customLong("roll-name"), help: ArgumentHelp("Rename the roll (one roll: pick it with --roll).", valueName: "name"))
-    var name: String?
-
+/// What a film roll can't say about itself: before it's imported (`import`, `plan`), or for
+/// its folder after (`film set`).
+struct FilmDetailOptions: ParsableArguments {
     @Option(help: ArgumentHelp("The day the roll was developed: it decides the year folder.", valueName: "yyyy-MM-dd"))
     var developed: String?
 
     @Option(help: ArgumentHelp("The camera it was shot with. Empty clears it.", valueName: "name"))
     var camera: String?
 
-    @Option(help: ArgumentHelp("The film stock. Empty clears it.", valueName: "name"))
+    @Option(help: ArgumentHelp("The film stock, e.g. \"Kodak Gold 200\"; a lab's code (G200) works. Empty clears it.", valueName: "name"))
     var stock: String?
+
+    @Option(parsing: .unconditional, help: ArgumentHelp("Stops it was pushed or pulled in development: +1, -1. 0 or empty clears it.", valueName: "stops"))
+    var push: String?
+
+    @Option(name: .customLong("lab-roll"), help: ArgumentHelp("The lab's roll number, on the negatives' sleeve. Empty clears it.", valueName: "number"))
+    var labRoll: String?
 
     @Option(name: .customLong("shot-from"), help: ArgumentHelp("The first day it was shot. Empty clears it.", valueName: "yyyy-MM-dd"))
     var shotFrom: String?
@@ -45,9 +49,27 @@ struct RollOptions: ParsableArguments {
     @Option(name: .customLong("shot-to"), help: ArgumentHelp("The last day it was shot. Empty clears it.", valueName: "yyyy-MM-dd"))
     var shotTo: String?
 
+    func edit(name: String? = nil) -> RollEdit {
+        RollEdit(
+            name: name, developed: developed, camera: camera, stock: stock, push: push, labRoll: labRoll,
+            shotFrom: shotFrom, shotTo: shotTo
+        )
+    }
+}
+
+/// A film roll's details, typed in before importing it.
+struct RollOptions: ParsableArguments {
+    @Option(name: .customLong("roll-name"), help: ArgumentHelp(
+        "Name the roll's folder (one roll: pick it with --roll). Without it, its details name it. Empty goes back to that.",
+        valueName: "name"
+    ))
+    var name: String?
+
+    @OptionGroup var details: FilmDetailOptions
+
     /// The edit for each roll picked with `--roll`, or for every roll.
     func edits(for rolls: [String]) -> [RollEdit] {
-        let edit = RollEdit(name: name, developed: developed, camera: camera, stock: stock, shotFrom: shotFrom, shotTo: shotTo)
+        let edit = details.edit(name: name)
         guard !edit.isEmpty else { return [] }
         if rolls.isEmpty { return [edit] }
         return rolls.map { roll in
@@ -88,7 +110,9 @@ struct Plan: ParsableCommand {
 
             Camera imports go to {yyyy}/{MM}/{dd} by the camera's clock. Film goes to \
             film/{yyyy}/{roll}, the year it was developed: --profile film, and the roll options \
-            set a roll's details first. Both roots use the same layout.
+            set a roll's details first. A roll's folder is named by them — 2026-08-31 Kodak Gold \
+            200 (8264): developed, film, push, lab roll — unless --roll-name names it. Both \
+            roots use the same layout.
             """
     )
 
@@ -133,7 +157,7 @@ struct Import: ParsableCommand {
 
                 photolib import FUJI_X
                 photolib import FUJI_X --day 2026-09-25 --dry-run
-                photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 --stock "Gold 200"
+                photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 --stock G200 --camera "Olympus 35 RC"
             """
     )
 

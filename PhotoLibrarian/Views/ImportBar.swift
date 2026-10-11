@@ -65,9 +65,19 @@ struct ImportReadyView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(model.selection.isEmpty || !app.primaryOnline)
-            .help(app.primaryOnline ? "Copy the selection and verify every copy (⌘↩)" : "The import folder isn't connected")
+            .disabled(model.selection.isEmpty || !app.primaryOnline || !model.rollsDevelopedInFuture.isEmpty)
+            .help(importHelp)
         }
+    }
+}
+
+extension ImportReadyView {
+    private var importHelp: String {
+        if !app.primaryOnline { return "The import folder isn't connected" }
+        if let roll = model.rollsDevelopedInFuture.first {
+            return "\(roll.source) says it was developed after today: fix its date first"
+        }
+        return "Copy the selection and verify every copy (⌘↩)"
     }
 }
 

@@ -153,6 +153,13 @@ struct LocationView: View {
                                 isOpenFolder: section.id == openKey
                             ) {
                                 model.reveal(section.folder)
+                            } accessory: {
+                                FolderRollAccessory(
+                                    folder: section.folder,
+                                    folderKey: section.id,
+                                    rootKey: model.location.id,
+                                    files: section.items.flatMap(\.files)
+                                )
                             }
                         }
                     }
@@ -374,13 +381,15 @@ struct ScrollingIntoView: ViewModifier {
 
 /// A folder's heading, with a rule under it: its date or name, where it is, how many photos
 /// and videos it has, and the way into it.
-struct FolderSectionHeader: View {
+struct FolderSectionHeader<Accessory: View>: View {
     let title: String
     let path: String?
     let photos: Int
     let videos: Int
     let isOpenFolder: Bool
     let open: () -> Void
+    /// After the heading: a film roll's details, in Locations.
+    @ViewBuilder var accessory: Accessory
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -397,6 +406,7 @@ struct FolderSectionHeader: View {
                 }
                 .lineLimit(1)
                 Spacer()
+                accessory
                 count
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -419,6 +429,14 @@ struct FolderSectionHeader: View {
         case (_, 0): Text("^[\(photos) photo](inflect: true)")
         case (0, _): Text("^[\(videos) video](inflect: true)")
         default: Text("^[\(photos) photo](inflect: true), ^[\(videos) video](inflect: true)")
+        }
+    }
+}
+
+extension FolderSectionHeader where Accessory == EmptyView {
+    init(title: String, path: String?, photos: Int, videos: Int, isOpenFolder: Bool, open: @escaping () -> Void) {
+        self.init(title: title, path: path, photos: photos, videos: videos, isOpenFolder: isOpenFolder, open: open) {
+            EmptyView()
         }
     }
 }

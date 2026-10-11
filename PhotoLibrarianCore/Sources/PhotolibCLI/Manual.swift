@@ -57,6 +57,8 @@ enum Manual {
           never over an existing one and never inside the archive's folders.
         - `plan` and `import --dry-run` change nothing, not even the import showing in the
           window.
+        - `film set` keeps a roll's details in the app's library. Nothing is written into the
+          scans, and no folder is renamed.
         - `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
           date, location — never the photo. Photos syncs them to every device. It needs ids,
           dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.
@@ -125,8 +127,12 @@ enum Manual {
         - **Camera**: `{yyyy}/{MM}/{dd}` by the camera's clock (EXIF `DateTimeOriginal`; a
           video's file date). A RAW and its JPEG are one *shot*.
         - **Film**: `film/{yyyy}/{roll}`, where the year is the year the roll was **developed**
-          — never a frame's date. A roll is one source folder. Set its details with
-          `--developed`, `--roll-name`, `--camera`, `--stock`, `--shot-from`, `--shot-to`.
+          — never a frame's date. A roll is one source folder, and its folder is named by its
+          details: `2026-08-31 Kodak Gold 200 (8264)` — developed, film, push, the lab's roll
+          number — unless `--roll-name` names it. They're guessed from the lab's folder and file
+          names; set them with `--developed`, `--camera`, `--stock`, `--push`, `--lab-roll`,
+          `--shot-from`, `--shot-to`. A roll developed after today doesn't import. After
+          import, `photolib film` keeps a folder's details in the app's library.
         - **iCloud Photos**: into the import folder with the camera layout, by the day each was
           taken.
         - The backup folder has the same layout as the import folder.
@@ -151,7 +157,14 @@ enum Manual {
         ```sh
         photolib plan ~/Downloads/Roll8264 --profile film
         photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 \\
-            --camera "Olympus 35 RC" --stock "Gold 200"
+            --camera "Olympus 35 RC" --stock G200
+        ```
+
+        Give a roll that's already filed its details, and get its Lightroom keywords:
+
+        ```sh
+        photolib film show "film/2026/Roll8264 G200 2343"     # what the folder suggests
+        photolib film set "film/2026/Roll8264 G200 2343" --camera "Olympus 35 RC" --push +1
         ```
 
         Check the backup, then run it:
@@ -249,6 +262,12 @@ enum Manual {
           backupFolder, files, bytes, pendingBackups, rolls}]`; `history show` adds `folders`,
           `rolls` and `files: [{name, size, sha256, captured, camera, primaryPath,
           primaryVerifiedAt, backupPath, backupVerifiedAt}]`.
+        - **Roll** (inside a source) → `{id (its source folder), name, suggestedName, source,
+          developed, developedInFuture?, camera?, stock?, push?, labRoll?, exposureIndex?,
+          shotFrom?, shotTo?, keywords, frames, folder?}`.
+        - `film`, `film show`, `film set` → `{folder (under its root), paths, saved, developed,
+          camera?, stock?, push?, labRoll?, exposureIndex?, shotFrom?, shotTo?, frames,
+          keywords, suggestedName, updatedAt?}`; `film` gives a list. `saved: false` is a guess.
         - `backups pending` → `{count, backupFolderOnline, files, truncated}`; `backups resume`
           → a report.
         - **Mirror** (`mirrors`, `mirrors show`) → `{id, name, source, destination, include,
@@ -265,12 +284,15 @@ enum Manual {
           scanning, progress?, lastScannedAt, lastScan, lightroom?: {catalog, state:
           waiting|reading|read|failed|off, message, readAt, photos, matched}}`.
         - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
-          location: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
-          takenFrom: exif|movie|fileDate, camera, lens, focalLength, fNumber, exposureTime, iso,
-          width, height, latitude, longitude, locations, files: [{type, paths}], lightroom?:
-          {path, flag: picked|rejected|null, rating, label, keywords, collections, caption}}`:
-          one photo, with every copy of each of its files, the import folder's first. Facets
-          with a catalog also have `keyword`, `collection`, `flag`, `rating` and `label`.
+          location|film: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+          takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
+          exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
+          paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
+          collections, caption}, film?}`: one photo, with every copy of each of its files, the
+          import folder's first. `film` is its roll (as `film show` gives it), when the library
+          has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
+          the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
+          and `label`.
         - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
           filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
         - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.

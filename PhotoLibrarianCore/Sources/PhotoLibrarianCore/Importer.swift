@@ -203,18 +203,24 @@ public struct Importer: Sendable {
         }
 
         for roll in rolls {
-            guard let landed = placed.first(where: { $0.folderPath == roll.id }) else { continue }
+            let frames = placed.filter { $0.folderPath == roll.id }
+            guard let landed = frames.first else { continue }
+            let folder = URL(filePath: landed.record.primaryPath).deletingLastPathComponent()
             insert(FilmRollRecord(
                 id: nil,
                 sessionId: session.id,
                 name: roll.name,
-                developed: roll.developed.description,
-                camera: roll.camera,
-                stock: roll.stock,
-                shotFrom: roll.shotFrom?.description,
-                shotTo: roll.shotTo?.description,
-                folder: URL(filePath: landed.record.primaryPath).deletingLastPathComponent().path(percentEncoded: false)
+                developed: roll.details.developed.description,
+                camera: roll.details.camera,
+                stock: roll.details.stock,
+                shotFrom: roll.details.shotFrom?.description,
+                shotTo: roll.details.shotTo?.description,
+                folder: folder.path(percentEncoded: false)
             ))
+            // What's known about the roll from now on, wherever it's filed.
+            if let relative = FilmFolders.relative(folder.folderKey, roots: [primary.root.folderKey]) {
+                saveRoll(RollDetailsRecord(folder: relative, frames: frames.map(\.record.fileName), details: roll.details))
+            }
         }
 
         // Stage 2: primary → backup. From the verified copy rather than the card: it is
@@ -335,6 +341,12 @@ public struct Importer: Sendable {
     func save(_ session: ImportSession) {
         do { try store?.save(session) } catch {
             Log.store.error("Couldn't save import session: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func saveRoll(_ roll: RollDetailsRecord) {
+        do { try store?.saveRoll(roll, keepingKnown: true) } catch {
+            Log.store.error("Couldn't keep roll \(roll.folder, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 

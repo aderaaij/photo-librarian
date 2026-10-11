@@ -134,9 +134,10 @@ enum Text {
         if let backup = plan.backupFolder { out.append("Backup folder: \(backup)") }
         if let rolls = plan.source.rolls, !rolls.isEmpty {
             out.append("")
-            out.append(Format.table([["Roll", "Developed", "Frames", "Camera", "Stock", "Shot", "Folder"]] + rolls.map { roll in
+            out.append(Format.table([["Delivered as", "Developed", "Frames", "Camera", "Film", "Push", "Shot", "Folder"]] + rolls.map { roll in
                 [
-                    roll.name, roll.developed, String(roll.frames), roll.camera ?? "—", roll.stock ?? "—",
+                    roll.source, roll.developed + (roll.developedInFuture == true ? " (after today!)" : ""), String(roll.frames),
+                    roll.camera ?? "—", roll.stock ?? "—", roll.push.map { $0 > 0 ? "+\($0)" : "\($0)" } ?? "—",
                     [roll.shotFrom, roll.shotTo].compactMap(\.self).joined(separator: "…").nilIfEmpty ?? "—",
                     roll.folder ?? "—",
                 ]

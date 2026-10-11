@@ -171,6 +171,16 @@ extension CommandServer {
                 : nil
             return .done(result(previewed, report: nil, safety: safety))
         }
+        if preview.profile == .film {
+            let folders = Set(previewed.map(\.item.folderPath))
+            let today = DayKey(.now)
+            if let roll = preview.rolls.first(where: { folders.contains($0.id) && $0.details.isDeveloped(after: today) }) {
+                throw CommandError(.invalidArgument, """
+                    \(roll.source) says it was developed on \(roll.details.developed), after today: \
+                    give the day with --developed (and --roll “\(roll.source)”).
+                    """)
+            }
+        }
         guard await Self.isAvailableFolder(primary.root) else {
             throw CommandError(.unavailable, "\(primary.driveName) isn't connected: \(primary.root.path(percentEncoded: false)) isn't there.")
         }
@@ -283,7 +293,7 @@ extension CommandServer {
         let match = rolls.first { $0.id.lowercased() == wanted || $0.name.lowercased() == wanted }
             ?? rolls.first { URL(filePath: $0.id).lastPathComponent.lowercased() == wanted }
         guard let match else {
-            let names = rolls.map(\.name).joined(separator: ", ")
+            let names = rolls.map(\.source).joined(separator: ", ")
             throw CommandError(.notFound, "No roll “\(reference)”. The rolls are: \(names.isEmpty ? "none" : names).")
         }
         return match
@@ -304,43 +314,61 @@ extension CommandServer {
 }
 
 /// A roll edit with its dates read, so a mistyped one is found before anything changes.
-private struct ParsedRollEdit {
+struct ParsedRollEdit {
     let roll: String?
+    /// Empty: back to the name its details give it.
     let name: String?
     let developed: DayKey?
     let camera: String??
     let stock: String??
+    let push: Int??
+    let labRoll: String??
     let shotFrom: DayKey??
     let shotTo: DayKey??
 
     init(_ edit: RollEdit) throws {
         roll = edit.roll
-        if let name = edit.name?.trimmingCharacters(in: .whitespaces) {
-            guard !name.isEmpty else { throw CommandError(.invalidArgument, "A roll's name can't be empty.") }
-            self.name = name
-        } else {
-            name = nil
-        }
+        name = edit.name?.trimmingCharacters(in: .whitespaces)
         developed = try edit.developed.map { try CommandServer.day($0, "The development day") }
         // An empty value clears what was there.
-        camera = edit.camera.map { $0.isEmpty ? nil : $0 }
-        stock = edit.stock.map { $0.isEmpty ? nil : $0 }
+        camera = edit.camera.map(Self.cleared)
+        stock = edit.stock.map(Self.cleared).map { $0.map { FilmStock.known(named: $0)?.title ?? $0 } }
+        push = try edit.push.map { text in
+            let text = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "−", with: "-")
+            guard !text.isEmpty else { return nil }
+            guard let stops = Int(text.hasPrefix("+") ? String(text.dropFirst()) : text), (-3...3).contains(stops) else {
+                throw CommandError(.invalidArgument, "The push “\(text)” isn't stops from -3 to +3, like +1.")
+            }
+            return stops == 0 ? nil : stops
+        }
+        labRoll = edit.labRoll.map(Self.cleared)
         shotFrom = try edit.shotFrom.map { $0.isEmpty ? nil : try CommandServer.day($0, "The first day shot") }
         shotTo = try edit.shotTo.map { $0.isEmpty ? nil : try CommandServer.day($0, "The last day shot") }
     }
 
+    private static func cleared(_ text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
     func apply(to rolls: inout [FilmRoll]) throws {
         let ids = try roll.map { [try CommandServer.roll($0, in: rolls).id] } ?? rolls.map(\.id)
-        if name != nil, ids.count > 1 {
+        if let name, !name.isEmpty, ids.count > 1 {
             throw CommandError(.invalidArgument, "A name is for one roll: pick it with --roll.")
         }
         for index in rolls.indices where ids.contains(rolls[index].id) {
             if let name { rolls[index].name = name }
-            if let developed { rolls[index].developed = developed }
-            if let camera { rolls[index].camera = camera }
-            if let stock { rolls[index].stock = stock }
-            if let shotFrom { rolls[index].shotFrom = shotFrom }
-            if let shotTo { rolls[index].shotTo = shotTo }
+            apply(to: &rolls[index].details)
         }
+    }
+
+    func apply(to details: inout FilmDetails) {
+        if let developed { details.developed = developed }
+        if let camera { details.camera = camera }
+        if let stock { details.stock = stock }
+        if let push { details.push = push }
+        if let labRoll { details.labRoll = labRoll }
+        if let shotFrom { details.shotFrom = shotFrom }
+        if let shotTo { details.shotTo = shotTo }
     }
 }

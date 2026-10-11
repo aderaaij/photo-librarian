@@ -90,16 +90,40 @@ What's being imported decides how it's filed (`ImportProfile`, `Filing`):
 
 - **Camera**: `{yyyy}/{MM}/{dd}` by capture date, grid grouped by day.
 - **Film**: `film/{yyyy}/{roll}`, grid grouped by roll. A roll is one source folder
-  (`FilmRoll`, named after the folder the lab delivered, e.g. `Roll8264 G200 2343`).
-  **`{yyyy}` for film is the year the roll was developed** (`FilmRoll.developed`), never a
-  frame's date. A scan has no capture time: the date inside it is when it was scanned,
+  (`FilmRoll`; `source` is the folder the lab delivered, e.g. `Roll8264 G200 2343`).
+  **`{yyyy}` for film is the year the roll was developed** (`FilmDetails.developed`), never
+  a frame's date. A scan has no capture time: the date inside it is when it was scanned,
   or whatever was typed in later. A roll can also be shot across New Year, so no shot
   year is ever safe to file by. The development date is the one date every roll has
   exactly one of, so a roll never splits.
   `FilmTests.aRollShotAcrossNewYearStaysInOneFolder` pins this.
-- When a roll was shot (`shotFrom`/`shotTo`), the camera and the stock are details kept in
-  `filmRoll` in the library, for finding things later. They're never written into the
-  scans (the one rule).
+- **A roll's details name its folder** (`FilmDetails.folderName`, the user's choice
+  2026-10-11): developed, film, push, the lab's roll number — `2026-08-31 Kodak Gold 200
+  (8264)`, `2026-08-19 Kodak Gold 200 +1 (6696)`. Date first, so folders sort by it and
+  `FolderDate` heads them by it; the lab's number is on the negatives' sleeve, and keeps two
+  rolls of one film developed together apart. Without a number, a clash gets ` 2`
+  (`FilmRoll.numbered`); a name typed in (`customName`) is the user's.
+- **The details are guessed from the delivery** (`FilmDetails.guess`): film, push and lab
+  number from the folder's name (`FilmStock` knows labs' codes, `G200`, `S400`); the
+  development day from a date-first folder name, then the lab's file names
+  (`31_08_2026_0001.jpg`, the day scanned), then the frames' dates. A day after today is
+  never guessed, and **a roll developed after today doesn't import** (a scanner's clock a
+  year out once filed a roll under a year that hadn't come). The camera comes from the
+  frames' headers, never a film scanner (`ImportProfile.isScanner`): a lab's scans name it.
+- **What's known about a roll is `rollDetails` in `LibraryStore`** (`RollDetailsRecord`:
+  camera, stock, push, lab roll, developed, shot from/to), the user's work like everything
+  there. `filmRoll` stays what an import was given. A record's folder is relative to its
+  root (`film/2026/Roll8264 G200 2343`) and matched by the end of any folder's path
+  (`FilmFolders`), so the SSD's and the NAS's copies share it and nothing stats a drive. Its
+  frames' names find it again after a rename (`FilmFolders.moved`, followed after each
+  catalog read): names, not fingerprints, because Lightroom writes keywords into scans.
+  **Nothing is written into the scans, and the app never renames a folder** (the one rule):
+  the name a roll's details give it is shown, to rename by on both drives, with Lightroom.
+  `photolib film` and Locations' headings (`FolderRollAccessory`) set them after import.
+- A roll's Lightroom keywords (`FilmDetails.keywords`) follow the user's catalog:
+  `Film > Kodak > Gold 200`, `Film > Camera > Olympus 35 RC`, `Film > Exposure > EI 400`,
+  `Film > Development > Push +1`. The app only copies them, to paste into Lightroom's
+  Keywording panel, where `>` makes the hierarchy; it never writes the catalog.
 - There's one template per profile, used for **both** roots, so the backup mirrors the
   import folder. An empty template field means the default.
 - `ImportProfile.suggested` picks the start: cards and anything with a RAW are camera; a
@@ -319,6 +343,8 @@ added with "Add Location…" (the `locationPaths` default; a test run passes its
 the list.
 
 - **Read-only.** The viewer lists and shows; it never creates, renames, moves or deletes.
+  A folder under `film`, or one the library has roll details for, has them in its heading
+  (`FolderRollAccessory`): kept in `LibraryStore`, never on disk.
 - Each location is a folder tree in the sidebar, like Lightroom's Folders panel
   (`FolderNode`). A folder's own folders are listed the first time it's expanded — one
   listing, never a walk — and until then it shows a disclosure triangle. The sidebar's
@@ -406,7 +432,9 @@ the same timeline.
   found; its items show dimmed, from the thumbnail cache. Rows go only when a folder that was
   read no longer has them, or a location is removed (`LibraryIndex.prune`).
 - Dated as an import files them: a still by EXIF, a video by its file date unless it carries
-  a QuickTime date with an offset (a phone's), anything else by its file date. An item is a
+  a QuickTime date with an offset (a phone's), anything else by its file date. **A frame of a
+  roll with details is the roll's**: dated the day it was first shot, else developed, with
+  the roll's camera, and the Film facet (`LibraryFacet.film`) narrows by stock. An item is a
   shot: a RAW and its JPEG are one when they share a folder and base name in any copy, unless
   pairs are unstacked. Paths stay in the location's spelling (`/tmp/…`, not the
   `/private/tmp/…` a listing can give).
@@ -691,9 +719,12 @@ name. Delete scratch copies of real photos when done.
    Locations, the import grid and iCloud Photos (whose preview is still a sheet, and the
    others Quick Look), with an info panel (⌘I) and full screen; `~/Pictures` and other drives
    as locations; smart collections; a full hash where two fingerprints need telling apart.
-   Walking a
-   share over SMB is orders of magnitude slower than on the server itself, so large scans
-   should run there when they can.
+   Then what's in a photo, worked out on this Mac rather than by a server like Immich:
+   Vision's subjects, text in photos and Find Similar, read from the cached thumbnails; then
+   words ("red bike in the snow") through a CLIP-style model in Core ML; then faces, with a
+   face-embedding model. People's names are the user's work, so they go in `LibraryStore`,
+   never the index. Walking a share over SMB is orders of magnitude slower than on the
+   server itself, so large scans should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view
    browses the whole library by day; its inspector edits caption, keywords, rating,
    favourite, date and location; it imports originals into the import folder by the day

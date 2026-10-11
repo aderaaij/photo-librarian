@@ -73,6 +73,9 @@ struct Library: ParsableCommand {
         @Option(name: .customLong("location"), help: "A location's path: a copy in it.")
         var locations: [String] = []
 
+        @Option(name: .customLong("film"), help: "A film stock, for frames of rolls with details kept: \"Kodak Gold 200\", G200.")
+        var films: [String] = []
+
         @Option(name: .customLong("keyword"), help: "Lightroom: a keyword, or one above it (portugal finds lisbon).")
         var keywords: [String] = []
 
@@ -101,7 +104,7 @@ struct Library: ParsableCommand {
                 years: years, cameras: cameras, lenses: lenses, types: types,
                 locations: locations.map(Parse.path), keywords: keywords, collections: collections,
                 flags: flags, ratings: ratings, labels: labels, text: words.joined(separator: " "),
-                limit: limit, facets: facets
+                limit: limit, facets: facets, films: films
             )
             try options.run("library.find", params, as: LibraryFindResult.self, text: Text.libraryFind)
         }

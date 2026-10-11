@@ -28,6 +28,8 @@ can change that:
   never over an existing one and never inside the archive's folders.
 - `plan` and `import --dry-run` change nothing, not even the import showing in the
   window.
+- `film set` keeps a roll's details in the app's library. Nothing is written into the
+  scans, and no folder is renamed.
 - `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
   date, location — never the photo. Photos syncs them to every device. It needs ids,
   dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.
@@ -96,8 +98,12 @@ app).
 - **Camera**: `{yyyy}/{MM}/{dd}` by the camera's clock (EXIF `DateTimeOriginal`; a
   video's file date). A RAW and its JPEG are one *shot*.
 - **Film**: `film/{yyyy}/{roll}`, where the year is the year the roll was **developed**
-  — never a frame's date. A roll is one source folder. Set its details with
-  `--developed`, `--roll-name`, `--camera`, `--stock`, `--shot-from`, `--shot-to`.
+  — never a frame's date. A roll is one source folder, and its folder is named by its
+  details: `2026-08-31 Kodak Gold 200 (8264)` — developed, film, push, the lab's roll
+  number — unless `--roll-name` names it. They're guessed from the lab's folder and file
+  names; set them with `--developed`, `--camera`, `--stock`, `--push`, `--lab-roll`,
+  `--shot-from`, `--shot-to`. A roll developed after today doesn't import. After
+  import, `photolib film` keeps a folder's details in the app's library.
 - **iCloud Photos**: into the import folder with the camera layout, by the day each was
   taken.
 - The backup folder has the same layout as the import folder.
@@ -122,7 +128,14 @@ Import a lab's film delivery as one roll, filed by the day it was developed:
 ```sh
 photolib plan ~/Downloads/Roll8264 --profile film
 photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 \
-    --camera "Olympus 35 RC" --stock "Gold 200"
+    --camera "Olympus 35 RC" --stock G200
+```
+
+Give a roll that's already filed its details, and get its Lightroom keywords:
+
+```sh
+photolib film show "film/2026/Roll8264 G200 2343"     # what the folder suggests
+photolib film set "film/2026/Roll8264 G200 2343" --camera "Olympus 35 RC" --push +1
 ```
 
 Check the backup, then run it:
@@ -278,8 +291,9 @@ archived (not in the import folder but on the backup: a year retired off the wor
 conflict (a different file has its name there; it's never imported over).
 
 Camera imports go to {yyyy}/{MM}/{dd} by the camera's clock. Film goes to film/{yyyy}/{roll}, the
-year it was developed: --profile film, and the roll options set a roll's details first. Both roots
-use the same layout.
+year it was developed: --profile film, and the roll options set a roll's details first. A roll's
+folder is named by them — 2026-08-31 Kodak Gold 200 (8264): developed, film, push, lab roll —
+unless --roll-name names it. Both roots use the same layout.
 
 USAGE: photolib plan [<options>] <source>
 
@@ -295,11 +309,16 @@ OPTIONS:
                           Repeatable.
   --status <status>       Only shots with this status: new, partial, imported, archived, conflict.
                           Repeatable.
-  --roll-name <name>      Rename the roll (one roll: pick it with --roll).
+  --roll-name <name>      Name the roll's folder (one roll: pick it with --roll). Without it, its
+                          details name it. Empty goes back to that.
   --developed <yyyy-MM-dd>
                           The day the roll was developed: it decides the year folder.
   --camera <name>         The camera it was shot with. Empty clears it.
-  --stock <name>          The film stock. Empty clears it.
+  --stock <name>          The film stock, e.g. "Kodak Gold 200"; a lab's code (G200) works. Empty
+                          clears it.
+  --push <stops>          Stops it was pushed or pulled in development: +1, -1. 0 or empty clears
+                          it.
+  --lab-roll <number>     The lab's roll number, on the negatives' sleeve. Empty clears it.
   --shot-from <yyyy-MM-dd>
                           The first day it was shot. Empty clears it.
   --shot-to <yyyy-MM-dd>  The last day it was shot. Empty clears it.
@@ -330,7 +349,8 @@ now safe to format in the camera. Exit status 2 if any file failed.
 
     photolib import FUJI_X
     photolib import FUJI_X --day 2026-09-25 --dry-run
-    photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 --stock "Gold 200"
+    photolib import ~/Downloads/Roll8264 --profile film --developed 2026-09-20 --stock G200
+--camera "Olympus 35 RC"
 
 USAGE: photolib import [<options>] <source>
 
@@ -346,11 +366,16 @@ OPTIONS:
                           Repeatable.
   --status <status>       Only shots with this status: new, partial, imported, archived, conflict.
                           Repeatable.
-  --roll-name <name>      Rename the roll (one roll: pick it with --roll).
+  --roll-name <name>      Name the roll's folder (one roll: pick it with --roll). Without it, its
+                          details name it. Empty goes back to that.
   --developed <yyyy-MM-dd>
                           The day the roll was developed: it decides the year folder.
   --camera <name>         The camera it was shot with. Empty clears it.
-  --stock <name>          The film stock. Empty clears it.
+  --stock <name>          The film stock, e.g. "Kodak Gold 200"; a lab's code (G200) works. Empty
+                          clears it.
+  --push <stops>          Stops it was pushed or pulled in development: +1, -1. 0 or empty clears
+                          it.
+  --lab-roll <number>     The lab's roll number, on the negatives' sleeve. Empty clears it.
   --shot-from <yyyy-MM-dd>
                           The first day it was shot. Empty clears it.
   --shot-to <yyyy-MM-dd>  The last day it was shot. Empty clears it.
@@ -396,6 +421,141 @@ USAGE: photolib close <folder> [--json] [--quiet] [--socket <path>]
 
 ARGUMENTS:
   <folder>                The folder's name or path.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib film`
+
+```
+OVERVIEW: Film rolls after they're filed: the camera, film and development kept for a folder of
+scans.
+
+A scan can't say what it was shot on: its headers name the scanner and the day it was scanned. So a
+roll's details are kept in the app's library, for its folder — typed in at import, or here after.
+All Photos then dates a frame by its roll (the first day shot, or else the day developed), gives it
+the roll's camera, and narrows by film.
+
+A folder is its path, or where it is under the import folder: film/2026/Roll8264 G200 2343. The
+import folder's copy and the backup's share those details. Nothing is written into the scans, and
+no folder is renamed: `show` gives the name its details would give it, to rename it by — on both
+drives, with Lightroom, which finds photos by path. A renamed folder keeps its details: the library
+finds its frames again.
+
+`show` and `set` also give Lightroom keywords for the roll, in the hierarchy Film > Kodak > Gold
+200, Film > Camera > …, Film > Exposure > EI 400, Film > Development > Push +1, to paste into
+Lightroom's Keywording panel.
+
+USAGE: photolib film <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  list (default)          Every roll the library has details for.
+  show                    A folder's roll: what's kept for it, or what its name and frames suggest.
+  set                     Keep details for a folder's roll. What isn't given stays as it was, or as
+                          guessed.
+  forget                  Forget a folder's roll details. Nothing on disk changes.
+
+  See 'photolib help film <subcommand>' for detailed help.
+```
+
+### `photolib film list`
+
+```
+OVERVIEW: Every roll the library has details for.
+
+USAGE: photolib film list [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib film show`
+
+```
+OVERVIEW: A folder's roll: what's kept for it, or what its name and frames suggest.
+
+Without details kept, it's a guess from the folder's name (a lab's Roll8264 +1 G200 2343: lab roll,
+push, film), the lab's file names (31_08_2026_0001.jpg: the day scanned) and the frames' headers.
+Nothing is kept until `film set`.
+
+    photolib film show "film/2026/Roll8264 G200 2343"
+
+USAGE: photolib film show <folder> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <folder>                The folder: a path, or where it is under the import folder.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib film set`
+
+```
+OVERVIEW: Keep details for a folder's roll. What isn't given stays as it was, or as guessed.
+
+    photolib film set "film/2026/Roll8264 G200 2343" --camera "Olympus 35 RC" \
+        --stock G200 --developed 2026-08-31
+    photolib film set ~/Pictures/film/Roll01 --push +1
+
+USAGE: photolib film set <folder> [--developed <yyyy-MM-dd>] [--camera <name>] [--stock <name>] [--push <stops>] [--lab-roll <number>] [--shot-from <yyyy-MM-dd>] [--shot-to <yyyy-MM-dd>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <folder>                The folder: a path, or where it is under the import folder.
+
+OPTIONS:
+  --developed <yyyy-MM-dd>
+                          The day the roll was developed: it decides the year folder.
+  --camera <name>         The camera it was shot with. Empty clears it.
+  --stock <name>          The film stock, e.g. "Kodak Gold 200"; a lab's code (G200) works. Empty
+                          clears it.
+  --push <stops>          Stops it was pushed or pulled in development: +1, -1. 0 or empty clears
+                          it.
+  --lab-roll <number>     The lab's roll number, on the negatives' sleeve. Empty clears it.
+  --shot-from <yyyy-MM-dd>
+                          The first day it was shot. Empty clears it.
+  --shot-to <yyyy-MM-dd>  The last day it was shot. Empty clears it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib film forget`
+
+```
+OVERVIEW: Forget a folder's roll details. Nothing on disk changes.
+
+USAGE: photolib film forget <folder> [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <folder>                The folder: a path, or where it is under the import folder.
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -922,6 +1082,8 @@ OPTIONS:
   --lens <lens>           As its headers name it: XF33mmF1.4 R LM WR.
   --type <type>           RAF, JPEG, HEIF, TIFF, DNG, MOV …
   --location <location>   A location's path: a copy in it.
+  --film <film>           A film stock, for frames of rolls with details kept: "Kodak Gold 200",
+                          G200.
   --keyword <keyword>     Lightroom: a keyword, or one above it (portugal finds lisbon).
   --collection <collection>
                           Lightroom: a collection (not a smart one).
@@ -1694,6 +1856,12 @@ comment on each field.
   backupFolder, files, bytes, pendingBackups, rolls}]`; `history show` adds `folders`,
   `rolls` and `files: [{name, size, sha256, captured, camera, primaryPath,
   primaryVerifiedAt, backupPath, backupVerifiedAt}]`.
+- **Roll** (inside a source) → `{id (its source folder), name, suggestedName, source,
+  developed, developedInFuture?, camera?, stock?, push?, labRoll?, exposureIndex?,
+  shotFrom?, shotTo?, keywords, frames, folder?}`.
+- `film`, `film show`, `film set` → `{folder (under its root), paths, saved, developed,
+  camera?, stock?, push?, labRoll?, exposureIndex?, shotFrom?, shotTo?, frames,
+  keywords, suggestedName, updatedAt?}`; `film` gives a list. `saved: false` is a guess.
 - `backups pending` → `{count, backupFolderOnline, files, truncated}`; `backups resume`
   → a report.
 - **Mirror** (`mirrors`, `mirrors show`) → `{id, name, source, destination, include,
@@ -1710,12 +1878,15 @@ comment on each field.
   scanning, progress?, lastScannedAt, lastScan, lightroom?: {catalog, state:
   waiting|reading|read|failed|off, message, readAt, photos, matched}}`.
 - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
-  location: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
-  takenFrom: exif|movie|fileDate, camera, lens, focalLength, fNumber, exposureTime, iso,
-  width, height, latitude, longitude, locations, files: [{type, paths}], lightroom?:
-  {path, flag: picked|rejected|null, rating, label, keywords, collections, caption}}`:
-  one photo, with every copy of each of its files, the import folder's first. Facets
-  with a catalog also have `keyword`, `collection`, `flag`, `rating` and `label`.
+  location|film: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+  takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
+  exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
+  paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
+  collections, caption}, film?}`: one photo, with every copy of each of its files, the
+  import folder's first. `film` is its roll (as `film show` gives it), when the library
+  has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
+  the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
+  and `label`.
 - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
   filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
 - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.

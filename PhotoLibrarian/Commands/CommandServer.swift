@@ -149,6 +149,11 @@ final class CommandServer {
         case "folders.list": reply.result(try await listFolder(request.params()))
         case "thumbnail": reply.result(try await thumbnail(request.params()))
 
+        case "film.list": reply.result(await filmList())
+        case "film.show": reply.result(try await filmShow(request.params()))
+        case "film.set": reply.result(try await filmSet(request.params()))
+        case "film.forget": reply.result(try await filmForget(request.params()))
+
         case "settings.get": reply.result(try settingsGet(request.params()))
         case "settings.set": reply.result(try await settingsSet(request.params()))
 

@@ -231,26 +231,114 @@ public struct SafetyInfo: Codable, Sendable, Hashable {
 public struct RollInfo: Codable, Sendable, Hashable {
     /// The roll's source folder: what `--roll` takes, besides the name.
     public var id: String
+    /// Its folder's name where it goes: `2026-08-31 Kodak Gold 200 (8264)`.
     public var name: String
+    /// The name its details give it, which `name` is unless one was given.
+    public var suggestedName: String
+    /// The source folder's own name: `Roll8264 G200 2343`.
+    public var source: String
+    public var developed: String
+    /// Set when the development day is after today, which can't be right: the roll won't import.
+    public var developedInFuture: Bool?
+    public var camera: String?
+    public var stock: String?
+    /// Stops pushed (+) or pulled (−).
+    public var push: Int?
+    /// The lab's roll number.
+    public var labRoll: String?
+    /// The speed it was exposed at, when the film's box speed is known.
+    public var exposureIndex: Int?
+    public var shotFrom: String?
+    public var shotTo: String?
+    /// Lightroom keywords for it: `Film > Kodak > Gold 200`.
+    public var keywords: [String]
+    public var frames: Int
+    /// Where it goes, under both roots: `film/2026/2026-08-31 Kodak Gold 200 (8264)`.
+    public var folder: String?
+
+    public init(_ roll: FilmRoll, frames: Int, folder: String?, today: DayKey = DayKey(.now)) {
+        id = roll.id
+        name = roll.name
+        suggestedName = roll.suggestedName
+        source = roll.source
+        let details = roll.details
+        developed = details.developed.description
+        developedInFuture = details.isDeveloped(after: today) ? true : nil
+        camera = details.camera
+        stock = details.stock
+        push = details.push
+        labRoll = details.labRoll
+        exposureIndex = details.exposureIndex
+        shotFrom = details.shotFrom?.description
+        shotTo = details.shotTo?.description
+        keywords = details.keywords
+        self.frames = frames
+        self.folder = folder
+    }
+}
+
+/// A folder's film roll after it's filed: the details the library keeps for it — or, when it
+/// has none, what its name and frames suggest, which nothing's kept of until it's saved.
+public struct FilmFolderInfo: Codable, Sendable, Hashable {
+    /// Where it is under the root it's filed in: `film/2026/Roll8264 G200 2343`. The import
+    /// folder's copy and the backup's share it.
+    public var folder: String
+    /// The copies of it that are there now: under the import folder, the backup, locations.
+    public var paths: [String]
+    /// Whether the library has details for it. Without, these are a guess.
+    public var saved: Bool
     public var developed: String
     public var camera: String?
     public var stock: String?
+    public var push: Int?
+    public var labRoll: String?
+    public var exposureIndex: Int?
     public var shotFrom: String?
     public var shotTo: String?
     public var frames: Int
-    /// Where it goes, under both roots: `film/2026/Roll8264 G200 2343`.
-    public var folder: String?
+    /// Lightroom keywords for it: `Film > Kodak > Gold 200`, to paste into the Keywording panel.
+    public var keywords: [String]
+    /// The folder name its details give it: `2026-08-31 Kodak Gold 200 (8264)`. The app
+    /// never renames a folder; this is the name to give it, on both drives, with Lightroom.
+    public var suggestedName: String
+    public var updatedAt: Date?
 
-    public init(_ roll: FilmRoll, frames: Int, folder: String?) {
-        id = roll.id
-        name = roll.name
-        developed = roll.developed.description
-        camera = roll.camera
-        stock = roll.stock
-        shotFrom = roll.shotFrom?.description
-        shotTo = roll.shotTo?.description
-        self.frames = frames
+    public init(folder: String, paths: [String], saved: Bool, details: FilmDetails, frames: Int, updatedAt: Date?) {
         self.folder = folder
+        self.paths = paths
+        self.saved = saved
+        developed = details.developed.description
+        camera = details.camera
+        stock = details.stock
+        push = details.push
+        labRoll = details.labRoll
+        exposureIndex = details.exposureIndex
+        shotFrom = details.shotFrom?.description
+        shotTo = details.shotTo?.description
+        self.frames = frames
+        keywords = details.keywords
+        suggestedName = details.folderName(otherwise: (folder as NSString).lastPathComponent)
+        self.updatedAt = updatedAt
+    }
+}
+
+/// A folder of scans, by its path.
+public struct FilmFolderParams: Codable, Sendable, Hashable {
+    public var folder: String
+
+    public init(folder: String) {
+        self.folder = folder
+    }
+}
+
+/// Details to keep for a folder of scans. What isn't given stays as it was, or as guessed.
+public struct FilmSetParams: Codable, Sendable, Hashable {
+    public var folder: String
+    public var edit: RollEdit
+
+    public init(folder: String, edit: RollEdit) {
+        self.folder = folder
+        self.edit = edit
     }
 }
 
@@ -301,32 +389,39 @@ public struct SourceInfo: Codable, Sendable, Hashable {
     }
 }
 
-/// Changes to a film roll before it's imported. `roll` names one by name or folder;
-/// without it, the change is to every roll.
+/// Changes to a film roll before it's imported — `roll` names one by name or folder, and
+/// without it the change is to every roll — or to a folder's roll after (`film set`).
 public struct RollEdit: Codable, Sendable, Hashable {
     public var roll: String?
+    /// Empty: back to the name its details give it.
     public var name: String?
     public var developed: String?
     public var camera: String?
     public var stock: String?
+    /// `+1`, `-1`, `0`. Empty clears it.
+    public var push: String?
+    /// Empty clears it.
+    public var labRoll: String?
     public var shotFrom: String?
     public var shotTo: String?
 
     public init(
         roll: String? = nil, name: String? = nil, developed: String? = nil, camera: String? = nil,
-        stock: String? = nil, shotFrom: String? = nil, shotTo: String? = nil
+        stock: String? = nil, push: String? = nil, labRoll: String? = nil, shotFrom: String? = nil, shotTo: String? = nil
     ) {
         self.roll = roll
         self.name = name
         self.developed = developed
         self.camera = camera
         self.stock = stock
+        self.push = push
+        self.labRoll = labRoll
         self.shotFrom = shotFrom
         self.shotTo = shotTo
     }
 
     public var isEmpty: Bool {
-        [name, developed, camera, stock, shotFrom, shotTo].allSatisfy { $0 == nil }
+        [name, developed, camera, stock, push, labRoll, shotFrom, shotTo].allSatisfy { $0 == nil }
     }
 }
 
@@ -1017,6 +1112,8 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     public var types: [String]?
     /// Locations' paths: a photo with a copy in any of them.
     public var locations: [String]?
+    /// Film stocks, `Kodak Gold 200`: frames of rolls the library has details for.
+    public var films: [String]?
     /// From the Lightroom catalog, when one's set. A keyword brings the keywords beneath it.
     public var keywords: [String]?
     public var collections: [String]?
@@ -1037,13 +1134,15 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     public init(
         years: [String]? = nil, cameras: [String]? = nil, lenses: [String]? = nil, types: [String]? = nil,
         locations: [String]? = nil, keywords: [String]? = nil, collections: [String]? = nil, flags: [String]? = nil,
-        ratings: [Int]? = nil, labels: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil
+        ratings: [Int]? = nil, labels: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil,
+        films: [String]? = nil
     ) {
         self.years = years
         self.cameras = cameras
         self.lenses = lenses
         self.types = types
         self.locations = locations
+        self.films = films
         self.keywords = keywords
         self.collections = collections
         self.flags = flags
@@ -1096,13 +1195,17 @@ public struct LibraryItemInfo: Codable, Sendable, Hashable {
     public var files: [LibraryFileInfo]
     /// What the Lightroom catalog says, when one's read and has it.
     public var lightroom: LibraryLightroomInfo?
+    /// The film roll it's a frame of, when the library has details for its folder. Then
+    /// `taken` is the roll's day (`takenFrom: assigned`) and `camera` the roll's.
+    public var film: FilmFolderInfo?
 
     public init(
         id: String, name: String, taken: String, takenFrom: String, camera: String?, lens: String?,
         focalLength: Double?, fNumber: Double?, exposureTime: Double?, iso: Int?, width: Int?, height: Int?,
         latitude: Double?, longitude: Double?, locations: [String], files: [LibraryFileInfo],
-        lightroom: LibraryLightroomInfo? = nil
+        lightroom: LibraryLightroomInfo? = nil, film: FilmFolderInfo? = nil
     ) {
+        self.film = film
         self.id = id
         self.name = name
         self.taken = taken

@@ -114,6 +114,9 @@ final class ImportModel: Identifiable {
     private(set) var ejectError: String?
 
     @ObservationIgnored private var scanned: [CardItem] = []
+    /// Folder names other film rolls are filed under, which a roll here mustn't take
+    /// (`FilmRoll.numbered`).
+    @ObservationIgnored private var takenRollNames: Set<String> = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var planTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
@@ -258,6 +261,16 @@ final class ImportModel: Identifiable {
 
     func roll(for id: String) -> FilmRoll? { rolls.first { $0.id == id } }
 
+    /// Picked rolls that say they were developed after today, which can't be right — a
+    /// scanner's clock, or a year typed wrong. They'd be filed under a year that hasn't come,
+    /// so they don't import until it's fixed.
+    var rollsDevelopedInFuture: [FilmRoll] {
+        guard profile == .film else { return [] }
+        let today = DayKey(.now)
+        let folders = Set(selectedItems.map(\.item.folderPath))
+        return rolls.filter { folders.contains($0.id) && $0.details.isDeveloped(after: today) }
+    }
+
     // MARK: Reading the source
 
     func load() {
@@ -265,7 +278,11 @@ final class ImportModel: Identifiable {
         loadTask = Task {
             do {
                 scanned = try await CardScanner.scan(source.url)
-                rolls = FilmRoll.rolls(in: scanned)
+                // A roll filed before keeps its details and its folder.
+                let known = await Self.knownRolls(store)
+                let rolls = FilmRoll.rolls(in: scanned, known: known)
+                takenRollNames = FilmRoll.taken(known, by: rolls)
+                self.rolls = rolls
                 profile = ImportProfile.suggested(isCard: source.isCard, sourceName: source.name, items: scanned)
                 await plan(resetSelection: true)
                 phase = .ready
@@ -275,6 +292,14 @@ final class ImportModel: Identifiable {
             } catch {
                 phase = .failed(error.localizedDescription)
             }
+        }
+    }
+
+    @concurrent
+    private nonisolated static func knownRolls(_ store: LibraryStore?) async -> [RollDetailsRecord] {
+        do { return try store?.rollDetails() ?? [] } catch {
+            Log.store.error("Couldn't read film rolls: \(error.localizedDescription, privacy: .public)")
+            return []
         }
     }
 
@@ -312,10 +337,12 @@ final class ImportModel: Identifiable {
 
     // MARK: Rolls
 
-    /// Changes a roll before importing — its name or development date move its folder.
+    /// Changes a roll before importing — its name and details move its folder.
     func editRoll(_ id: String, _ change: (inout FilmRoll) -> Void) {
         guard phase == .ready, let index = rolls.firstIndex(where: { $0.id == id }) else { return }
-        change(&rolls[index])
+        var edited = rolls
+        change(&edited[index])
+        rolls = FilmRoll.numbered(edited, taken: takenRollNames)
         // Typing a roll name shouldn't list the destination folders on every keystroke.
         replanTask?.cancel()
         replanTask = Task {
@@ -350,7 +377,7 @@ final class ImportModel: Identifiable {
     // MARK: Importing
 
     func startImport() {
-        guard phase == .ready, let primary = settings.primary(for: profile) else { return }
+        guard phase == .ready, let primary = settings.primary(for: profile), rollsDevelopedInFuture.isEmpty else { return }
         replanTask?.cancel()
         let chosen = selectedItems
         guard !chosen.isEmpty else { return }
@@ -409,6 +436,7 @@ final class ImportModel: Identifiable {
         let profile = profile ?? self.profile
         var rolls = self.rolls
         try edit(&rolls)
+        rolls = FilmRoll.numbered(rolls, taken: takenRollNames)
         guard let primary = settings.primary(for: profile) else { return Preview(profile: profile, rolls: rolls, items: []) }
         let filing: Filing = profile == .film
             ? .byRoll(Dictionary(uniqueKeysWithValues: rolls.map { ($0.id, $0) }))

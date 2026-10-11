@@ -414,7 +414,11 @@ struct LibraryFilterBar: View {
     static let maxColumns = 8
 
     var body: some View {
-        let available = LibraryFacet.allCases.filter { !$0.isLightroom || model.catalog?.hasLightroom == true }
+        let available = LibraryFacet.allCases.filter { facet in
+            if facet.isLightroom { return model.catalog?.hasLightroom == true }
+            if facet == .film { return (model.catalog?.filmItems ?? 0) > 0 }
+            return true
+        }
         let columns = columns(available)
         VStack(spacing: 0) {
             HStack(spacing: 0) {

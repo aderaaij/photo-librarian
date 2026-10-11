@@ -43,6 +43,69 @@ public struct FilmRollRecord: Codable, Sendable, Hashable, Identifiable, Fetchab
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
+/// A film roll's details as they are now, wherever it's filed: typed in at import or later,
+/// and changed whenever they're changed. `filmRoll` keeps what an import was given; this is
+/// what's known.
+///
+/// Found by its folder under the root it's filed in, which the import folder and its backup
+/// share: `film/2026/Roll8264 G200 2343` is the roll on the SSD and on the NAS
+/// (`FilmFolders`). Its frames' names find it again when that folder's renamed. They're names,
+/// not fingerprints, because Lightroom writes keywords into scans.
+public struct RollDetailsRecord: Codable, Sendable, Hashable, Identifiable, FetchableRecord, MutablePersistableRecord {
+    public static let databaseTableName = "rollDetails"
+
+    public var id: Int64?
+    /// Relative to the root it's in, without a slash at either end.
+    public var folder: String
+    public var frames: [String]
+    /// `yyyy-MM-dd`.
+    public var developed: String
+    public var camera: String?
+    public var stock: String?
+    public var push: Int?
+    public var labRoll: String?
+    public var shotFrom: String?
+    public var shotTo: String?
+    public var updatedAt: Date
+
+    public init(folder: String, frames: [String], details: FilmDetails, updatedAt: Date = .now) {
+        self.folder = folder
+        self.frames = frames
+        developed = details.developed.description
+        self.updatedAt = updatedAt
+        self.details = details
+    }
+
+    public var details: FilmDetails {
+        get {
+            FilmDetails(
+                developed: DayKey(text: developed) ?? DayKey(updatedAt),
+                camera: camera,
+                stock: stock,
+                push: push,
+                labRoll: labRoll,
+                shotFrom: shotFrom.flatMap { DayKey(text: $0) },
+                shotTo: shotTo.flatMap { DayKey(text: $0) }
+            )
+        }
+        set {
+            developed = newValue.developed.description
+            camera = newValue.camera
+            // As the known stock's named, so "gold 200" and "G200" are one film to narrow by.
+            stock = newValue.stock.map { FilmStock.known(named: $0)?.title ?? $0 }
+            push = newValue.push
+            labRoll = newValue.labRoll
+            shotFrom = newValue.shotFrom?.description
+            shotTo = newValue.shotTo?.description
+        }
+    }
+
+    /// The folder's own name.
+    public var name: String { (folder as NSString).lastPathComponent }
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
 /// One file an import placed, with the hash it had on the card.
 public struct ImportedFile: Codable, Sendable, Hashable, Identifiable, FetchableRecord, MutablePersistableRecord {
     public var id: Int64?
@@ -417,6 +480,59 @@ public final class LibraryStore: Sendable {
                 t.add(column: "derivedFromDocumentID", .text)
             }
         }
+        migrator.registerMigration("v7 film roll details") { db in
+            try db.create(table: "rollDetails") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("folder", .text).notNull().unique()
+                // JSON: the frames' names.
+                t.column("frames", .text).notNull()
+                t.column("developed", .text).notNull()
+                t.column("camera", .text)
+                t.column("stock", .text)
+                t.column("push", .integer)
+                t.column("labRoll", .text)
+                t.column("shotFrom", .text)
+                t.column("shotTo", .text)
+                t.column("updatedAt", .datetime).notNull()
+            }
+            // What imports recorded, the newest for each folder. A camera that's a film scanner
+            // was the old guess, and isn't one.
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT filmRoll.*, importSession.primaryRoot, importSession.startedAt
+                FROM filmRoll JOIN importSession ON importSession.id = filmRoll.sessionId
+                ORDER BY filmRoll.id
+                """)
+            var byFolder: [String: RollDetailsRecord] = [:]
+            for row in rows {
+                let root = (row["primaryRoot"] as String).trimmingSlashes
+                let path = (row["folder"] as String).trimmingSlashes
+                guard path.hasPrefix(root + "/") else { continue }
+                let folder = String(path.dropFirst(root.count + 1))
+                let frames = try String.fetchAll(db, sql: """
+                    SELECT fileName FROM importedFile WHERE sessionId = ? AND primaryPath LIKE ? ESCAPE '\\'
+                    """, arguments: [row["sessionId"], "/" + path.likeEscaped + "/%"])
+                let camera: String? = row["camera"]
+                // What the lab's name said, for what wasn't typed in: `Roll8264 G200 2343`.
+                let named = FilmDetails.guess(folderName: row["name"], frames: [], today: DayKey(.now))
+                var record = RollDetailsRecord(
+                    folder: folder,
+                    frames: Array(Set(frames + (byFolder[folder]?.frames ?? []))).sorted(),
+                    details: FilmDetails(
+                        developed: DayKey(text: row["developed"]) ?? DayKey(row["startedAt"] as Date),
+                        camera: ImportProfile.isScanner(make: nil, model: camera) ? nil : camera,
+                        stock: row["stock"] ?? named.stock,
+                        push: named.push,
+                        labRoll: named.labRoll,
+                        shotFrom: (row["shotFrom"] as String?).flatMap { DayKey(text: $0) },
+                        shotTo: (row["shotTo"] as String?).flatMap { DayKey(text: $0) }
+                    ),
+                    updatedAt: row["startedAt"]
+                )
+                record.id = nil
+                byFolder[folder] = record
+            }
+            for var record in byFolder.values { try record.insert(db) }
+        }
         return migrator
     }
 
@@ -721,6 +837,54 @@ public final class LibraryStore: Sendable {
         }
     }
 
+    // MARK: Film rolls
+
+    /// Every roll's details, by folder.
+    public func rollDetails() throws -> [RollDetailsRecord] {
+        try dbQueue.read { db in try RollDetailsRecord.order(Column("folder")).fetchAll(db) }
+    }
+
+    /// Saves a roll's details under its folder, replacing what that folder had. Frames already
+    /// known stay: an import that adds to a roll doesn't make it forget the rest. With
+    /// `keepingKnown`, as an import saves, details it doesn't have don't clear those kept.
+    @discardableResult
+    public func saveRoll(_ record: RollDetailsRecord, keepingKnown: Bool = false) throws -> RollDetailsRecord {
+        try dbQueue.write { db in
+            var record = record
+            if let existing = try RollDetailsRecord.filter(Column("folder") == record.folder).fetchOne(db) {
+                record.id = existing.id
+                record.frames = Array(Set(existing.frames + record.frames)).sorted()
+                if keepingKnown {
+                    record.camera = record.camera ?? existing.camera
+                    record.stock = record.stock ?? existing.stock
+                    record.push = record.push ?? existing.push
+                    record.labRoll = record.labRoll ?? existing.labRoll
+                    record.shotFrom = record.shotFrom ?? existing.shotFrom
+                    record.shotTo = record.shotTo ?? existing.shotTo
+                }
+            } else if let id = record.id, try RollDetailsRecord.fetchOne(db, key: id) == nil {
+                record.id = nil
+            }
+            try record.save(db)
+            return record
+        }
+    }
+
+    /// A roll found again in a folder of another name: renamed, in Lightroom or in Finder.
+    public func moveRoll(_ id: Int64, to folder: String) throws {
+        try dbQueue.write { db in
+            guard try RollDetailsRecord.filter(Column("folder") == folder).fetchCount(db) == 0 else { return }
+            try db.execute(sql: "UPDATE rollDetails SET folder = ? WHERE id = ?", arguments: [folder, id])
+        }
+    }
+
+    /// Forgets a folder's details. Nothing on disk changes.
+    public func forgetRoll(folder: String) throws {
+        try dbQueue.write { db in
+            _ = try RollDetailsRecord.filter(Column("folder") == folder).deleteAll(db)
+        }
+    }
+
     /// The film rolls a session imported, in import order.
     public func filmRolls(inSession id: String) throws -> [FilmRollRecord] {
         try dbQueue.read { db in
@@ -735,5 +899,17 @@ public final class LibraryStore: Sendable {
         }
         let folders = Set(paths.map { URL(filePath: $0).deletingLastPathComponent().path(percentEncoded: false) })
         return folders.sorted().map { URL(filePath: $0, directoryHint: .isDirectory) }
+    }
+}
+
+extension String {
+    /// Without a slash at either end.
+    var trimmingSlashes: String { trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+
+    /// For a `LIKE … ESCAPE '\\'` pattern: `%` and `_` as themselves.
+    var likeEscaped: String {
+        replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
     }
 }

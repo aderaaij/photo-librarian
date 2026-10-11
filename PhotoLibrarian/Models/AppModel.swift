@@ -51,6 +51,8 @@ final class AppModel {
     let backup: BackupModel
     /// Every photo in every location, each once however many drives hold a copy.
     let library: LibraryModel
+    /// The film rolls the library has details for.
+    let filmRolls: FilmRollsModel
     let windows = WindowPresenter()
     let loginItem = LoginItem()
 
@@ -76,7 +78,10 @@ final class AppModel {
         }
         photos = PhotosLibraryModel(settings: settings, store: store)
         backup = BackupModel(settings: settings, store: store)
-        library = LibraryModel(settings: settings)
+        filmRolls = FilmRollsModel(store: store)
+        library = LibraryModel(settings: settings, filmRolls: filmRolls)
+        filmRolls.onChange = { [weak self] in self?.library.rollsChanged() }
+        filmRolls.refresh()
         let monitor = VolumeMonitor()
         monitor.onChange = { [weak self] in self?.volumesChanged() }
         self.monitor = monitor
@@ -218,6 +223,7 @@ final class AppModel {
             self?.refreshDestinations()
             self?.backup.importFinished()
             self?.library.drivesChanged()
+            self?.filmRolls.refresh()
         }
     }
 

@@ -48,6 +48,9 @@ public struct LibraryItem: Sendable, Hashable, Identifiable {
     public let aspect: Double?
     /// What Lightroom holds about it, when a catalog is read and has it.
     public let lightroom: LightroomPhoto?
+    /// The film roll it's a frame of, when its folder is one the library has details for.
+    /// It's dated and described by the roll, not the scan.
+    public let roll: RollDetailsRecord?
     /// Lower-cased: its names, the folders it's in, its camera and lens.
     let searchText: String
 
@@ -97,6 +100,8 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
     case lens
     case type
     case location
+    /// A frame's film stock, from its roll's details.
+    case film
     // What a Lightroom catalog says, when one is read.
     case keyword
     case collection
@@ -111,6 +116,7 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
         case .lens: "Lens"
         case .type: "File Type"
         case .location: "Location"
+        case .film: "Film"
         case .keyword: "Keyword"
         case .collection: "Collection"
         case .flag: "Flag"
@@ -122,7 +128,7 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
     /// Known only from a Lightroom catalog.
     public var isLightroom: Bool {
         switch self {
-        case .year, .camera, .lens, .type, .location: false
+        case .year, .camera, .lens, .type, .location, .film: false
         case .keyword, .collection, .flag, .rating, .label: true
         }
     }
@@ -173,12 +179,19 @@ public struct LibraryCatalog: Sendable {
     public let hasLightroom: Bool
     /// How many items Lightroom has something to say about.
     public let lightroomItems: Int
+    /// How many items are frames of a film roll the library has details for: the Film facet
+    /// means something.
+    public let filmItems: Int
 
     /// `stacked` makes a RAW and its JPEG one item, as Locations does unless pairs are
     /// unstacked; they pair when they share a folder and a base name in any copy.
     /// `lightroom` is what a catalog holds (`LightroomCatalog`), found for each item by the
-    /// path of any of its copies, or else by its name and when it was taken.
-    public init(rows: [CatalogRow], roots: [LibraryRoot], stacked: Bool = true, lightroom: [LightroomPhoto] = []) {
+    /// path of any of its copies, or else by its name and when it was taken. `rolls` are the
+    /// film rolls the library has details for, found by any copy's folder.
+    public init(
+        rows: [CatalogRow], roots: [LibraryRoot], stacked: Bool = true, lightroom: [LightroomPhoto] = [],
+        rolls: FilmFolders = FilmFolders([])
+    ) {
         self.roots = roots
         hasLightroom = !lightroom.isEmpty
         let lightroom = LightroomMatch(lightroom)
@@ -192,6 +205,21 @@ public struct LibraryCatalog: Sendable {
             let found = rootPaths.filter { LibraryItem.isUnder(folder, $0) }.max { $0.count < $1.count }
             rootOfFolder[folder] = found
             return found
+        }
+
+        var rollOfFolder: [String: RollDetailsRecord?] = [:]
+        func roll(of parts: [LibraryItem.Part]) -> RollDetailsRecord? {
+            guard !rolls.isEmpty else { return nil }
+            for folder in parts.lazy.flatMap({ $0.copies.map(\.folder) }) {
+                if let known = rollOfFolder[folder] {
+                    if let known { return known }
+                    continue
+                }
+                let found = rolls.roll(atFolder: folder)
+                rollOfFolder[folder] = .some(found)
+                if let found { return found }
+            }
+            return nil
         }
 
         // Copies of each content, and the shots the contents make up.
@@ -226,17 +254,20 @@ public struct LibraryCatalog: Sendable {
                 a.kind != b.kind ? a.kind < b.kind : a.copies[0].name < b.copies[0].name
             }
             guard let first = parts.first else { continue }
-            items.append(Self.item(parts, first: first, roots: rootPaths, root: root, lightroom: lightroom.photo(for: parts)))
+            items.append(Self.item(
+                parts, first: first, roots: rootPaths, root: root, lightroom: lightroom.photo(for: parts), roll: roll(of: parts)
+            ))
         }
         self.items = items.sorted { a, b in
             a.capture != b.capture ? a.capture > b.capture : a.name > b.name
         }
         lightroomItems = hasLightroom ? items.count { $0.lightroom != nil } : 0
+        filmItems = rolls.isEmpty ? 0 : items.count { $0.roll != nil }
     }
 
     private static func item(
         _ parts: [LibraryItem.Part], first: LibraryItem.Part, roots: [String], root: (String) -> String?,
-        lightroom: LightroomPhoto?
+        lightroom: LightroomPhoto?, roll: RollDetailsRecord?
     ) -> LibraryItem {
         // Dated and described by the picture a camera showed, as an import is.
         let preview = parts.first { $0.kind == .image } ?? first
@@ -245,9 +276,15 @@ public struct LibraryCatalog: Sendable {
         let folders = Set(parts.flatMap { $0.copies.map { file in
             root(file.folder).map { String(file.folder.dropFirst($0.count)) } ?? file.folder
         } })
-        let camera = preview.content.cameraModel ?? parts.lazy.compactMap(\.content.cameraModel).first
+        var camera = preview.content.cameraModel ?? parts.lazy.compactMap(\.content.cameraModel).first
         let lens = preview.content.lensModel ?? parts.lazy.compactMap(\.content.lensModel).first
-        var words = [camera, lens, lightroom?.caption].compactMap { $0 } + Array(names) + Array(folders)
+        let film = roll?.details
+        if let film {
+            // A scan's headers name the scanner, or nothing: the roll knows the camera.
+            camera = film.camera ?? camera.flatMap { ImportProfile.isScanner(make: nil, model: $0) ? nil : $0 }
+        }
+        var words = [camera, lens, lightroom?.caption, film?.stock, film?.labRoll].compactMap { $0 }
+        words += Array(names) + Array(folders)
         words += (lightroom?.keywords ?? []) + (lightroom?.collections ?? [])
         let search = words.joined(separator: "\n")
         let aspect = preview.content.width.flatMap { width in
@@ -256,7 +293,10 @@ public struct LibraryCatalog: Sendable {
         return LibraryItem(
             id: first.content.fingerprint,
             name: (first.copies[0].name as NSString).deletingPathExtension,
-            capture: preview.content.captureTime ?? CaptureTime(fileDate: Date(timeIntervalSince1970: preview.copies[0].modified)),
+            // A scan's own date is when it was scanned.
+            capture: film.map { CaptureTime(assigned: $0.day) }
+                ?? preview.content.captureTime
+                ?? CaptureTime(fileDate: Date(timeIntervalSince1970: preview.copies[0].modified)),
             parts: parts,
             roots: roots.filter(held.contains),
             camera: camera,
@@ -264,6 +304,7 @@ public struct LibraryCatalog: Sendable {
             types: parts.map { typeLabel($0.copies[0].name) },
             aspect: aspect,
             lightroom: lightroom,
+            roll: roll,
             searchText: search.lowercased()
         )
     }
@@ -337,6 +378,7 @@ public struct LibraryCatalog: Sendable {
     }
 
     /// An item Lightroom doesn't have has no value in its facets: choosing any leaves it out.
+    /// Nor does one that isn't a frame of a film roll in Film.
     static func values(of facet: LibraryFacet, for item: LibraryItem) -> [String] {
         switch facet {
         case .year: return [String(format: "%04d", item.capture.year)]
@@ -344,6 +386,7 @@ public struct LibraryCatalog: Sendable {
         case .lens: return [item.lens ?? ""]
         case .type: return Array(Set(item.types))
         case .location: return item.roots
+        case .film: return item.roll.map { [$0.stock ?? ""] } ?? []
         case .keyword:
             guard let lightroom = item.lightroom else { return [] }
             return lightroom.keywords.isEmpty ? [""] : lightroom.keywords
@@ -361,6 +404,7 @@ public struct LibraryCatalog: Sendable {
         case .camera where value.isEmpty: "Unknown Camera"
         case .lens where value.isEmpty: "Unknown Lens"
         case .location: roots.first { $0.path == value }?.name ?? value
+        case .film where value.isEmpty: "Unknown Film"
         case .keyword where value.isEmpty: "No Keywords"
         case .flag: value == "picked" ? "Picked" : value == "rejected" ? "Rejected" : "Unflagged"
         case .rating: Int(value).map { $0 > 0 ? String(repeating: "★", count: min($0, 5)) : "Unrated" } ?? value
@@ -381,7 +425,7 @@ public struct LibraryCatalog: Sendable {
         case .flag:
             let order = ["picked", "", "rejected"]
             return values.sorted { (order.firstIndex(of: $0.value) ?? .max) < (order.firstIndex(of: $1.value) ?? .max) }
-        case .camera, .lens, .type, .keyword, .collection, .label:
+        case .camera, .lens, .type, .film, .keyword, .collection, .label:
             // Unknown last; otherwise the most used first.
             return values.sorted { a, b in
                 if a.value.isEmpty != b.value.isEmpty { return b.value.isEmpty }

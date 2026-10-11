@@ -79,6 +79,7 @@ extension CommandServer {
         choose(params.lenses, .lens)
         choose(params.types?.map { $0.uppercased() }, .type)
         choose(try params.locations?.map { try Self.absolute($0).folderKey }, .location)
+        choose(params.films?.map { FilmStock.known(named: $0)?.title ?? $0 }, .film)
         let lightroomAsked = [params.keywords, params.collections, params.flags, params.labels].contains { $0?.isEmpty == false }
             || params.ratings?.isEmpty == false
         if lightroomAsked, !catalog.hasLightroom {
@@ -169,7 +170,13 @@ extension LibraryItemInfo {
             files: zip(item.parts, item.types).map { part, type in
                 LibraryFileInfo(type: type, paths: part.copies.map(\.path))
             },
-            lightroom: item.lightroom.map(LibraryLightroomInfo.init)
+            lightroom: item.lightroom.map(LibraryLightroomInfo.init),
+            film: item.roll.map { roll in
+                FilmFolderInfo(
+                    folder: roll.folder, paths: [], saved: true, details: roll.details, frames: roll.frames.count,
+                    updatedAt: roll.updatedAt
+                )
+            }
         )
     }
 }

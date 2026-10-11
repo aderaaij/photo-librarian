@@ -27,8 +27,10 @@ struct LibraryTests {
             await LibraryScanner(index: index).scan([ssd, nas], everything: everything)
         }
 
-        func catalog(stacked: Bool = true) throws -> LibraryCatalog {
-            LibraryCatalog(rows: try index.catalogRows(under: roots.map(\.path)), roots: roots, stacked: stacked)
+        func catalog(stacked: Bool = true, rolls: [RollDetailsRecord] = []) throws -> LibraryCatalog {
+            LibraryCatalog(
+                rows: try index.catalogRows(under: roots.map(\.path)), roots: roots, stacked: stacked, rolls: FilmFolders(rolls)
+            )
         }
 
         /// A copy that keeps its date, as `VerifiedCopier` and rsync make one.
@@ -262,6 +264,35 @@ struct LibraryTests {
 
         #expect(days.map(\.day.description) == ["2024-05-04", "2024-05-03"])
         #expect(days.map { $0.items.map(\.name) } == [["C"], ["A", "B"]])
+    }
+
+    /// A scan says when it was scanned, and that a scanner took it. Its roll says what it is.
+    @Test func aFilmFrameIsDatedAndDescribedByItsRoll() async throws {
+        let archive = try Archive()
+        let roll = "film/2026/Roll8264 G200 2343"
+        try Fixture.jpeg(at: archive.ssd.appending(path: "\(roll)/01.jpg"), taken: "2026:09:10 15:56:00", model: "SP-3000", shade: 0.1)
+        try archive.copy("\(roll)/01.jpg", from: archive.ssd, to: archive.nas)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "film/2026/Roll9999/02.jpg"), taken: "2026:09:12 10:00:00", model: "SP-3000", shade: 0.2)
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2026/09/25/DSCF0001.JPG"), taken: "2026:09:25 10:00:00", shade: 0.3)
+        await archive.scan()
+        let details = FilmDetails(
+            developed: DayKey(year: 2026, month: 8, day: 31), camera: "Olympus 35 RC", stock: "Kodak Gold 200",
+            shotFrom: DayKey(year: 2026, month: 8, day: 2)
+        )
+
+        let catalog = try archive.catalog(rolls: [RollDetailsRecord(folder: roll, frames: ["01.jpg"], details: details)])
+
+        let frame = try #require(catalog.items.first { $0.roll != nil })
+        #expect(frame.capture.dayKey == DayKey(year: 2026, month: 8, day: 2))
+        #expect(frame.camera == "Olympus 35 RC")
+        #expect(frame.roots.count == 2)
+        #expect(catalog.filmItems == 1)
+        let all = catalog.apply(LibraryFilter())
+        #expect(counts(all, .film) == ["Kodak Gold 200": 1])
+        #expect(catalog.apply(LibraryFilter(selected: [.film: ["Kodak Gold 200"]])).items.map(\.id) == [frame.id])
+        #expect(catalog.apply(LibraryFilter(text: "gold 200")).items.map(\.id) == [frame.id])
+        // A scan of a roll the library knows nothing about is still what its headers say.
+        #expect(catalog.items.first { $0.capture.dayKey == DayKey(year: 2026, month: 9, day: 12) }?.camera == "SP-3000")
     }
 
     private func counts(_ result: LibraryCatalog.Result, _ facet: LibraryFacet) -> [String: Int] {

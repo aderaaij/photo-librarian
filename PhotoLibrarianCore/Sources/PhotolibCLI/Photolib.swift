@@ -28,7 +28,7 @@ public struct Photolib: ParsableCommand {
         version: "1",
         subcommands: [
             Status.self, Open.self,
-            Sources.self, Plan.self, Import.self, Eject.self, Close.self,
+            Sources.self, Plan.self, Import.self, Eject.self, Close.self, Film.self,
             History.self, Backups.self, Mirrors.self,
             Library.self, Locations.self, Ls.self, Thumbnail.self,
             Photos.self,
