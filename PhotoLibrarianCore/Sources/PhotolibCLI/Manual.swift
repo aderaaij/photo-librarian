@@ -59,6 +59,9 @@ enum Manual {
           window.
         - `film set` keeps a roll's details in the app's library. Nothing is written into the
           scans, and no folder is renamed.
+        - `film straighten` writes a straightened copy beside a scan, `<name>-straight.jpg`:
+          the one new file photolib makes in the archive, so the backup picks it up and
+          Lightroom finds it. The scan isn't touched, and nothing is ever written over.
         - `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
           date, location — never the photo. Photos syncs them to every device. It needs ids,
           dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.

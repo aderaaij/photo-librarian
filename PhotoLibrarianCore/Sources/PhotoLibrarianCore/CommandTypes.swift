@@ -342,6 +342,55 @@ public struct FilmSetParams: Codable, Sendable, Hashable {
     }
 }
 
+/// Scans to straighten: the picture inside each one's border turned, the border as scanned.
+public struct FilmStraightenParams: Codable, Sendable, Hashable {
+    /// The scans' paths.
+    public var files: [String]
+    /// Degrees to turn the picture, counter-clockwise positive. Nil only finds the border.
+    public var degrees: Double?
+    /// Where to write the result, for one scan. Beside it as `<name>-straight.jpg` when nil.
+    public var output: String?
+    /// The frame's long side over its short side; the app's default is 1.494.
+    public var aspect: Double?
+    /// Margins given by hand, in pixels, by side: `left`, `top`, `right`, `bottom`. The
+    /// rest are found.
+    public var margins: [String: Int]?
+
+    public init(files: [String], degrees: Double?, output: String? = nil, aspect: Double? = nil, margins: [String: Int]? = nil) {
+        self.files = files
+        self.degrees = degrees
+        self.output = output
+        self.aspect = aspect
+        self.margins = margins
+    }
+}
+
+/// A scan straightened, or only its border found.
+public struct FilmStraightenResult: Codable, Sendable, Hashable {
+    public var source: String
+    /// The file written; nil when only the border was found.
+    public var output: String?
+    public var degrees: Double?
+    /// How much the picture was enlarged to leave no corner empty; nil when only the border
+    /// was found.
+    public var zoom: Double?
+    public var width: Int
+    public var height: Int
+    /// How far the picture is from each edge, which sides were worked out from the aspect
+    /// rather than seen, and what to check.
+    public var border: ScanBorder
+
+    public init(source: String, output: String?, degrees: Double?, zoom: Double?, width: Int, height: Int, border: ScanBorder) {
+        self.source = source
+        self.output = output
+        self.degrees = degrees
+        self.zoom = zoom
+        self.width = width
+        self.height = height
+        self.border = border
+    }
+}
+
 /// A card or folder open for import.
 public struct SourceInfo: Codable, Sendable, Hashable {
     /// Its path: what every command that takes a source accepts, besides a card's name.

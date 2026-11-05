@@ -63,6 +63,59 @@ extension CommandServer {
         return MessageResult("Forgot the details of \(folder.relative). Nothing on disk changed.")
     }
 
+    // MARK: Straightening scans
+
+    /// Turns the picture inside a scan's border and writes it beside the scan: the one new
+    /// file the app makes in the archive, never replacing one. The scan isn't touched.
+    func filmStraighten(_ params: FilmStraightenParams) async throws -> [FilmStraightenResult] {
+        guard !params.files.isEmpty else { throw CommandError(.invalidArgument, "Give a scan to straighten.") }
+        if params.output != nil, params.files.count != 1 {
+            throw CommandError(.invalidArgument, "--output is for one scan at a time.")
+        }
+        var fixed: [ScanSide: Int] = [:]
+        for (name, pixels) in params.margins ?? [:] {
+            guard let side = ScanSide(rawValue: name) else {
+                throw CommandError(.invalidArgument, "\(name) isn't a side: left, top, right or bottom.")
+            }
+            fixed[side] = pixels
+        }
+        let aspect = params.aspect ?? ScanStraightener.defaultAspect
+        guard aspect >= 1, aspect <= 4 else {
+            throw CommandError(.invalidArgument, "The aspect is the long side over the short: 1.494 for 35 mm, never below 1.")
+        }
+        var results: [FilmStraightenResult] = []
+        for path in params.files {
+            let url = URL(filePath: (path as NSString).expandingTildeInPath)
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+                throw CommandError(.notFound, "There's no file at \(url.path(percentEncoded: false)).")
+            }
+            guard let kind = MediaKind.of(url), kind != .video else {
+                throw CommandError(.invalidArgument, "\(url.lastPathComponent) isn't a picture Photo Librarian reads.")
+            }
+            do {
+                if let degrees = params.degrees {
+                    let output = params.output.map { URL(filePath: ($0 as NSString).expandingTildeInPath) }
+                    let made = try await ScanStraightener.straighten(file: url, degrees: degrees, output: output, aspect: aspect, margins: fixed)
+                    results.append(FilmStraightenResult(
+                        source: url.path(percentEncoded: false), output: made.output.path(percentEncoded: false),
+                        degrees: degrees, zoom: made.zoom, width: made.width, height: made.height, border: made.border
+                    ))
+                } else {
+                    let found = try await ScanStraightener.detectBorder(of: url, aspect: aspect, margins: fixed)
+                    results.append(FilmStraightenResult(
+                        source: url.path(percentEncoded: false), output: nil, degrees: nil, zoom: nil,
+                        width: found.width, height: found.height, border: found.border
+                    ))
+                }
+            } catch StraightenError.nameTaken(let taken) {
+                throw CommandError(.refused, "\(taken.path(percentEncoded: false)) is already there. Nothing is written over a file: give --output, or move it away.")
+            } catch let error as StraightenError {
+                throw CommandError(.failed, error.localizedDescription)
+            }
+        }
+        return results
+    }
+
     // MARK: Finding the folder
 
     /// A folder of scans: where it is under its root, the copies there are, its frames, and

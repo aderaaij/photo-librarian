@@ -325,6 +325,8 @@ final class LocationModel: Identifiable {
     private(set) var unreadableFolders: [URL] = []
     var filter: Filter = .all
     var previewURL: URL?
+    /// A scan being straightened in the window, over the grid (`StraightenView`).
+    var straightening: CardFile?
     /// A file to pick out in the grid: the original of an iCloud Photos export, say. Until
     /// the view moves to another folder.
     private(set) var highlighted: URL?
@@ -524,6 +526,26 @@ final class LocationModel: Identifiable {
     /// Picks out a file in the grid, which scrolls to it.
     func highlight(_ url: URL?) {
         highlighted = url
+    }
+
+    /// Opens a scan in the straightening view, by its path: for `-debugStraighten`. Off the
+    /// main actor for the stat, since the file can be on a share.
+    func straighten(fileAt url: URL) {
+        Task {
+            guard let file = await Self.cardFile(at: url) else { return }
+            straightening = file
+        }
+    }
+
+    @concurrent
+    private nonisolated static func cardFile(at url: URL) async -> CardFile? {
+        guard let kind = MediaKind.of(url), kind != .video,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        else { return nil }
+        return CardFile(
+            url: url, kind: kind, size: (attributes[.size] as? Int64) ?? 0,
+            modificationDate: (attributes[.modificationDate] as? Date) ?? .distantPast
+        )
     }
 
     /// The item that is the picked-out file, or holds it — the RAF of a RAW+JPEG pair —

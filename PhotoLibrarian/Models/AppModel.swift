@@ -129,6 +129,14 @@ final class AppModel {
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
             reveal(URL(filePath: path, directoryHint: .isDirectory))
         }
+        // `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
+        // straightening view, as "Straighten…" in its tile's menu would.
+        if let path = UserDefaults.standard.string(forKey: "debugStraighten") {
+            let url = URL(filePath: path)
+            if reveal(file: url), let location = location(containing: url.deletingLastPathComponent()) {
+                locationModels[location.id]?.straighten(fileAt: url)
+            }
+        }
         DebugIsolation.scheduleCardInsert { [weak self] in self?.volumesChanged() }
         #endif
     }

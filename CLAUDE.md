@@ -121,6 +121,31 @@ What's being imported decides how it's filed (`ImportProfile`, `Filing`):
   **Nothing is written into the scans, and the app never renames a folder** (the one rule):
   the name a roll's details give it is shown, to rename by on both drives, with Lightroom.
   `photolib film` and Locations' headings (`FolderRollAccessory`) set them after import.
+- **A crooked scan is straightened into a new file beside it** (`ScanStraightener`,
+  `photolib film straighten`, the user's ask 2026-11-05): a lab scans the whole frame with
+  its black rebate, whose edges are straight, so the picture inside is found
+  (`detectBorder`: white scanner margin, black rebate, picture, from each edge in), turned
+  about its centre, enlarged by just enough that no corner is empty (`zoom(for:)`), and put
+  back inside the untouched border. `<name>-straight.jpg` carries the scan's headers and is
+  the **one new file the app makes in the archive**, so a mirror backs it up and Lightroom
+  sees it next to the scan; it's written through `VerifiedCopier.Incoming`, so never over a
+  file (an identical rerun counts as taken too). Two ideas of "black" (under 12, under 28)
+  are tried a side, and the combination whose picture has the frame's aspect (1.494 on the
+  user's camera; `--aspect` for another) wins; a dusk road as black as the rebate, or sun
+  flare over it, leaves a side to be worked out from the aspect and reported as inferred.
+  Angles are the user's: the automatic estimate tried in Python was right only on frames
+  with a strong straight line, so it isn't ported. In the window, "Straighten…" in a scan's
+  tile menu in Locations opens `StraightenView` over the grid (never a panel): the scan with
+  the picture turned live by a slider, the arrow keys or a typed angle, clipped to the border
+  the straightener found, under a grid to judge a horizon by; Save writes the same file the
+  command line does and reloads the folder. The preview is SwiftUI's rotation, zoom and clip
+  on the viewer-size picture (`ViewerImages`), in the image's own space, placed after.
+  `-debugStraighten <scan>` opens it (with `-locationPaths` covering the scan), `-debugStraightenAngle`
+  turns it (the arguments domain takes `-1` for a flag: use a positive angle), and
+  `-debugStraightenSave YES` presses Save once the border's found. `StraightenTests` pins the border on a
+  synthetic scan (margins that differ a side, a black bottom, a flared rebate), that the
+  border's pixels are untouched, the turn's direction (positive is counter-clockwise), and
+  that a name taken is refused.
 - A roll's Lightroom keywords (`FilmDetails.keywords`) follow the user's catalog:
   `Film > Kodak > Gold 200`, `Film > Camera > Olympus 35 RC`, `Film > Exposure > EI 400`,
   `Film > Development > Push +1`. The app only copies them, to paste into Lightroom's
@@ -529,7 +554,9 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   removed until they click Remove. Never add a way around the sheet.
 - What a command writes is what the window would: `thumbnail` writes a new JPEG only
   (`.withoutOverwriting`), and never inside the archive — import and backup roots, mirror
-  ends, locations, open sources (`archiveRoot(containing:)`); `eject` refuses a card that
+  ends, locations, open sources (`archiveRoot(containing:)`). `film straighten` is the one
+  command that writes a new file *in* the archive, beside the scan, on purpose (see Film);
+  it never replaces one. `eject` refuses a card that
   isn't a volume of its own (a `-debugInsertCard` folder would take its whole drive with
   it). `plan` and `import --dry-run` plan on copies (`ImportModel.preview`) and leave the
   window's import alone; only a real import files the source the asked way (`prepare`).
@@ -662,6 +689,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
   return|escape|z|g>` and `click <x> <y>` (fractions of the window, from the top left). The
   `library` log category says at debug level how long each photo took and whether it had
   been read ahead. Window snapshots don't capture a playing video; `screencapture -l` does.
+- `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
+  straightening view; `-debugStraightenAngle <degrees>` (positive only: the arguments domain
+  reads `-1` as a flag) turns it, `-debugStraightenSave YES` saves once the border's found.
 - `-debugShowLocation <folder>` opens the location that folder is in, at that folder, with
   the tree expanded down to it. `-debugSlowWalk <seconds>` waits that long after each folder
   of a walk, the way a network share does, to watch the grid fill. Add

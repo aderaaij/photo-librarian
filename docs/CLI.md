@@ -30,6 +30,9 @@ can change that:
   window.
 - `film set` keeps a roll's details in the app's library. Nothing is written into the
   scans, and no folder is renamed.
+- `film straighten` writes a straightened copy beside a scan, `<name>-straight.jpg`:
+  the one new file photolib makes in the archive, so the backup picks it up and
+  Lightroom finds it. The scan isn't touched, and nothing is ever written over.
 - `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
   date, location — never the photo. Photos syncs them to every device. It needs ids,
   dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.
@@ -465,6 +468,7 @@ SUBCOMMANDS:
   set                     Keep details for a folder's roll. What isn't given stays as it was, or as
                           guessed.
   forget                  Forget a folder's roll details. Nothing on disk changes.
+  straighten              Straighten the picture inside a scan's border, into a new file beside it.
 
   See 'photolib help film <subcommand>' for detailed help.
 ```
@@ -558,6 +562,56 @@ ARGUMENTS:
   <folder>                The folder: a path, or where it is under the import folder.
 
 OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib film straighten`
+
+```
+OVERVIEW: Straighten the picture inside a scan's border, into a new file beside it.
+
+A lab scans the whole frame, black rebate and all. The rebate's edges are straight; a crooked
+horizon is inside them. This turns the picture inside the border by the angle given, enlarges it by
+just enough that no corner is left empty, and puts it back inside the untouched border. The scan
+itself is never touched: the result is a new JPEG beside it, `<name>-straight.jpg`, with the scan's
+headers — the one new file photolib makes in the archive, so the backup picks it up and Lightroom
+finds it next to the scan. It never writes over a file: to try another angle, give --output, or
+move the first result away.
+
+Positive degrees turn the picture counter-clockwise (the right side goes up), negative clockwise.
+Half a degree is visible; three is a lot. Find the angle by eye against a grid, or measure a
+horizon, and check the result with `thumbnail`.
+
+The border is found from the pixels. Where a picture is as black as the rebate (a dusk road), or
+sun flare covers the rebate, a side is worked out from the frame's aspect ratio instead and
+reported as inferred; an uncertain border is a warning (exit status 2). --detect only reports the
+border, and --margins fixes sides by hand.
+
+    photolib film straighten 19_10_2026_0145.jpg --angle 1.8
+    photolib film straighten 19_10_2026_0148.jpg --angle -1 --output ~/Desktop/0148-flat.jpg
+    photolib film straighten *.jpg --detect
+    photolib film straighten 19_10_2026_0161.jpg --angle -0.5 --margins 160,auto,auto,auto
+
+USAGE: photolib film straighten <file> ... [--angle <degrees>] [--output <path>] [--aspect <aspect>] [--margins <L,T,R,B>] [--detect] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <file>                  The scans.
+
+OPTIONS:
+  -a, --angle <degrees>   Degrees to turn the picture: positive is counter-clockwise, negative
+                          clockwise.
+  -o, --output <path>     Where to write it, for one scan. Must not exist yet.
+  --aspect <aspect>       The frame's long side over its short side, for a camera whose gate isn't
+                          1.494.
+  --margins <L,T,R,B>     Margins by hand, in pixels from each edge: left,top,right,bottom. `auto`
+                          keeps a side as found.
+  --detect                Only find the picture inside the border; write nothing.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
   -q, --quiet             No progress on standard error.

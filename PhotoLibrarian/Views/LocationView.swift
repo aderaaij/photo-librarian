@@ -29,6 +29,12 @@ struct LocationView: View {
                     WalkProgress(items: visible.totalItemCount, folders: model.folders.count)
                 }
             }
+            .overlay {
+                if let file = model.straightening {
+                    StraightenView(model: model, file: file)
+                        .id(file.url)
+                }
+            }
             .navigationTitle(model.location.name)
             .navigationSubtitle(subtitle(visible))
             .toolbar { toolbar(visible) }
@@ -353,6 +359,12 @@ private struct SectionPictures: View {
         .contextMenu {
             Button("Quick Look") { model.previewURL = item.previewFile.url }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(item.files.map(\.url)) }
+            // A scan: a still that isn't a RAW. The picture inside its border is turned into
+            // a new file beside it.
+            if item.files.count == 1, item.previewFile.kind == .image {
+                Divider()
+                Button("Straighten…") { model.straightening = item.previewFile }
+            }
         }
     }
 

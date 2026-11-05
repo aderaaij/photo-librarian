@@ -23,7 +23,7 @@ struct Film: ParsableCommand {
             Film > Kodak > Gold 200, Film > Camera > …, Film > Exposure > EI 400, \
             Film > Development > Push +1, to paste into Lightroom's Keywording panel.
             """,
-        subcommands: [List.self, Show.self, SetDetails.self, Forget.self],
+        subcommands: [List.self, Show.self, SetDetails.self, Forget.self, Straighten.self],
         defaultSubcommand: List.self
     )
 
@@ -84,6 +84,86 @@ struct Film: ParsableCommand {
         }
     }
 
+    struct Straighten: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Straighten the picture inside a scan's border, into a new file beside it.",
+            discussion: """
+                A lab scans the whole frame, black rebate and all. The rebate's edges are \
+                straight; a crooked horizon is inside them. This turns the picture inside the \
+                border by the angle given, enlarges it by just enough that no corner is left \
+                empty, and puts it back inside the untouched border. The scan itself is never \
+                touched: the result is a new JPEG beside it, `<name>-straight.jpg`, with the \
+                scan's headers — the one new file photolib makes in the archive, so the backup \
+                picks it up and Lightroom finds it next to the scan. It never writes over a \
+                file: to try another angle, give --output, or move the first result away.
+
+                Positive degrees turn the picture counter-clockwise (the right side goes up), \
+                negative clockwise. Half a degree is visible; three is a lot. Find the angle by \
+                eye against a grid, or measure a horizon, and check the result with `thumbnail`.
+
+                The border is found from the pixels. Where a picture is as black as the rebate \
+                (a dusk road), or sun flare covers the rebate, a side is worked out from the \
+                frame's aspect ratio instead and reported as inferred; an uncertain border is a \
+                warning (exit status 2). --detect only reports the border, and --margins fixes \
+                sides by hand.
+
+                    photolib film straighten 19_10_2026_0145.jpg --angle 1.8
+                    photolib film straighten 19_10_2026_0148.jpg --angle -1 --output ~/Desktop/0148-flat.jpg
+                    photolib film straighten *.jpg --detect
+                    photolib film straighten 19_10_2026_0161.jpg --angle -0.5 --margins 160,auto,auto,auto
+                """
+        )
+
+        @Argument(help: ArgumentHelp("The scans.", valueName: "file"))
+        var files: [String]
+
+        // `.unconditional`: `--angle -1` is a value, not a missing value and a flag.
+        @Option(name: .shortAndLong, parsing: .unconditional, help: ArgumentHelp(
+            "Degrees to turn the picture: positive is counter-clockwise, negative clockwise.", valueName: "degrees"
+        ))
+        var angle: Double?
+
+        @Option(name: .shortAndLong, help: ArgumentHelp("Where to write it, for one scan. Must not exist yet.", valueName: "path"))
+        var output: String?
+
+        @Option(help: "The frame's long side over its short side, for a camera whose gate isn't 1.494.")
+        var aspect: Double?
+
+        @Option(help: ArgumentHelp(
+            "Margins by hand, in pixels from each edge: left,top,right,bottom. `auto` keeps a side as found.", valueName: "L,T,R,B"
+        ))
+        var margins: String?
+
+        @Flag(help: "Only find the picture inside the border; write nothing.")
+        var detect = false
+
+        @OptionGroup var options: GlobalOptions
+
+        func validate() throws {
+            if !detect, angle == nil {
+                throw ValidationError("Give --angle <degrees>, or --detect to only find the border.")
+            }
+            if output != nil, files.count != 1 {
+                throw ValidationError("--output is for one scan at a time.")
+            }
+            if let margins, Parse.margins(margins) == nil {
+                throw ValidationError("--margins wants four values, left,top,right,bottom, each a number of pixels or `auto`.")
+            }
+        }
+
+        func run() throws {
+            let params = FilmStraightenParams(
+                files: files.map(Parse.path), degrees: detect ? nil : angle, output: output.map(Parse.path),
+                aspect: aspect, margins: margins.flatMap(Parse.margins)
+            )
+            try options.run(
+                "film.straighten", params, as: [FilmStraightenResult].self,
+                status: { $0.contains { !$0.border.warnings.isEmpty } ? Exit.attention : Exit.ok },
+                text: Text.straightened
+            )
+        }
+    }
+
     struct Forget: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Forget a folder's roll details. Nothing on disk changes."
@@ -114,7 +194,39 @@ extension Parse {
     }
 }
 
+extension Parse {
+    /// `160,auto,auto,120` → the sides given by hand. Nil when it isn't four values.
+    static func margins(_ text: String) -> [String: Int]? {
+        let values = text.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard values.count == 4 else { return nil }
+        var margins: [String: Int] = [:]
+        for (side, value) in zip(["left", "top", "right", "bottom"], values) {
+            if value.lowercased() == "auto" || value.isEmpty { continue }
+            guard let pixels = Int(value), pixels >= 0 else { return nil }
+            margins[side] = pixels
+        }
+        return margins
+    }
+}
+
 extension Text {
+    static func straightened(_ results: [FilmStraightenResult]) -> String {
+        results.map { result in
+            let border = result.border
+            var line = "\((result.source as NSString).lastPathComponent): picture \(border.left),\(border.top),\(border.right),\(border.bottom) px in from the left, top, right and bottom"
+            if !border.inferred.isEmpty {
+                line += " (\(border.inferred.map(\.rawValue).joined(separator: ", ")) worked out from the aspect)"
+            }
+            if let output = result.output, let degrees = result.degrees, let zoom = result.zoom {
+                let turned = (degrees >= 0 ? "+" : "") + degrees.formatted(.number.precision(.fractionLength(2)))
+                let enlarged = ((zoom - 1) * 100).formatted(.number.precision(.fractionLength(1)))
+                line += "\n  turned \(turned)°, enlarged \(enlarged)% → \(output)"
+            }
+            for warning in border.warnings { line += "\n  ! \(warning)" }
+            return line
+        }.joined(separator: "\n")
+    }
+
     static func filmRolls(_ rolls: [FilmFolderInfo]) -> String {
         guard !rolls.isEmpty else {
             return "No roll details kept yet. `photolib film show <folder>` guesses a folder's; `photolib film set` keeps them."
