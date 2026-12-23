@@ -72,26 +72,51 @@ struct BackupView: View {
             Label("No Backups Set Up", systemImage: "externaldrive.badge.timemachine")
         } description: {
             Text("A mirror keeps one folder copied into another, like the import folder onto a backup drive. It copies what's missing and verifies every copy. Nothing is ever deleted.")
-            if suggested.isEmpty {
-                Text("Choose an import folder and a backup folder in Settings to start from suggestions, or add a mirror of your own.")
+            if let missing = missingFolders {
+                Text(missing)
             }
         } actions: {
-            Button("Use Suggested Mirrors") {
-                app.settings.mirrors = suggested
-                app.backup.mirrorsChanged()
+            if suggested.isEmpty {
+                Button(app.settings.backupRootPath.isEmpty ? "Set Backup Folder…" : "Set Import Folder…") {
+                    openSettings(at: .general)
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Add a Mirror Yourself…") { openBackupSettings() }
+            } else {
+                Button("Use Suggested Mirrors") {
+                    app.settings.mirrors = suggested
+                    app.backup.mirrorsChanged()
+                }
+                .buttonStyle(.borderedProminent)
+                .help(suggested.map { "\($0.name): \(MirrorRoute.text($0))" }.joined(separator: "\n"))
+                Button("Open Settings…") { openBackupSettings() }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(suggested.isEmpty)
-            .help(suggested.isEmpty
-                ? "Choose an import folder and a backup folder in Settings first"
-                : suggested.map { "\($0.name): \(MirrorRoute.text($0))" }.joined(separator: "\n"))
-            Button("Open Settings…") { openBackupSettings() }
+        }
+    }
+
+    /// Which folder has to be set before there's anything to suggest, and where that's done.
+    /// Nil when both are.
+    private var missingFolders: String? {
+        let settings = app.settings
+        // The folder's field is greyed out while the second copy is off.
+        let turnOn = settings.backupEnabled ? "" : "turn on “Keep a second copy” and "
+        switch (settings.primaryRootPath.isEmpty, settings.backupRootPath.isEmpty) {
+        case (false, false):
+            return nil
+        case (false, true):
+            return "No backup folder is set. In Settings › General, under Back Up Imports To, \(turnOn)choose one, and mirrors into it are suggested here."
+        case (true, false):
+            return "No import folder is set. Choose one in Settings › General, under Import To, and mirrors from it are suggested here."
+        case (true, true):
+            return "No backup folder is set, and no import folder. In Settings › General, choose one under Import To, then \(turnOn)choose one under Back Up Imports To, and mirrors are suggested here."
         }
     }
 
     /// Settings, at its Backup tab.
-    private func openBackupSettings() {
-        settingsTab = .backup
+    private func openBackupSettings() { openSettings(at: .backup) }
+
+    private func openSettings(at tab: SettingsTab) {
+        settingsTab = tab
         openSettings()
     }
 }
@@ -527,6 +552,13 @@ struct MirrorDifferenceList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                if let explanation = difference.explanation {
+                    Text(explanation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             .contextMenu {
                 Button("Show Both in Finder") {

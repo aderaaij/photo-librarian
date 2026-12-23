@@ -310,7 +310,10 @@ enum Text {
             }
             if !compare.conflictSample.isEmpty {
                 lines.append("  Conflicts (different at the destination, left alone):")
-                lines.append(contentsOf: compare.conflictSample.map { "    " + $0 })
+                lines.append(contentsOf: compare.conflictSample.map { path in
+                    let spelling = compare.otherSpellings?[path]
+                    return "    " + path + (spelling.map { " — a different file whose name differs only in case: \($0)" } ?? "")
+                })
             }
         }
         return lines.joined(separator: "\n")

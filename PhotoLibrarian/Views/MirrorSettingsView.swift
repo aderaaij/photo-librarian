@@ -164,6 +164,10 @@ struct MirrorEditor: View {
     @State private var includeText: String
     @State private var excludeText: String
     @State private var confirmingRemoval = false
+    /// Whether the folder copied from has a Lightroom catalog in it. Nil until it's been
+    /// looked at, and while its drive isn't connected.
+    @State private var hasCatalog: Bool?
+    @State private var lookedAt: String?
     @Environment(\.dismiss) private var dismiss
 
     init(edit: MirrorEdit, onSave: @escaping (Mirror) -> Void, onRemove: @escaping (UUID) -> Void) {
@@ -222,6 +226,11 @@ struct MirrorEditor: View {
                         Text("Keep").tag(Mirror.Changed.keep)
                         Text("Replace with newer").tag(Mirror.Changed.replaceWithNewer)
                     }
+                    if let warning = replaceWarning {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
                     Toggle("Pause while Lightroom Classic is open", isOn: pausesForLightroom)
                 } footer: {
                     Text("Keep never replaces a file that's already there: a difference is only reported. Replace with newer swaps in the newer copy once it's verified. That's for a Lightroom catalog, never for photos. A catalog copied while Lightroom has it open is broken, and looks fine.")
@@ -249,6 +258,14 @@ struct MirrorEditor: View {
             .padding(16)
         }
         .frame(width: 540, height: 660)
+        .task(id: draft.source) {
+            // Off the main actor: an asleep NAS can take seconds to answer.
+            let source = draft.source
+            let found = await Mirror.hasLightroomCatalog(source)
+            guard !Task.isCancelled else { return }
+            hasCatalog = found
+            lookedAt = source
+        }
         .confirmationDialog("Remove \(savedName)?", isPresented: $confirmingRemoval) {
             Button("Remove Mirror", role: .destructive) {
                 onRemove(draft.id)
@@ -274,6 +291,20 @@ struct MirrorEditor: View {
         let source = MirrorRoute.folderPath(draft.source)
         let destination = MirrorRoute.folderPath(draft.destination)
         return source == destination || source.hasPrefix(destination + "/") || destination.hasPrefix(source + "/")
+    }
+
+    /// Replacing is for a catalog, which changes with every edit. A photo that's changed is
+    /// one something went wrong with, and its backup is the good copy.
+    private var replaceWarning: String? {
+        guard draft.changed == .replaceWithNewer, !draft.source.isEmpty, lookedAt == draft.source else { return nil }
+        switch hasCatalog {
+        case true?:
+            return nil
+        case false?:
+            return "There's no Lightroom catalog in this folder. A photo damaged or edited by mistake would replace its good backup. Choose Keep for anything but a catalog's folder."
+        case nil:
+            return "This folder can't be read now, so there's no telling whether it holds a Lightroom catalog. Choose Keep for anything else: a photo damaged or edited by mistake would replace its good backup."
+        }
     }
 
     private var canSave: Bool { !draft.source.isEmpty && !draft.destination.isEmpty && !overlaps }
