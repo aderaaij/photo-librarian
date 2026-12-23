@@ -171,7 +171,7 @@ public struct FolderUpdate: Sendable {
 /// (`LibraryStore`): deleting it costs the time to read the drives again, nothing else. And
 /// it only ever reads: nothing here writes to a drive.
 public final class LibraryIndex: Sendable {
-    private let db: any DatabaseWriter
+    let db: any DatabaseWriter
 
     /// `~/Library/Application Support/PhotoLibrarian/Index.sqlite`
     public static var defaultPath: String {
@@ -256,6 +256,22 @@ public final class LibraryIndex: Sendable {
                 t.column("photos", .integer).notNull()
             }
         }
+        migrator.registerMigration("v3 what's in photos") { db in
+            try db.create(table: "analysis") { t in
+                t.primaryKey("fingerprint", .text)
+                t.column("version", .integer).notNull()
+                t.column("analysedAt", .datetime).notNull()
+                t.column("subjectLines", .text).notNull()
+                t.column("text", .text).notNull()
+                t.column("isUtility", .boolean).notNull()
+                t.column("score", .double).notNull()
+            }
+            try db.create(table: "featurePrint") { t in
+                t.primaryKey("fingerprint", .text)
+                t.column("version", .integer).notNull()
+                t.column("data", .blob).notNull()
+            }
+        }
         return migrator
     }
 
@@ -327,7 +343,9 @@ public final class LibraryIndex: Sendable {
                 let isNested = roots.contains { root.path.hasPrefix($0 + "/") || $0.hasPrefix(root.path + "/") }
                 if !isNested { try Self.removeFolder(root.path, db) }
             }
-            try db.execute(sql: "DELETE FROM content WHERE fingerprint NOT IN (SELECT fingerprint FROM file)")
+            for table in ["content", "analysis", "featurePrint"] {
+                try db.execute(sql: "DELETE FROM \(table) WHERE fingerprint NOT IN (SELECT fingerprint FROM file)")
+            }
         }
     }
 

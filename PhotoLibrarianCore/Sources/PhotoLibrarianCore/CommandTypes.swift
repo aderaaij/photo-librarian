@@ -1163,6 +1163,9 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     public var locations: [String]?
     /// Film stocks, `Kodak Gold 200`: frames of rolls the library has details for.
     public var films: [String]?
+    /// What's in the photo, as the Subject column names it: `dog`, `blue sky`; `utility` for
+    /// screenshots and receipts.
+    public var subjects: [String]?
     /// From the Lightroom catalog, when one's set. A keyword brings the keywords beneath it.
     public var keywords: [String]?
     public var collections: [String]?
@@ -1173,7 +1176,7 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     /// `Red`, `Yellow`, `Green`, `Blue`, `Purple`; an empty string is none.
     public var labels: [String]?
     /// Words found in its names, its folders, its camera and its lens — and in Lightroom's
-    /// keywords, collections and caption.
+    /// keywords, collections and caption, and what's in the photo: its subjects and any text.
     public var text: String?
     /// Items to list at most; 0 lists all. 100 when nil.
     public var limit: Int?
@@ -1184,8 +1187,9 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
         years: [String]? = nil, cameras: [String]? = nil, lenses: [String]? = nil, types: [String]? = nil,
         locations: [String]? = nil, keywords: [String]? = nil, collections: [String]? = nil, flags: [String]? = nil,
         ratings: [Int]? = nil, labels: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil,
-        films: [String]? = nil
+        films: [String]? = nil, subjects: [String]? = nil
     ) {
+        self.subjects = subjects
         self.years = years
         self.cameras = cameras
         self.lenses = lenses
@@ -1247,13 +1251,16 @@ public struct LibraryItemInfo: Codable, Sendable, Hashable {
     /// The film roll it's a frame of, when the library has details for its folder. Then
     /// `taken` is the roll's day (`takenFrom: assigned`) and `camera` the roll's.
     public var film: FilmFolderInfo?
+    /// What was seen in it, once it's been looked at.
+    public var seen: LibrarySeenInfo?
 
     public init(
         id: String, name: String, taken: String, takenFrom: String, camera: String?, lens: String?,
         focalLength: Double?, fNumber: Double?, exposureTime: Double?, iso: Int?, width: Int?, height: Int?,
         latitude: Double?, longitude: Double?, locations: [String], files: [LibraryFileInfo],
-        lightroom: LibraryLightroomInfo? = nil, film: FilmFolderInfo? = nil
+        lightroom: LibraryLightroomInfo? = nil, film: FilmFolderInfo? = nil, seen: LibrarySeenInfo? = nil
     ) {
+        self.seen = seen
         self.film = film
         self.id = id
         self.name = name
@@ -1272,6 +1279,93 @@ public struct LibraryItemInfo: Codable, Sendable, Hashable {
         self.locations = locations
         self.files = files
         self.lightroom = lightroom
+    }
+}
+
+/// What's in a photo, as Vision saw it on this Mac.
+public struct LibrarySeenInfo: Codable, Sendable, Hashable {
+    /// Surest first: `dog`, `blue sky`.
+    public var subjects: [String]
+    /// The text in it, a line each; nil when there's none.
+    public var text: String?
+    /// A screenshot, a receipt, a document.
+    public var utility: Bool
+
+    public init(_ analysis: LibraryItem.ItemAnalysis) {
+        subjects = analysis.subjects
+        text = analysis.text.isEmpty ? nil : analysis.text
+        utility = analysis.isUtility
+    }
+}
+
+public struct LibrarySimilarParams: Codable, Sendable, Hashable {
+    /// An item's id, as `library find` gives it, or the path of any copy of it.
+    public var photo: String
+    /// Items to list at most. 20 when nil.
+    public var limit: Int?
+
+    public init(photo: String, limit: Int?) {
+        self.photo = photo
+        self.limit = limit
+    }
+}
+
+public struct LibrarySimilarItem: Codable, Sendable, Hashable {
+    /// 0 for the same picture, up to 2: only good for comparing with the others.
+    public var distance: Double
+    public var item: LibraryItemInfo
+
+    public init(distance: Double, item: LibraryItemInfo) {
+        self.distance = distance
+        self.item = item
+    }
+}
+
+public struct LibrarySimilarResult: Codable, Sendable, Hashable {
+    /// The photo they're compared with.
+    public var item: LibraryItemInfo
+    /// The nearest first.
+    public var similar: [LibrarySimilarItem]
+
+    public init(item: LibraryItemInfo, similar: [LibrarySimilarItem]) {
+        self.item = item
+        self.similar = similar
+    }
+}
+
+public struct LibraryAnalyseParams: Codable, Sendable, Hashable {
+    /// Look at every photo again, also those that have been.
+    public var everything: Bool?
+
+    public init(everything: Bool?) {
+        self.everything = everything
+    }
+}
+
+/// How much of the library's been looked at, and what a pass did.
+public struct LibraryAnalysisInfo: Codable, Sendable, Hashable {
+    /// Photos in the library; a RAW and its JPEG are one where one stands for both. No videos.
+    public var photos: Int
+    /// Of those, the ones that have been looked at.
+    public var analysed: Int
+    /// Have a thumbnail, and are looked at in the next pass.
+    public var ready: Int
+    /// Have no thumbnail on this Mac yet: one is made when the photo's first shown.
+    public var waiting: Int
+    /// A pass is under way.
+    public var running: Bool
+    public var progress: JobProgress?
+    /// What the last pass since the app started did.
+    public var lastPass: AnalysisPass.Report?
+
+    public init(_ coverage: AnalysisPass.Coverage, running: Bool, progress: JobProgress?, lastPass: AnalysisPass.Report?) {
+        photos = coverage.photos
+        analysed = coverage.analysed
+        ready = coverage.ready
+        waiting = coverage.waiting
+        self.running = running
+        self.progress = progress
+        self.lastPass = lastPass
     }
 }
 
@@ -1322,7 +1416,8 @@ public struct LibraryFindResult: Codable, Sendable, Hashable {
     /// Newest first, up to the limit.
     public var items: [LibraryItemInfo]
     /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`, and from Lightroom
-    /// `keyword`, `collection`, `flag`, `rating`, `label`), counted over what the other facets
+    /// `keyword`, `collection`, `flag`, `rating`, `label`; `subject` once photos have been looked
+    /// at), counted over what the other facets
     /// and the words let through. Only when asked for.
     public var facets: [String: [LibraryFacetValueInfo]]?
     /// When the drives were last gone through; nil when they haven't been since the app started.
@@ -1433,11 +1528,16 @@ public struct LibraryStatusResult: Codable, Sendable, Hashable {
     public var lastScan: LibraryScanResult?
     /// Nil when no catalog is set.
     public var lightroom: LibraryLightroomStatus?
+    /// What's in the photos, as far as they've been looked at. Nil when there are no thumbnails
+    /// on disk to look at.
+    public var analysis: LibraryAnalysisInfo?
 
     public init(
         files: Int, contents: Int, folders: Int, locations: [LibraryLocationInfo], scanning: Bool,
-        progress: JobProgress?, lastScannedAt: Date?, lastScan: LibraryScanResult?, lightroom: LibraryLightroomStatus? = nil
+        progress: JobProgress?, lastScannedAt: Date?, lastScan: LibraryScanResult?, lightroom: LibraryLightroomStatus? = nil,
+        analysis: LibraryAnalysisInfo? = nil
     ) {
+        self.analysis = analysis
         self.lightroom = lightroom
         self.files = files
         self.contents = contents

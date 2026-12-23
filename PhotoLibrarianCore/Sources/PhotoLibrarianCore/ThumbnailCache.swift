@@ -112,6 +112,14 @@ public final class ThumbnailCache: Sendable {
         return .miss
     }
 
+    /// A thumbnail that's there, without marking it as used: the analysis pass goes through all
+    /// of them, and eviction is to go by what people looked at.
+    func peek(_ key: ThumbnailKey) -> Thumbnail? { Self.decode(file(key, "jpg")) }
+
+    func contains(_ key: ThumbnailKey) -> Bool {
+        FileManager.default.fileExists(atPath: file(key, "jpg").path(percentEncoded: false))
+    }
+
     @concurrent
     public func write(_ thumbnail: Thumbnail, for key: ThumbnailKey) async {
         guard let data = Self.jpeg(thumbnail) else {

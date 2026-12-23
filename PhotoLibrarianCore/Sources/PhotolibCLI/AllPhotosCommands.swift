@@ -21,12 +21,19 @@ struct Library: ParsableCommand {
             its keywords, flags, ratings, colour labels and collections narrow it too, and its \
             captions are found. It's read from a copy, only while Lightroom is closed.
 
+            What's in the photos is worked out on this Mac, in the background after each scan: \
+            subjects to narrow by, the text in them for the words to find, and which look \
+            alike. It reads the app's thumbnails, never the photos, so a photo waits until \
+            it's been shown in the app once.
+
                 photolib library find --camera X-T4 --year 2024 lisbon
                 photolib library find --keyword japan --flag picked
                 photolib library find --type DNG --limit 0 --json
+                photolib library find --subject dog --subject cat --year 2024
+                photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
                 photolib library find --facets --limit 0
             """,
-        subcommands: [Status.self, Find.self, Scan.self],
+        subcommands: [Status.self, Find.self, Similar.self, Scan.self, Analyse.self],
         defaultSubcommand: Status.self
     )
 
@@ -48,14 +55,15 @@ struct Library: ParsableCommand {
             discussion: """
                 Values given for one option are alternatives (--camera X-T4 --camera X100S); \
                 different options narrow each other; every word has to be in a photo's names, \
-                folders, camera or lens (and Lightroom's keywords, collections and caption). \
+                folders, camera or lens, its subjects or the text in it (and Lightroom's \
+                keywords, collections and caption). \
                 --facets counts each option's values over what the others let through: what to \
                 narrow by next. An empty value (--camera "") is a photo whose headers name none. \
                 The Lightroom options need a catalog set, and leave out photos Lightroom doesn't have.
                 """
         )
 
-        @Argument(help: "Words to find in names, folders, cameras and lenses.")
+        @Argument(help: "Words to find in names, folders, cameras, lenses, subjects and the text in photos.")
         var words: [String] = []
 
         @Option(name: .customLong("year"), help: ArgumentHelp("Taken that year: 2024.", valueName: "yyyy"))
@@ -75,6 +83,9 @@ struct Library: ParsableCommand {
 
         @Option(name: .customLong("film"), help: "A film stock, for frames of rolls with details kept: \"Kodak Gold 200\", G200.")
         var films: [String] = []
+
+        @Option(name: .customLong("subject"), help: "What's in it: dog, \"blue sky\"; utility for screenshots and receipts. --facets lists them.")
+        var subjects: [String] = []
 
         @Option(name: .customLong("keyword"), help: "Lightroom: a keyword, or one above it (portugal finds lisbon).")
         var keywords: [String] = []
@@ -104,9 +115,65 @@ struct Library: ParsableCommand {
                 years: years, cameras: cameras, lenses: lenses, types: types,
                 locations: locations.map(Parse.path), keywords: keywords, collections: collections,
                 flags: flags, ratings: ratings, labels: labels, text: words.joined(separator: " "),
-                limit: limit, facets: facets, films: films
+                limit: limit, facets: facets, films: films,
+                subjects: subjects
             )
             try options.run("library.find", params, as: LibraryFindResult.self, text: Text.libraryFind)
+        }
+    }
+
+    struct Similar: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "The photos that look most like one, nearest first.",
+            discussion: """
+                Compared by how they look, not by name or date. There's always a nearest, however \
+                unlike it is: the distance says how near, 0 being the same picture. A photo that \
+                hasn't been looked at yet is looked at now, if it has a thumbnail.
+                """
+        )
+
+        @Argument(help: "A copy's path, or an id from library find --json.")
+        var photo: String
+
+        @Option(help: "Photos to list at most.")
+        var limit: Int = 20
+
+        @OptionGroup var options: GlobalOptions
+
+        func run() throws {
+            // An id is a fingerprint: hex, with no slash and no extension.
+            let isID = photo.count == 64 && photo.allSatisfy(\.isHexDigit)
+            let params = LibrarySimilarParams(photo: isID ? photo : Parse.path(photo), limit: limit)
+            try options.run("library.similar", params, as: LibrarySimilarResult.self, text: Text.librarySimilar)
+        }
+    }
+
+    struct Analyse: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Look at what's in photos that haven't been looked at yet, now.",
+            discussion: """
+                The app does this on its own after each scan, unless the analyse-photos setting \
+                is off. One photo at a time, resting between them, and waiting while something \
+                imports or copies or the Mac is hot or in Low Power Mode. Stopping it keeps \
+                what's been done. Only photos with a thumbnail on this Mac can be looked at; the \
+                rest wait until they've been shown in the app.
+                """,
+            aliases: ["analyze"]
+        )
+
+        @Flag(help: "Look at every photo again, also those that have been.")
+        var everything = false
+
+        @Flag(help: "Return the job at once instead of following it.")
+        var noWait = false
+
+        @OptionGroup var options: GlobalOptions
+
+        func run() throws {
+            try options.runJob(
+                "library.analyse", LibraryAnalyseParams(everything: everything), as: LibraryAnalysisInfo.self,
+                noWait: noWait, status: { ($0.lastPass?.failed ?? 0) > 0 ? Exit.attention : Exit.ok }, text: Text.libraryAnalysis
+            )
         }
     }
 
@@ -157,12 +224,32 @@ extension Text {
             if let message = lightroom.message { line += ". \(message)" }
             lines.append(line)
         }
+        if let analysis = status.analysis { lines.append(libraryAnalysis(analysis)) }
         if status.scanning {
             lines.append("Scanning now" + (status.progress?.message.map { ": \($0)" } ?? ""))
         } else if let scan = status.lastScan {
             lines.append("Last scan \(Format.ago(status.lastScannedAt)): \(libraryScanLine(scan))")
         }
         return lines.joined(separator: "\n")
+    }
+
+    static func libraryAnalysis(_ info: LibraryAnalysisInfo) -> String {
+        var line = "Looked at what's in \(info.analysed) of \(Format.count(info.photos, "photo"))"
+        if info.ready > 0 { line += ", \(info.ready) to go" }
+        if info.waiting > 0 { line += "; \(info.waiting) wait for a thumbnail, made when they're first shown" }
+        if let failed = info.lastPass?.failed, failed > 0 { line += "; \(failed) couldn't be looked at last time" }
+        if info.running { line += ". At it now" + (info.progress?.message.map { ": \($0)" } ?? "") }
+        return line
+    }
+
+    static func librarySimilar(_ result: LibrarySimilarResult) -> String {
+        guard !result.similar.isEmpty else { return "Nothing to compare \(result.item.name) with yet." }
+        return Format.table(result.similar.map { similar in
+            [
+                String(format: "%.3f", similar.distance), String(similar.item.taken.prefix(16)), similar.item.name,
+                similar.item.files.first?.paths.first ?? "",
+            ]
+        })
     }
 
     static func libraryScan(_ scan: LibraryScanResult) -> String {
@@ -195,6 +282,7 @@ extension Text {
                 marks += lightroom.keywords.prefix(6)
                 if !marks.isEmpty { head += "  [\(marks.joined(separator: ", "))]" }
             }
+            if let subjects = item.seen?.subjects, !subjects.isEmpty { head += "  (\(subjects.prefix(4).joined(separator: ", ")))" }
             lines.append(head)
             guard let first = item.files.first?.paths.first else { continue }
             let copies = item.files.reduce(0) { $0 + $1.paths.count } - item.files.count

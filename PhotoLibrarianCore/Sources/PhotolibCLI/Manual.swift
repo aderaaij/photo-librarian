@@ -212,6 +212,9 @@ enum Manual {
         photolib library find --camera X-T4 --year 2024 lisbon
         photolib library find --year 2015 --facets --limit 0   # what to narrow by next
         photolib library find --keyword japan --flag picked    # with a Lightroom catalog set
+        photolib library find --subject dog --year 2024        # what's in the photo
+        photolib library find padaria                          # words, and the text in photos
+        photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
         photolib library scan                                  # look for what's new now
         ```
 
@@ -285,17 +288,22 @@ enum Manual {
           missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
         - `library` → `{files, contents, folders, locations: [{path, name, online, scannedAt}],
           scanning, progress?, lastScannedAt, lastScan, lightroom?: {catalog, state:
-          waiting|reading|read|failed|off, message, readAt, photos, matched}}`.
+          waiting|reading|read|failed|off, message, readAt, photos, matched}, analysis?}`.
+          **Analysis** (also what `library analyse` gives) is `{photos, analysed, ready, waiting,
+          running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp}}`:
+          `waiting` photos have no thumbnail on this Mac yet.
         - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
-          location|film: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+          location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
           takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
           exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
           paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
-          collections, caption}, film?}`: one photo, with every copy of each of its files, the
+          collections, caption}, film?, seen?: {subjects, text?, utility}}`: one photo, with every copy of each of its files, the
           import folder's first. `film` is its roll (as `film show` gives it), when the library
           has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
           the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
           and `label`.
+        - `library similar` → `{item, similar: [{distance, item}]}`, nearest first; 0 is the same
+          picture.
         - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
           filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
         - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
