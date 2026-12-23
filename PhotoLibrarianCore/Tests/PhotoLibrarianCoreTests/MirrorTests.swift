@@ -319,6 +319,23 @@ struct MirrorTests {
         #expect(try Fixture.names(in: catalogs) == ["Catalog.lrcat"])
     }
 
+    /// Replacing is for a catalog's folder, and the editor warns about any other.
+    @Test func knowsAFolderWithALightroomCatalog() async throws {
+        let scratch = try Scratch()
+        let lightroom = try scratch.folder("ssd/Lightroom")
+        let pictures = try scratch.folder("ssd/pictures")
+        try Fixture.bytes(100, at: lightroom.appending(path: "Catalog.lrcat"))
+        try Fixture.bytes(100, at: pictures.appending(path: "2026/DSCF0001.RAF"))
+        // Left beside a catalog that's gone, and a hidden leftover: neither is a catalog.
+        try Fixture.bytes(100, at: pictures.appending(path: "Old.lrcat-data/data.db"))
+        try Fixture.bytes(100, at: pictures.appending(path: "._Catalog.lrcat"))
+
+        #expect(await Mirror.hasLightroomCatalog(lightroom.path(percentEncoded: false)) == true)
+        #expect(await Mirror.hasLightroomCatalog(pictures.path(percentEncoded: false)) == false)
+        #expect(await Mirror.hasLightroomCatalog(scratch.path("unplugged").path(percentEncoded: false)) == nil)
+        #expect(await Mirror.hasLightroomCatalog("") == nil)
+    }
+
     // MARK: What's included
 
     @Test func includeOnlyPicksAmongTheTopLevel() async throws {

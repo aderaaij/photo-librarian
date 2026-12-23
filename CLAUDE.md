@@ -319,7 +319,8 @@ the rsync job `~/scripts/backup/sync-photo-archive.sh` and the photo half of
 
 - A mirror is a source, a destination (both have to exist; nothing creates them), `include`
   patterns for the source's top-level entries (`20*` for year folders), `exclude` name
-  patterns at any depth, `changed` (`.keep` or `.replaceWithNewer`, see the one rule), and
+  patterns at any depth, `changed` (`.keep` or `.replaceWithNewer`, see the one rule; the
+  editor warns when a folder without a catalog, `Mirror.hasLightroomCatalog`, is set to replace), and
   apps it waits for (`pausedWhileRunning`: Lightroom Classic, `com.adobe.LightroomClassicCC7`,
   for its catalog — copying a live SQLite database gives a torn copy that looks fine), and
   files that say the source is in use (`waitWhilePresent`: a non-empty `.lrcat.lock` or

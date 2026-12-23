@@ -134,6 +134,17 @@ public struct Mirror: Codable, Sendable, Hashable, Identifiable {
         )
     }
 
+    /// Whether a folder has a Lightroom catalog of its own in it: what `.replaceWithNewer` is
+    /// for. Nil when the folder can't be read — its drive isn't connected, say.
+    @concurrent
+    public static func hasLightroomCatalog(_ folder: String) async -> Bool? {
+        let url = URL(filePath: folder, directoryHint: .isDirectory)
+        guard !folder.isEmpty, url.isAvailableFolder,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))
+        else { return nil }
+        return names.contains { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".lrcat") }
+    }
+
     public var sourceURL: URL { URL(filePath: source, directoryHint: .isDirectory) }
     public var destinationURL: URL { URL(filePath: destination, directoryHint: .isDirectory) }
 }
