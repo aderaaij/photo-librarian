@@ -28,13 +28,20 @@ struct LibraryView: View {
         content(visible)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if showsFilters, model.catalog?.items.isEmpty == false {
-                    LibraryFilterBar(model: model, facets: visible.facets)
+                VStack(spacing: 0) {
+                    if showsFilters, model.catalog?.items.isEmpty == false {
+                        LibraryFilterBar(model: model, facets: visible.facets)
+                    }
+                    if let similar = model.filter.similar {
+                        LibrarySimilarBar(model: model, similar: similar)
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let progress = model.scanProgress {
                     LibraryScanBar(model: model, progress: progress)
+                } else if let progress = model.analysis.progress, progress.total > 0 {
+                    LibraryAnalysisBar(model: model.analysis, progress: progress)
                 }
             }
             .overlay {
@@ -47,10 +54,19 @@ struct LibraryView: View {
             .navigationSubtitle(subtitle(visible))
             .searchable(
                 text: $model.filter.text, placement: .toolbar,
-                prompt: model.catalog?.hasLightroom == true ? "Names, folders, keywords" : "Names, folders, cameras"
+                prompt: model.catalog?.hasLightroom == true ? "Names, keywords, what's in it" : "Names, folders, what's in it"
             )
             .toolbar { toolbar }
             .quickLookPreview($model.previewURL, in: visible.previewURLs)
+            .alert(
+                "Nothing to Compare Yet",
+                isPresented: Binding(get: { model.similarProblem != nil }, set: { if !$0 { model.similarProblem = nil } }),
+                presenting: model.similarProblem
+            ) { _ in
+                Button("OK") {}
+            } message: { problem in
+                Text(problem)
+            }
             .onAppear { model.shown() }
             .onDisappear { model.hidden() }
             .onChange(of: app.settings.stackPairs) { model.stackingChanged() }
@@ -238,6 +254,15 @@ struct LibraryView: View {
             .help("Back to the grid (Esc)")
         }
         ToolbarItem {
+            Button {
+                if let selected = model.selected { model.findSimilar(to: selected) }
+            } label: {
+                Label("Find Similar", systemImage: "rectangle.stack.badge.magnifyingglass")
+            }
+            .disabled(model.selected.flatMap { model.entry($0) }?.item.isVideo != false)
+            .help("Show the photos that look most like this one")
+        }
+        ToolbarItem {
             Toggle(isOn: zoomed) {
                 Label("Zoom", systemImage: "plus.magnifyingglass")
             }
@@ -263,7 +288,7 @@ struct LibraryView: View {
                 Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
             }
             .toggleStyle(.button)
-            .help(showsFilters ? "Hide the filter bar" : "Narrow by date, camera, lens, file type, location — or what Lightroom says")
+            .help(showsFilters ? "Hide the filter bar" : "Narrow by date, camera, lens, file type, location, what's in the photo — or what Lightroom says")
         }
         ToolbarItem {
             Toggle(isOn: stackPairs) {
@@ -359,6 +384,8 @@ private struct LibrarySectionPictures: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(tile.id) })
         .contextMenu {
             Button("View") { model.view(tile.id) }
+            Button("Find Similar") { model.findSimilar(to: tile.id) }
+                .disabled(item.isVideo)
             Button("Quick Look") { model.previewURL = tile.previewFile.url }
             Button("Show in Locations") {
                 if !app.reveal(file: tile.files[0].url) {
@@ -417,6 +444,7 @@ struct LibraryFilterBar: View {
         let available = LibraryFacet.allCases.filter { facet in
             if facet.isLightroom { return model.catalog?.hasLightroom == true }
             if facet == .film { return (model.catalog?.filmItems ?? 0) > 0 }
+            if facet == .subject { return (model.catalog?.analysedItems ?? 0) > 0 }
             return true
         }
         let columns = columns(available)
@@ -589,6 +617,55 @@ private struct FacetColumn: View {
         case "purple": .purple
         default: nil
         }
+    }
+}
+
+/// The grid shows the photos like one: which, and the way back.
+private struct LibrarySimilarBar: View {
+    let model: LibraryModel
+    let similar: LibraryFilter.Similar
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.stack.badge.magnifyingglass")
+                .accessibilityHidden(true)
+            Text("The photos most like \(similar.name), nearest first")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Button("Show All Photos") { model.clearFilters() }
+                .buttonStyle(.link)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+/// Photos being looked at for what's in them, and how far that is.
+private struct LibraryAnalysisBar: View {
+    let model: PhotoAnalysisModel
+    let progress: AnalysisPass.Progress
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                .frame(width: 120)
+            Text("Looking at what's in your photos… \(progress.done.formatted()) of \(progress.total.formatted())")
+                .monospacedDigit()
+                .lineLimit(1)
+            Spacer()
+            Button("Stop") { model.cancel() }
+                .buttonStyle(.link)
+                .help("It goes on from here after the next update of the library")
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
 

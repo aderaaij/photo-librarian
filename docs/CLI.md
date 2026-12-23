@@ -183,6 +183,9 @@ Find photos wherever they are — the SSD, the NAS, an added folder — each onc
 photolib library find --camera X-T4 --year 2024 lisbon
 photolib library find --year 2015 --facets --limit 0   # what to narrow by next
 photolib library find --keyword japan --flag picked    # with a Lightroom catalog set
+photolib library find --subject dog --year 2024        # what's in the photo
+photolib library find padaria                          # words, and the text in photos
+photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
 photolib library scan                                  # look for what's new now
 ```
 
@@ -1077,9 +1080,15 @@ With a Lightroom Classic catalog set (`photolib settings set lightroom-catalog �
 flags, ratings, colour labels and collections narrow it too, and its captions are found. It's read
 from a copy, only while Lightroom is closed.
 
+What's in the photos is worked out on this Mac, in the background after each scan: subjects to
+narrow by, the text in them for the words to find, and which look alike. It reads the app's
+thumbnails, never the photos, so a photo waits until it's been shown in the app once.
+
     photolib library find --camera X-T4 --year 2024 lisbon
     photolib library find --keyword japan --flag picked
     photolib library find --type DNG --limit 0 --json
+    photolib library find --subject dog --subject cat --year 2024
+    photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
     photolib library find --facets --limit 0
 
 USAGE: photolib library <subcommand>
@@ -1092,7 +1101,9 @@ SUBCOMMANDS:
   status (default)        How much is in the library, its locations, and the last scan.
   find                    Photos and videos, newest first, narrowed the way the filter bar narrows
                           them.
+  similar                 The photos that look most like one, nearest first.
   scan                    Look for photos added to the locations, or gone from them, now.
+  analyse, analyze        Look at what's in photos that haven't been looked at yet, now.
 
   See 'photolib help library <subcommand>' for detailed help.
 ```
@@ -1120,15 +1131,17 @@ OPTIONS:
 OVERVIEW: Photos and videos, newest first, narrowed the way the filter bar narrows them.
 
 Values given for one option are alternatives (--camera X-T4 --camera X100S); different options
-narrow each other; every word has to be in a photo's names, folders, camera or lens (and
-Lightroom's keywords, collections and caption). --facets counts each option's values over what the
-others let through: what to narrow by next. An empty value (--camera "") is a photo whose headers
-name none. The Lightroom options need a catalog set, and leave out photos Lightroom doesn't have.
+narrow each other; every word has to be in a photo's names, folders, camera or lens, its subjects
+or the text in it (and Lightroom's keywords, collections and caption). --facets counts each
+option's values over what the others let through: what to narrow by next. An empty value (--camera
+"") is a photo whose headers name none. The Lightroom options need a catalog set, and leave out
+photos Lightroom doesn't have.
 
 USAGE: photolib library find [<options>] [<words> ...]
 
 ARGUMENTS:
-  <words>                 Words to find in names, folders, cameras and lenses.
+  <words>                 Words to find in names, folders, cameras, lenses, subjects and the text
+                          in photos.
 
 OPTIONS:
   --year <yyyy>           Taken that year: 2024.
@@ -1138,6 +1151,8 @@ OPTIONS:
   --location <location>   A location's path: a copy in it.
   --film <film>           A film stock, for frames of rolls with details kept: "Kodak Gold 200",
                           G200.
+  --subject <subject>     What's in it: dog, "blue sky"; utility for screenshots and receipts.
+                          --facets lists them.
   --keyword <keyword>     Lightroom: a keyword, or one above it (portugal finds lisbon).
   --collection <collection>
                           Lightroom: a collection (not a smart one).
@@ -1146,6 +1161,31 @@ OPTIONS:
   --label <label>         Lightroom: Red, Yellow, Green, Blue, Purple; "" for none.
   --facets                Count each option's values too.
   --limit <limit>         Items to list at most; 0 lists all. (default: 100)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib library similar`
+
+```
+OVERVIEW: The photos that look most like one, nearest first.
+
+Compared by how they look, not by name or date. There's always a nearest, however unlike it is: the
+distance says how near, 0 being the same picture. A photo that hasn't been looked at yet is looked
+at now, if it has a thumbnail.
+
+USAGE: photolib library similar <photo> [--limit <limit>] [--json] [--quiet] [--socket <path>]
+
+ARGUMENTS:
+  <photo>                 A copy's path, or an id from library find --json.
+
+OPTIONS:
+  --limit <limit>         Photos to list at most. (default: 20)
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
   -q, --quiet             No progress on standard error.
@@ -1168,6 +1208,30 @@ USAGE: photolib library scan [--everything] [--no-wait] [--json] [--quiet] [--so
 
 OPTIONS:
   --everything            Read every folder, whatever its date says.
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib library analyse`
+
+```
+OVERVIEW: Look at what's in photos that haven't been looked at yet, now.
+
+The app does this on its own after each scan, unless the analyse-photos setting is off. One photo
+at a time, resting between them, and waiting while something imports or copies or the Mac is hot or
+in Low Power Mode. Stopping it keeps what's been done. Only photos with a thumbnail on this Mac can
+be looked at; the rest wait until they've been shown in the app.
+
+USAGE: photolib library analyse [--everything] [--no-wait] [--json] [--quiet] [--socket <path>]
+
+OPTIONS:
+  --everything            Look at every photo again, also those that have been.
   --no-wait               Return the job at once instead of following it.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
@@ -1931,17 +1995,22 @@ comment on each field.
   missing, changed, conflicts, copied, replaced, bytesCopied, failures}`.
 - `library` → `{files, contents, folders, locations: [{path, name, online, scannedAt}],
   scanning, progress?, lastScannedAt, lastScan, lightroom?: {catalog, state:
-  waiting|reading|read|failed|off, message, readAt, photos, matched}}`.
+  waiting|reading|read|failed|off, message, readAt, photos, matched}, analysis?}`.
+  **Analysis** (also what `library analyse` gives) is `{photos, analysed, ready, waiting,
+  running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp}}`:
+  `waiting` photos have no thumbnail on this Mac yet.
 - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
-  location|film: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+  location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
   takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
   exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
   paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
-  collections, caption}, film?}`: one photo, with every copy of each of its files, the
+  collections, caption}, film?, seen?: {subjects, text?, utility}}`: one photo, with every copy of each of its files, the
   import folder's first. `film` is its roll (as `film show` gives it), when the library
   has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
   the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
   and `label`.
+- `library similar` → `{item, similar: [{distance, item}]}`, nearest first; 0 is the same
+  picture.
 - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
   filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
 - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.

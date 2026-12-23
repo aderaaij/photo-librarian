@@ -22,8 +22,79 @@ extension CommandServer {
             progress: library.scanProgress.map(JobProgress.init),
             lastScannedAt: library.lastScanned,
             lastScan: library.lastReport.map(LibraryScanResult.init),
-            lightroom: lightroomStatus
+            lightroom: lightroomStatus,
+            analysis: try await analysisInfo()
         )
+    }
+
+    // MARK: What's in the photos
+
+    private func analysisInfo() async throws -> LibraryAnalysisInfo? {
+        let analysis = library.analysis
+        guard let coverage = try await analysis.coverage(under: library.roots.map(\.path)) else { return nil }
+        return LibraryAnalysisInfo(
+            coverage, running: analysis.isRunning, progress: analysis.progress.map(JobProgress.init), lastPass: analysis.lastReport
+        )
+    }
+
+    func libraryAnalyse(_ params: LibraryAnalyseParams) throws -> Outcome<LibraryAnalysisInfo> {
+        guard library.index != nil else { throw unavailableIndex }
+        let library = library
+        let everything = params.everything ?? false
+        return .job(JobWork(kind: "library.analyse", title: "Looking at what's in the photos") { job in
+            job.onCancel = { library.analysis.cancel() }
+            let report = try await self.polling(job, { library.analysis.progress.map(JobProgress.init) }) {
+                try await library.analysis.runAndWait(under: library.roots.map(\.path), everything: everything)
+            }
+            guard let report, let info = try await self.analysisInfo() else {
+                throw CommandError(.unavailable, "There are no thumbnails on disk to look at. A development build needs -thumbnailCachePath.")
+            }
+            if report.cancelled || job.isCancelled {
+                throw CommandError(.cancelled, "Stopped. What was looked at is kept, and the next pass goes on from there.")
+            }
+            if report.gaveUp {
+                throw CommandError(.failed, "\(report.failed) photos in a row couldn't be looked at, so it stopped. The next pass tries them again.")
+            }
+            return info
+        })
+    }
+
+    func librarySimilar(_ params: LibrarySimilarParams) async throws -> LibrarySimilarResult {
+        guard library.index != nil else { throw unavailableIndex }
+        let catalog = try await library.currentCatalog()
+        guard let item = await Self.item(params.photo, in: catalog) else {
+            throw CommandError(.notFound, "No photo “\(params.photo)” in the library. Give an id from `photolib library find --json`, or a copy's path.")
+        }
+        guard !item.isVideo else { throw CommandError(.invalidArgument, "\(item.name) is a video: only photos are compared.") }
+        let limit = params.limit ?? 20
+        guard limit > 0 else { throw CommandError(.invalidArgument, "The limit is 1 or more.") }
+        // More than asked for: a RAW and its JPEG can each be near, and are one item.
+        guard let photos = try await library.similar(to: item, limit: 2 * limit + 2) else {
+            throw CommandError(.unavailable, "\(item.name) hasn't been looked at, and has no thumbnail on this Mac yet: show it in All Photos first.")
+        }
+        let similar = LibraryFilter.Similar(id: item.id, name: item.name, photos: photos)
+        return LibrarySimilarResult(
+            item: LibraryItemInfo(item), similar: await Self.nearest(similar, in: catalog, limit: limit)
+        )
+    }
+
+    @concurrent
+    nonisolated static func item(_ reference: String, in catalog: LibraryCatalog) async -> LibraryItem? {
+        guard reference.contains("/") || reference.hasPrefix("~") else {
+            return catalog.items.first { item in item.parts.contains { $0.content.fingerprint == reference } }
+        }
+        let path = URL(filePath: (reference as NSString).expandingTildeInPath).standardizedFileURL.path(percentEncoded: false)
+        return catalog.items.first { $0.paths.contains(path) }
+    }
+
+    @concurrent
+    nonisolated static func nearest(
+        _ similar: LibraryFilter.Similar, in catalog: LibraryCatalog, limit: Int
+    ) async -> [LibrarySimilarItem] {
+        catalog.apply(LibraryFilter(similar: similar)).items
+            .filter { $0.id != similar.id }
+            .prefix(limit)
+            .map { LibrarySimilarItem(distance: Double(similar.distance(of: $0) ?? 0), item: LibraryItemInfo($0)) }
     }
 
     private var lightroomStatus: LibraryLightroomStatus? {
@@ -80,6 +151,12 @@ extension CommandServer {
         choose(params.types?.map { $0.uppercased() }, .type)
         choose(try params.locations?.map { try Self.absolute($0).folderKey }, .location)
         choose(params.films?.map { FilmStock.known(named: $0)?.title ?? $0 }, .film)
+        if let subjects = params.subjects, !subjects.isEmpty {
+            guard catalog.analysedItems > 0 else {
+                throw CommandError(.unavailable, "No photo has been looked at yet. `photolib library analyse` looks at those with a thumbnail.")
+            }
+            choose(subjects.map { $0.replacingOccurrences(of: "_", with: " ") }, .subject)
+        }
         let lightroomAsked = [params.keywords, params.collections, params.flags, params.labels].contains { $0?.isEmpty == false }
             || params.ratings?.isEmpty == false
         if lightroomAsked, !catalog.hasLightroom {
@@ -176,12 +253,20 @@ extension LibraryItemInfo {
                     folder: roll.folder, paths: [], saved: true, details: roll.details, frames: roll.frames.count,
                     updatedAt: roll.updatedAt
                 )
-            }
+            },
+            seen: item.analysis.map(LibrarySeenInfo.init)
         )
     }
 }
 
 extension JobProgress {
+    init(_ progress: AnalysisPass.Progress) {
+        self.init(
+            stage: "analysing", done: progress.done, total: progress.total,
+            message: "Looked at \(progress.done) of \(progress.total) photos"
+        )
+    }
+
     init(_ progress: LibraryScanner.Progress) {
         let found = progress.filesRead + progress.filesRecognised
         self.init(

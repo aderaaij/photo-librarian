@@ -51,7 +51,9 @@ public struct LibraryItem: Sendable, Hashable, Identifiable {
     /// The film roll it's a frame of, when its folder is one the library has details for.
     /// It's dated and described by the roll, not the scan.
     public let roll: RollDetailsRecord?
-    /// Lower-cased: its names, the folders it's in, its camera and lens.
+    /// What Vision saw in it, once it's been looked at.
+    public let analysis: ItemAnalysis?
+    /// Lower-cased: its names, the folders it's in, its camera and lens, and what's in it.
     let searchText: String
 
     public var isVideo: Bool { parts.allSatisfy { $0.kind == .video } }
@@ -88,6 +90,28 @@ public struct LibraryItem: Sendable, Hashable, Identifiable {
     /// Every copy's path, a part at a time.
     public var paths: [String] { parts.flatMap { $0.copies.map(\.path) } }
 
+    /// What was worked out about an item's files, put together.
+    public struct ItemAnalysis: Sendable, Hashable {
+        /// The files it comes from, by fingerprint: whose feature prints to compare.
+        public let fingerprints: [String]
+        /// Surest first.
+        public let subjects: [String]
+        /// The text in the photo, a line each.
+        public let text: String
+        /// A screenshot, a receipt, a document.
+        public let isUtility: Bool
+
+        init?(_ analyses: [PhotoAnalysis]) {
+            guard !analyses.isEmpty else { return nil }
+            fingerprints = analyses.map(\.fingerprint)
+            var seen = Set<String>()
+            subjects = analyses.flatMap(\.subjects).filter { seen.insert($0).inserted }
+            // A RAW and its JPEG say the same thing: the fuller reading of the two.
+            text = analyses.map(\.text).max { $0.count < $1.count } ?? ""
+            isUtility = analyses.contains(where: \.isUtility)
+        }
+    }
+
     static func isUnder(_ folder: String, _ root: String) -> Bool {
         folder == root || folder.hasPrefix(root == "/" ? "/" : root + "/")
     }
@@ -102,6 +126,8 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
     case location
     /// A frame's film stock, from its roll's details.
     case film
+    /// What Vision saw in it (`PhotoAnalysis`).
+    case subject
     // What a Lightroom catalog says, when one is read.
     case keyword
     case collection
@@ -117,6 +143,7 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
         case .type: "File Type"
         case .location: "Location"
         case .film: "Film"
+        case .subject: "Subject"
         case .keyword: "Keyword"
         case .collection: "Collection"
         case .flag: "Flag"
@@ -125,10 +152,14 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
         }
     }
 
+    /// The Subject of a picture taken to keep something: a screenshot, a receipt, a document.
+    /// Not one of Vision's labels, but its own judgement (`PhotoAnalysis.isUtility`).
+    public static let utility = "utility"
+
     /// Known only from a Lightroom catalog.
     public var isLightroom: Bool {
         switch self {
-        case .year, .camera, .lens, .type, .location, .film: false
+        case .year, .camera, .lens, .type, .location, .film, .subject: false
         case .keyword, .collection, .flag, .rating, .label: true
         }
     }
@@ -148,17 +179,41 @@ public struct LibraryFacetValue: Sendable, Hashable, Identifiable {
 /// What the library's narrowed to: values chosen in each facet, and words to find.
 ///
 /// Values in one facet are alternatives (X-T4 or X100S); facets narrow each other (X-T4, in
-/// 2024). Words must all be found in an item's names, folders, camera or lens.
+/// 2024). Words must all be found in an item's names, folders, camera or lens, or in what's in
+/// the photo.
 public struct LibraryFilter: Sendable, Hashable, Codable {
-    public var selected: [LibraryFacet: Set<String>]
-    public var text: String
+    /// The photos that look like one.
+    public struct Similar: Sendable, Hashable, Codable {
+        /// The item they're like, and what it's called.
+        public var id: String
+        public var name: String
+        /// By fingerprint, how far each is from it.
+        public var distances: [String: Float]
 
-    public init(selected: [LibraryFacet: Set<String>] = [:], text: String = "") {
-        self.selected = selected
-        self.text = text
+        public init(id: String, name: String, photos: [SimilarPhoto]) {
+            self.id = id
+            self.name = name
+            distances = Dictionary(photos.map { ($0.fingerprint, $0.distance) }, uniquingKeysWith: min)
+        }
+
+        /// How far an item is: its nearest file. Nil when it isn't among them.
+        public func distance(of item: LibraryItem) -> Float? {
+            item.analysis?.fingerprints.compactMap { distances[$0] }.min()
+        }
     }
 
-    public var isEmpty: Bool { selected.values.allSatisfy(\.isEmpty) && words.isEmpty }
+    public var selected: [LibraryFacet: Set<String>]
+    public var text: String
+    /// Only the photos that look like this one, the nearest first.
+    public var similar: Similar?
+
+    public init(selected: [LibraryFacet: Set<String>] = [:], text: String = "", similar: Similar? = nil) {
+        self.selected = selected
+        self.text = text
+        self.similar = similar
+    }
+
+    public var isEmpty: Bool { selected.values.allSatisfy(\.isEmpty) && words.isEmpty && similar == nil }
 
     var words: [String] {
         text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
@@ -182,15 +237,18 @@ public struct LibraryCatalog: Sendable {
     /// How many items are frames of a film roll the library has details for: the Film facet
     /// means something.
     public let filmItems: Int
+    /// How many items Vision has looked at: the Subject facet means something.
+    public let analysedItems: Int
 
     /// `stacked` makes a RAW and its JPEG one item, as Locations does unless pairs are
     /// unstacked; they pair when they share a folder and a base name in any copy.
     /// `lightroom` is what a catalog holds (`LightroomCatalog`), found for each item by the
     /// path of any of its copies, or else by its name and when it was taken. `rolls` are the
-    /// film rolls the library has details for, found by any copy's folder.
+    /// film rolls the library has details for, found by any copy's folder. `analyses` is what
+    /// was worked out about each content; a file that has none goes by its pair's.
     public init(
         rows: [CatalogRow], roots: [LibraryRoot], stacked: Bool = true, lightroom: [LightroomPhoto] = [],
-        rolls: FilmFolders = FilmFolders([])
+        rolls: FilmFolders = FilmFolders([]), analyses: [String: PhotoAnalysis] = [:]
     ) {
         self.roots = roots
         hasLightroom = !lightroom.isEmpty
@@ -226,17 +284,28 @@ public struct LibraryCatalog: Sendable {
         var contents: [String: IndexedContent] = [:]
         var copies: [String: [IndexedFile]] = [:]
         var shots = Shots()
+        var analysedShots: [String: String] = [:]
         for row in rows {
             guard root(of: row.file.folder) != nil else { continue }
             let fingerprint = row.file.fingerprint
+            if analyses[fingerprint] != nil { analysedShots[row.file.shotKey] = fingerprint }
             contents[fingerprint] = row.content
             copies[fingerprint, default: []].append(row.file)
             if stacked {
-                let base = (row.file.name as NSString).deletingPathExtension.lowercased()
-                shots.add(fingerprint, shot: row.file.folder + "/" + base)
+                shots.add(fingerprint, shot: row.file.shotKey)
             } else {
                 shots.add(fingerprint, shot: nil)
             }
+        }
+
+        func analysis(of parts: [LibraryItem.Part]) -> LibraryItem.ItemAnalysis? {
+            guard !analyses.isEmpty else { return nil }
+            let own = parts.compactMap { analyses[$0.content.fingerprint] }
+            if !own.isEmpty { return LibraryItem.ItemAnalysis(own) }
+            // Unstacked, a JPEG whose RAW was looked at is still that picture. A Live Photo's
+            // movie isn't its still.
+            let other = parts.lazy.filter { $0.kind != .video }.flatMap(\.copies).compactMap { analysedShots[$0.shotKey] }.first
+            return LibraryItem.ItemAnalysis([other.flatMap { analyses[$0] }].compactMap(\.self))
         }
 
         var items: [LibraryItem] = []
@@ -255,7 +324,8 @@ public struct LibraryCatalog: Sendable {
             }
             guard let first = parts.first else { continue }
             items.append(Self.item(
-                parts, first: first, roots: rootPaths, root: root, lightroom: lightroom.photo(for: parts), roll: roll(of: parts)
+                parts, first: first, roots: rootPaths, root: root, lightroom: lightroom.photo(for: parts), roll: roll(of: parts),
+                analysis: analysis(of: parts)
             ))
         }
         self.items = items.sorted { a, b in
@@ -263,11 +333,12 @@ public struct LibraryCatalog: Sendable {
         }
         lightroomItems = hasLightroom ? items.count { $0.lightroom != nil } : 0
         filmItems = rolls.isEmpty ? 0 : items.count { $0.roll != nil }
+        analysedItems = analyses.isEmpty ? 0 : items.count { $0.analysis != nil }
     }
 
     private static func item(
         _ parts: [LibraryItem.Part], first: LibraryItem.Part, roots: [String], root: (String) -> String?,
-        lightroom: LightroomPhoto?, roll: RollDetailsRecord?
+        lightroom: LightroomPhoto?, roll: RollDetailsRecord?, analysis: LibraryItem.ItemAnalysis?
     ) -> LibraryItem {
         // Dated and described by the picture a camera showed, as an import is.
         let preview = parts.first { $0.kind == .image } ?? first
@@ -286,6 +357,7 @@ public struct LibraryCatalog: Sendable {
         var words = [camera, lens, lightroom?.caption, film?.stock, film?.labRoll].compactMap { $0 }
         words += Array(names) + Array(folders)
         words += (lightroom?.keywords ?? []) + (lightroom?.collections ?? [])
+        if let analysis { words += analysis.subjects + [analysis.text] }
         let search = words.joined(separator: "\n")
         let aspect = preview.content.width.flatMap { width in
             preview.content.height.flatMap { $0 > 0 && width > 0 ? Double(width) / Double($0) : nil }
@@ -305,6 +377,7 @@ public struct LibraryCatalog: Sendable {
             aspect: aspect,
             lightroom: lightroom,
             roll: roll,
+            analysis: analysis,
             searchText: search.lowercased()
         )
     }
@@ -324,7 +397,7 @@ public struct LibraryCatalog: Sendable {
     // MARK: Narrowing
 
     public struct Result: Sendable {
-        /// Newest first.
+        /// Newest first, or — narrowed to photos like one — the nearest first.
         public let items: [LibraryItem]
         /// Each facet's values, counted over the items every *other* facet and the words let
         /// through — so choosing a camera narrows the lenses, and the cameras stay there to
@@ -341,6 +414,7 @@ public struct LibraryCatalog: Sendable {
 
         for item in items {
             if !words.isEmpty, !words.allSatisfy(item.searchText.contains) { continue }
+            if let similar = filter.similar, similar.distance(of: item) == nil { continue }
             let values = facets.map { Self.values(of: $0, for: item) }
             // The facets that leave this item out.
             var failing: [Int] = []
@@ -374,11 +448,22 @@ public struct LibraryCatalog: Sendable {
                 LibraryFacetValue(value: value, title: title(of: value, in: facet), count: count)
             }, facet)
         }
+        if let similar = filter.similar {
+            let distances = matching.map { similar.distance(of: $0) ?? .infinity }
+            // The photo itself is first, whatever else is as near: a second copy that was edited.
+            let order = matching.indices.sorted { a, b in
+                let (x, y) = (matching[a].id == similar.id, matching[b].id == similar.id)
+                if x != y { return x }
+                return distances[a] != distances[b] ? distances[a] < distances[b] : a < b
+            }
+            matching = order.map { matching[$0] }
+        }
         return Result(items: matching, facets: result)
     }
 
     /// An item Lightroom doesn't have has no value in its facets: choosing any leaves it out.
-    /// Nor does one that isn't a frame of a film roll in Film.
+    /// Nor does one that isn't a frame of a film roll in Film, or that hasn't been looked at in
+    /// Subject.
     static func values(of facet: LibraryFacet, for item: LibraryItem) -> [String] {
         switch facet {
         case .year: return [String(format: "%04d", item.capture.year)]
@@ -387,6 +472,10 @@ public struct LibraryCatalog: Sendable {
         case .type: return Array(Set(item.types))
         case .location: return item.roots
         case .film: return item.roll.map { [$0.stock ?? ""] } ?? []
+        case .subject:
+            guard let analysis = item.analysis else { return [] }
+            let subjects = analysis.subjects + (analysis.isUtility ? [LibraryFacet.utility] : [])
+            return subjects.isEmpty ? [""] : subjects
         case .keyword:
             guard let lightroom = item.lightroom else { return [] }
             return lightroom.keywords.isEmpty ? [""] : lightroom.keywords
@@ -405,6 +494,9 @@ public struct LibraryCatalog: Sendable {
         case .lens where value.isEmpty: "Unknown Lens"
         case .location: roots.first { $0.path == value }?.name ?? value
         case .film where value.isEmpty: "Unknown Film"
+        case .subject where value.isEmpty: "Nothing Recognised"
+        case .subject where value == LibraryFacet.utility: "Screenshots & Receipts"
+        case .subject: value.prefix(1).uppercased() + value.dropFirst()
         case .keyword where value.isEmpty: "No Keywords"
         case .flag: value == "picked" ? "Picked" : value == "rejected" ? "Rejected" : "Unflagged"
         case .rating: Int(value).map { $0 > 0 ? String(repeating: "★", count: min($0, 5)) : "Unrated" } ?? value
@@ -425,7 +517,7 @@ public struct LibraryCatalog: Sendable {
         case .flag:
             let order = ["picked", "", "rejected"]
             return values.sorted { (order.firstIndex(of: $0.value) ?? .max) < (order.firstIndex(of: $1.value) ?? .max) }
-        case .camera, .lens, .type, .film, .keyword, .collection, .label:
+        case .camera, .lens, .type, .film, .subject, .keyword, .collection, .label:
             // Unknown last; otherwise the most used first.
             return values.sorted { a, b in
                 if a.value.isEmpty != b.value.isEmpty { return b.value.isEmpty }

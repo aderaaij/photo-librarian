@@ -22,6 +22,7 @@ final class ImportSettings {
         static let indexPath = "indexPath"
         static let lightroomCatalog = "lightroomCatalogPath"
         static let locationPaths = "locationPaths"
+        static let analysePhotos = "analysePhotos"
         static let showSubfolders = "showPhotosInSubfolders"
         static let copyLiveMovies = "copyLiveMovies"
         static let copyRawOnly = "photosRawOnly"
@@ -87,6 +88,9 @@ final class ImportSettings {
     /// A Lightroom Classic catalog whose keywords, flags, ratings, labels and collections All
     /// Photos shows (`LightroomCatalog`). Empty: none, and All Photos goes by the files alone.
     var lightroomCatalogPath: String { didSet { save(lightroomCatalogPath, Key.lightroomCatalog) } }
+    /// Whether photos are looked at in the background, on this Mac, for what's in them
+    /// (`PhotoAnalysisModel`).
+    var analysePhotos: Bool { didSet { save(analysePhotos, Key.analysePhotos) } }
     /// Folders kept copied into others: the archive's backup (`Mirror`).
     var mirrors: [Mirror] { didSet { saveMirrors() } }
     var backupSchedule: BackupSchedule { didSet { save(backupSchedule.rawValue, Key.backupSchedule) } }
@@ -115,6 +119,7 @@ final class ImportSettings {
             Key.stackPairs: true,
             Key.showSubfolders: true,
             Key.copyRawOnly: true,
+            Key.analysePhotos: true,
             Key.backupSchedule: BackupSchedule.every6Hours.rawValue,
             Key.backupOnMount: true,
             Key.backupAfterImport: true,
@@ -132,6 +137,7 @@ final class ImportSettings {
         copyLiveMovies = defaults.bool(forKey: Key.copyLiveMovies)
         copyRawOnly = defaults.bool(forKey: Key.copyRawOnly)
         lightroomCatalogPath = defaults.string(forKey: Key.lightroomCatalog) ?? ""
+        analysePhotos = defaults.bool(forKey: Key.analysePhotos)
         mirrors = Self.readMirrors(defaults)
         backupSchedule = defaults.string(forKey: Key.backupSchedule).flatMap(BackupSchedule.init) ?? .every6Hours
         backupOnMount = defaults.bool(forKey: Key.backupOnMount)

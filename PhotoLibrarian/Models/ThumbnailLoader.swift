@@ -188,6 +188,9 @@ actor ThumbnailLoader {
         #endif
     }
 
+    /// The thumbnails kept on disk, for the analysis pass to read (`AnalysisPass`).
+    func diskCache() -> ThumbnailCache? { openDisk() }
+
     private func openDisk() -> ThumbnailCache? {
         switch disk {
         case .open(let cache): return cache

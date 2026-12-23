@@ -501,6 +501,35 @@ the same timeline.
   pair shows its JPEG; an item whose drive isn't connected, its cached thumbnail.
 - Not yet: iCloud Photos assets that aren't imported, smart collections, and a map.
 
+### What's in the photos
+
+Vision looks at each photo on this Mac (`PhotoAnalyzer`): its subjects (the Subject facet, and
+words for the search), the text in it (words), a feature print (Find Similar), and whether
+it's a screenshot or a receipt (`isUtility`, a value of the Subject facet).
+
+- **It reads the 640 px thumbnails in the disk cache, never an original** (`AnalysisPass`). A
+  photo none of whose copies has one waits until a grid has shown it; the pass makes none,
+  since that would read the drives. It reads with `ThumbnailCache.peek`, which doesn't mark a
+  thumbnail as used: eviction goes by what people looked at.
+- **Once per content**, whatever its copies. A RAW whose thumbnail is cached stands for the
+  JPEG beside it, which stacked grids never make one for. Videos are left out.
+- Results are in `Index.sqlite`, a cache: `analysis` (read with the catalog) and
+  `featurePrint` (1.5 KB a photo, read only to compare). Each is kept as it's made, so a
+  stopped pass goes on where it was. **Bump `PhotoAnalyzer.version` when a result would come
+  out differently**: every photo is looked at again, and what's known stays until then. The
+  request revisions are named, since prints of two revisions can't be compared.
+- It runs after each scan (`PhotoAnalysisModel`), at background priority, one photo at a time,
+  resting as long as it worked, and waits while something imports, copies or scans, and while
+  the Mac's hot or in Low Power Mode. Ten failures in a row end a pass. Settings › General
+  turns it off. **A development build only looks at anything with `-thumbnailCachePath`.**
+- About 50 ms a photo on drawn test pictures (`PL_MEASURE_VISION=40 swift test --filter
+  measureVision`), so with the rests the best part of an hour for 31,000. The very first
+  photo took 42 s, once, on a busy Mac: Vision readying its models, it seems.
+- **Find Similar** (the viewer's toolbar, a tile's menu, `photolib library similar`) shows the
+  hundred nearest, nearest first (`LibraryFilter.similar`), with no cut-off: there's always a
+  nearest, however unlike it is.
+- Words are found anywhere in a word, as in names: `car` finds `carnival`.
+
 ### Lightroom Classic, if there is one
 
 The app needs no Lightroom. With a catalog set (`lightroomCatalogPath`: Settings › General ›
@@ -756,8 +785,8 @@ name. Delete scratch copies of real photos when done.
    others Quick Look), with an info panel (⌘I) and full screen; `~/Pictures` and other drives
    as locations; smart collections; a full hash where two fingerprints need telling apart.
    Then what's in a photo, worked out on this Mac rather than by a server like Immich:
-   Vision's subjects, text in photos and Find Similar, read from the cached thumbnails; then
-   words ("red bike in the snow") through a CLIP-style model in Core ML; then faces, with a
+   Vision's subjects, text in photos and Find Similar, read from the cached thumbnails, are
+   there; next are words ("red bike in the snow") through a CLIP-style model in Core ML; then faces, with a
    face-embedding model. People's names are the user's work, so they go in `LibraryStore`,
    never the index. Walking a share over SMB is orders of magnitude slower than on the
    server itself, so large scans should run there when they can.

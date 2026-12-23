@@ -306,6 +306,9 @@ extension CommandServer {
         .bool("copy-live-photo-movies", ImportSettings.Key.copyLiveMovies, "Imports from iCloud Photos copy a Live Photo's movie too.",
               \.copyLiveMovies),
         .bool("copy-raw-only", ImportSettings.Key.copyRawOnly, "Imports from iCloud Photos copy only the RAW of a RAW pair.", \.copyRawOnly),
+        .bool("analyse-photos", ImportSettings.Key.analysePhotos,
+              "Look at what's in photos in the background, on this Mac, for All Photos' subjects, text and Find Similar.",
+              \.analysePhotos),
         Setting(
             key: "backup-schedule", defaultsKey: ImportSettings.Key.backupSchedule, type: "choice",
             choices: ImportSettings.BackupSchedule.allCases.map(\.rawValue),
@@ -401,6 +404,8 @@ extension CommandServer {
             if settings.notifyBackupProblems { app.backup.prepareNotifications() }
         case "lightroom-catalog":
             app.library.lightroomChanged()
+        case "analyse-photos":
+            app.library.analysisSettingChanged()
         default:
             break
         }

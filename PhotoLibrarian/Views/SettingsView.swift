@@ -102,6 +102,15 @@ struct GeneralSettings: View {
                 Text("Photos from iCloud are copied into the import folder, filed by the day each was taken, and backed up like camera imports. A RAW pair — Halide's DNG and HEIC, ProRAW with HEIF — is the RAW to edit and the picture the app rendered from it; unstack a pair to copy its HEIC too. A Live Photo's movie goes next to its photo, with the same name.")
             }
 
+            Section {
+                Toggle("Look at what's in photos", isOn: $settings.analysePhotos)
+            } header: {
+                Text("All Photos")
+            } footer: {
+                Text("In the background, after the library's updated: what a photo shows, the text in it, and which photos look alike, to narrow and search by. It's worked out on this Mac, from the thumbnails it keeps. Nothing is sent anywhere, and no photo is changed.")
+            }
+            .onChange(of: settings.analysePhotos) { app.library.analysisSettingChanged() }
+
             LightroomSection()
         }
         .formStyle(.grouped)
