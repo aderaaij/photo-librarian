@@ -391,13 +391,9 @@ struct MirrorEndLine: View {
     }
 
     /// Where on the drive: `pictures` for `/Volumes/Extreme SSD/pictures`, `~/Pictures` on
-    /// this Mac.
+    /// this Mac. The tooltip has the whole path.
     private func place(_ url: URL) -> String {
-        let components = url.pathComponents
-        if components.count > 2, components[1] == "Volumes" {
-            return components.dropFirst(3).joined(separator: "/")
-        }
-        return (path as NSString).abbreviatingWithTildeInPath
+        url.pathOnDrive ?? (path as NSString).abbreviatingWithTildeInPath
     }
 }
 

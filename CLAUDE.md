@@ -335,7 +335,9 @@ the rsync job `~/scripts/backup/sync-photo-archive.sh` and the photo half of
   while it was read. A half-written export would otherwise verify against the half it
   read, and under `.keep` never be fixed.
 - A root under `/Volumes` must be on a drive of its own (`URL.isAvailableFolder`): a
-  folder left at a drive's mount point is on the boot disk. Imports check the same.
+  folder left at a drive's mount point is on the boot disk. Imports check the same. So must
+  one under a place a drive has been mounted at elsewhere, as AutoMounter does in the home
+  folder: `DriveMounts` remembers those, and `VolumeMonitor` keeps them between launches.
 - **Compare, then copy.** `MirrorRunner.plan` walks the source and lists each destination
   folder once — never a walk of the destination — and compares like rsync: same name, size
   and date (within 2 s) is in sync. Under `.keep` a different size is a conflict, reported

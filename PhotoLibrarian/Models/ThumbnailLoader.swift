@@ -131,11 +131,9 @@ actor ThumbnailLoader {
         return (drive, network ? 2 : 4)
     }
 
-    /// `/Volumes/<name>` for anything on a mounted drive, `/` for the Mac's own disk.
+    /// Where its drive is mounted, or `/` for the Mac's own disk.
     nonisolated static func drive(of url: URL) -> String {
-        let components = url.standardizedFileURL.pathComponents
-        if components.count > 2, components[1] == "Volumes" { return "/Volumes/\(components[2])" }
-        return "/"
+        url.driveMountPoint ?? "/"
     }
 
     /// Off the actor: an asleep NAS can take seconds to answer.

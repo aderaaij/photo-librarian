@@ -66,6 +66,8 @@ final class AppModel {
     @ObservationIgnored private var locationModels: [String: LocationModel] = [:]
 
     init() {
+        // Before anything asks which drive a folder is on, or whether it's there.
+        VolumeMonitor.rememberMountPoints()
         let settings = ImportSettings()
         self.settings = settings
         do {

@@ -15,6 +15,22 @@ final class VolumeMonitor {
     var onChange: (@MainActor () -> Void)?
     private var observers: [any NSObjectProtocol] = []
 
+    private static let mountPointsKey = "driveMountPoints"
+
+    /// Notes where drives are mounted outside `/Volumes`, and keeps that between launches: a
+    /// share that's gone when the app starts still has a name, and a folder left in its place
+    /// isn't copied into. A development build only reads it, like every other default.
+    static func rememberMountPoints() {
+        let defaults = UserDefaults.standard
+        let saved = Set(defaults.stringArray(forKey: mountPointsKey) ?? [])
+        DriveMounts.remember(saved)
+        DriveMounts.remember(DriveMounts.mountedOutsideVolumes())
+        #if !DEBUG
+        let all = DriveMounts.remembered
+        if all != saved { defaults.set(all.sorted(), forKey: mountPointsKey) }
+        #endif
+    }
+
     init() {
         let center = NSWorkspace.shared.notificationCenter
         let names = [
@@ -24,7 +40,10 @@ final class VolumeMonitor {
         ]
         for name in names {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.onChange?() }
+                MainActor.assumeIsolated {
+                    Self.rememberMountPoints()
+                    self?.onChange?()
+                }
             })
         }
     }
