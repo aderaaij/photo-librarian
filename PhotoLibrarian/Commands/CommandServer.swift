@@ -143,6 +143,13 @@ final class CommandServer {
             case .job(let work): await run(work, wait: head.wait, reply)
             }
 
+        case "library.similar": reply.result(try await librarySimilar(request.params()))
+        case "library.analyse":
+            switch try libraryAnalyse(request.params()) {
+            case .done(let result): reply.result(result)
+            case .job(let work): await run(work, wait: head.wait, reply)
+            }
+
         case "locations.list": reply.result(await locationsList())
         case "locations.add": reply.result(try await locationsAdd(request.params()))
         case "locations.remove": reply.result(try locationsRemove(request.params()))
@@ -195,6 +202,7 @@ final class CommandServer {
             job.cancel()
             let after = switch job.kind {
             case "photos.remove": "The removal sheet closes; nothing is removed."
+            case "library.analyse": "It stops after the photo in hand; what's been looked at is kept."
             case "photos.findExports": "It stops after the photos in flight; what's found so far stays linked."
             default: "It stops after the file in flight; what's already copied stays, verified."
             }

@@ -118,6 +118,10 @@ final class LibraryModel {
 
     let index: LibraryIndex?
     let indexError: String?
+    /// Looks at what's in the photos, after each scan.
+    let analysis: PhotoAnalysisModel
+    /// Why Find Similar found nothing, to say so.
+    var similarProblem: String?
     /// Whether something's importing or a mirror's copying: a scan waits for it.
     @ObservationIgnored var isBusy: @MainActor () -> Bool = { false }
 
@@ -143,6 +147,7 @@ final class LibraryModel {
     init(settings: ImportSettings, filmRolls: FilmRollsModel) {
         self.settings = settings
         self.filmRolls = filmRolls
+        let index: LibraryIndex?
         do {
             if let path = settings.indexPath {
                 index = try LibraryIndex(path: path)
@@ -156,6 +161,13 @@ final class LibraryModel {
             indexError = error.localizedDescription
             Log.library.error("Couldn't open the library's index: \(error.localizedDescription, privacy: .public)")
         }
+        self.index = index
+        analysis = PhotoAnalysisModel(index: index, settings: settings)
+        analysis.isBusy = { [weak self] in
+            guard let self else { return false }
+            return isScanning || isBusy()
+        }
+        analysis.onResults = { [weak self] in self?.reloadCatalog() }
         // The moment Lightroom quits, its catalog is whole: read what changed.
         lightroomObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
@@ -248,6 +260,9 @@ final class LibraryModel {
                 if catalog.filmItems == 0, filter.selected[.film] != nil {
                     filter.selected[.film] = nil
                 }
+                if catalog.analysedItems == 0, filter.selected[.subject] != nil {
+                    filter.selected[.subject] = nil
+                }
                 refreshVisible()
                 await followMoves(moves)
             } catch {
@@ -291,7 +306,7 @@ final class LibraryModel {
         let rows = try index.catalogRows(under: roots.map(\.path))
         let photos = lightroom ? try index.lightroomPhotos() : []
         let folders = FilmFolders(rolls)
-        let catalog = LibraryCatalog(rows: rows, roots: roots, stacked: stacked, lightroom: photos, rolls: folders)
+        let catalog = LibraryCatalog(rows: rows, roots: roots, stacked: stacked, lightroom: photos, rolls: folders, analyses: try index.analyses())
         var moves: [(id: Int64, folder: String)] = []
         if followRenames, !folders.isEmpty {
             let names = Dictionary(grouping: rows, by: \.file.folder).mapValues { Set($0.map(\.file.name)) }
@@ -372,8 +387,13 @@ final class LibraryModel {
         order.reserveCapacity(result.items.count)
         var places: [String: LibraryPlace] = [:]
         places.reserveCapacity(result.items.count)
-        let days = result.days.enumerated().map { section, entry in
-            let (day, items) = entry
+        // Photos like one are in the order they're like it, not by day.
+        let sections = filter.similar.map { [(id: "similar", title: "Similar to \($0.name)", items: result.items)] }
+            ?? result.days.map { day, items in
+                (id: day.description, title: FolderDate.day(year: day.year, month: day.month, day: day.day).title, items: items)
+            }
+        let days = sections.enumerated().map { section, entry in
+            let (id, title, items) = entry
             let tiles = items.map { item in
                 FolderItem(id: item.id, name: item.name, files: item.files(online: online))
             }
@@ -383,8 +403,8 @@ final class LibraryModel {
                 order.append(tile.id)
             }
             return Days.Day(
-                id: day.description,
-                title: FolderDate.day(year: day.year, month: day.month, day: day.day).title,
+                id: id,
+                title: title,
                 items: items,
                 tiles: tiles,
                 offline: Set(items.filter { !$0.roots.contains(where: online.contains) }.map(\.id)),
@@ -597,6 +617,58 @@ final class LibraryModel {
         filter.selected[facet] = values.isEmpty ? nil : values
     }
 
+    /// The setting to look at what's in photos was turned on or off.
+    func analysisSettingChanged() {
+        if settings.analysePhotos {
+            // Before the first scan there's nothing new to look at, and the scan starts a pass.
+            if lastScanned != nil { analysis.startOnItsOwn(under: roots.map(\.path)) }
+        } else {
+            analysis.cancel()
+        }
+    }
+
+    /// How many photos Find Similar shows: the nearest, however near they are.
+    static let similarCount = 100
+
+    /// Narrows All Photos to the photos that look most like one, that one first. A photo that
+    /// hasn't been looked at yet is looked at now, from its thumbnail.
+    func findSimilar(to id: String) {
+        guard let item = entry(id)?.item else { return }
+        Task {
+            do {
+                guard let photos = try await similar(to: item, limit: Self.similarCount) else {
+                    similarProblem = "\(item.name) hasn't been looked at yet. Photos are looked at in the background, once they have a thumbnail on this Mac."
+                    return
+                }
+                // On its own: with other facets still chosen, few of the hundred would be left.
+                filter = LibraryFilter(similar: LibraryFilter.Similar(id: item.id, name: item.name, photos: photos))
+                leaveViewer()
+            } catch {
+                similarProblem = error.localizedDescription
+            }
+        }
+    }
+
+    /// The photos nearest to an item, itself first; nil when it hasn't been looked at and has
+    /// no thumbnail to look at now.
+    func similar(to item: LibraryItem, limit: Int) async throws -> [SimilarPhoto]? {
+        guard let index else { return nil }
+        if let found = try await Self.similar(index, to: item.analysis?.fingerprints ?? [], limit: limit) { return found }
+        guard !item.isVideo, let print = try await analysis.analyseNow(item) else { return nil }
+        reloadCatalog()
+        return try await Self.similar(index, to: [print.fingerprint], limit: limit)
+    }
+
+    @concurrent
+    nonisolated private static func similar(
+        _ index: LibraryIndex, to fingerprints: [String], limit: Int
+    ) async throws -> [SimilarPhoto]? {
+        for fingerprint in fingerprints {
+            if let print = try index.featurePrint(fingerprint) { return try index.similar(to: print, limit: limit) }
+        }
+        return nil
+    }
+
     func clearFilters() {
         filter = LibraryFilter()
     }
@@ -731,6 +803,7 @@ final class LibraryModel {
         if !report.cancelled { lastScanned = .now }
         reloadCatalog(followRenames: !report.cancelled)
         syncLightroom()
+        if !report.cancelled { analysis.startOnItsOwn(under: roots.map(\.path)) }
     }
 
     @concurrent
