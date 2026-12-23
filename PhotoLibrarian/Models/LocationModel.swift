@@ -29,8 +29,7 @@ struct Location: Identifiable, Hashable {
     /// just the folder's.
     var name: String {
         let folder = url.lastPathComponent
-        let components = url.pathComponents
-        if components.count == 3, components[1] == "Volumes" { return folder }
+        if url.pathOnDrive == "" { return folder }
         return url.driveName == "This Mac" ? folder : "\(folder) on \(url.driveName)"
     }
 

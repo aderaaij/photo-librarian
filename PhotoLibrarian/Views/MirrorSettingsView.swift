@@ -353,14 +353,20 @@ enum PatternText {
 
 /// A mirror's two folders, the way Settings and the Backup view show them.
 enum MirrorRoute {
-    /// `~/Pictures (20*) → /Volumes/photography/lightroom`
+    /// `~/Pictures (20*) → /Volumes/photography/lightroom`, and `photography/lightroom` for a
+    /// share mounted outside `/Volumes`, whose own path is long and says little.
     static func text(_ mirror: Mirror) -> String {
         let only = mirror.include.isEmpty ? "" : " (\(mirror.include.joined(separator: ", ")))"
         return "\(abbreviated(mirror.source))\(only) → \(abbreviated(mirror.destination))"
     }
 
     static func abbreviated(_ path: String) -> String {
-        path.isEmpty ? "not set" : (path as NSString).abbreviatingWithTildeInPath
+        if path.isEmpty { return "not set" }
+        if !path.hasPrefix("/Volumes/") {
+            let url = URL(filePath: path)
+            if let place = url.pathOnDrive { return place.isEmpty ? url.driveName : "\(url.driveName)/\(place)" }
+        }
+        return (path as NSString).abbreviatingWithTildeInPath
     }
 
     /// Without a trailing slash, and in one case: good enough to tell whether two folders
