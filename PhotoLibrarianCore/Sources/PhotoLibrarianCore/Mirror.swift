@@ -158,11 +158,22 @@ public struct MirrorDifference: Sendable, Hashable {
     public let source: MirrorFile
     public let destinationSize: Int64
     public let destinationModified: Date
+    /// The destination's file is spelled another way (`DSCF6307.jpg` for `DSCF6307.JPG`): how.
+    /// Nil when the names are the same.
+    public let otherSpelling: String?
 
-    public init(source: MirrorFile, destinationSize: Int64, destinationModified: Date) {
+    public init(source: MirrorFile, destinationSize: Int64, destinationModified: Date, otherSpelling: String? = nil) {
         self.source = source
         self.destinationSize = destinationSize
         self.destinationModified = destinationModified
+        self.otherSpelling = otherSpelling
+    }
+
+    /// What the destination has, when it isn't simply a different file of the same name.
+    public var explanation: String? { otherSpelling.map(Self.caseClash) }
+
+    static func caseClash(_ spelling: String) -> String {
+        "A different file whose name differs only in case: \(spelling)"
     }
 }
 
@@ -181,7 +192,8 @@ public struct MirrorPlan: Sendable {
     /// otherwise.
     public var changed: [MirrorDifference] = []
     /// At both ends but different, and not newer at the source — or different in size under
-    /// `.keep`: left alone, and reported.
+    /// `.keep`: left alone, and reported. So is a different file whose name differs only in
+    /// case, where the destination takes the two names for one (`MirrorDifference.otherSpelling`).
     public var conflicts: [MirrorDifference] = []
     /// Source folders that couldn't be read, relative to the source.
     public var unreadable: [String] = []

@@ -865,6 +865,9 @@ public struct MirrorPlanInfo: Codable, Sendable, Hashable {
     /// The first of what's missing, by relative path.
     public var missingSample: [String]
     public var conflictSample: [String]
+    /// Of `conflictSample`, those where the destination's different file has a name differing
+    /// only in case: how it's spelled there, by relative path.
+    public var otherSpellings: [String: String]?
 
     public init(_ plan: MirrorPlan, sample: Int = 20) {
         checkedAt = plan.checkedAt
@@ -877,7 +880,10 @@ public struct MirrorPlanInfo: Codable, Sendable, Hashable {
         bytesToCopy = plan.bytesToCopy
         unreadable = plan.unreadable
         missingSample = plan.missing.prefix(sample).map(\.relativePath)
-        conflictSample = plan.conflicts.prefix(sample).map(\.source.relativePath)
+        let conflicts = plan.conflicts.prefix(sample)
+        conflictSample = conflicts.map(\.source.relativePath)
+        let spellings = conflicts.compactMap { conflict in conflict.otherSpelling.map { (conflict.source.relativePath, $0) } }
+        otherSpellings = spellings.isEmpty ? nil : Dictionary(spellings) { first, _ in first }
     }
 }
 

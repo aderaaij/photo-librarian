@@ -338,7 +338,11 @@ the rsync job `~/scripts/backup/sync-photo-archive.sh` and the photo half of
 - **Compare, then copy.** `MirrorRunner.plan` walks the source and lists each destination
   folder once — never a walk of the destination — and compares like rsync: same name, size
   and date (within 2 s) is in sync. Under `.keep` a different size is a conflict, reported
-  and left alone. The plan is also the health check: what's only on one drive. A full
+  and left alone. A name the destination has only in another case is asked for as spelled
+  (`MirrorRunner.compareWithOtherSpelling`), as the copier would: a NAS keeps `DSCF6307.jpg` and
+  `.JPG` as two files where the Mac sees one. Nothing there, and it's missing; the same
+  content, and it's in sync; anything else is a conflict that names the other spelling
+  (`MirrorDifference.otherSpelling`), whatever `changed` says. The plan is also the health check: what's only on one drive. A full
   compare of the SSD's archive takes well under a minute over SMB, so there's no
   incremental state to keep.
 - Mirrors run one at a time: on the schedule (`backupSchedule`), when a drive they use

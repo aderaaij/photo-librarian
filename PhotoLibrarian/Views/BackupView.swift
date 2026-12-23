@@ -527,6 +527,13 @@ struct MirrorDifferenceList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                if let explanation = difference.explanation {
+                    Text(explanation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             .contextMenu {
                 Button("Show Both in Finder") {

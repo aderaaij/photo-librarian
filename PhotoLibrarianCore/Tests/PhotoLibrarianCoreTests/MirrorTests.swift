@@ -100,6 +100,86 @@ struct MirrorTests {
         #expect(try Fixture.names(in: nas.appending(path: "2024")) == ["DSCF3726.JPG"])
     }
 
+    // MARK: Names that differ only in case
+
+    /// The test's own drive takes `DSCF6307.jpg` and `DSCF6307.JPG` for one name, as the Mac
+    /// does with a NAS that has both. Nil where it doesn't: a case-sensitive volume.
+    func caseFoldingScratch() throws -> Scratch? {
+        let scratch = try Scratch()
+        return Destination(root: scratch.url).isCaseSensitive ? nil : scratch
+    }
+
+    @Test(arguments: [Mirror.Changed.keep, .replaceWithNewer])
+    func aDifferentFileInAnotherCaseIsAConflict(changed: Mirror.Changed) async throws {
+        guard let scratch = try caseFoldingScratch() else { return }
+        let ssd = try scratch.folder("ssd")
+        let nas = try scratch.folder("nas")
+        try Fixture.bytes(20_000, at: ssd.appending(path: "2026/DSCF6307.JPG"), seed: 1, modified: tuesday)
+        // The same size, too: a name in another case isn't enough to call it the same.
+        try Fixture.bytes(20_000, at: ssd.appending(path: "2026/DSCF6308.JPG"), seed: 1, modified: tuesday)
+        let export = try Fixture.bytes(3_000, at: nas.appending(path: "2026/DSCF6307.jpg"), seed: 2, modified: monday)
+        try Fixture.bytes(20_000, at: nas.appending(path: "2026/DSCF6308.jpg"), seed: 2, modified: monday)
+        let before = try VerifiedCopier.sha256(of: export)
+        let mirror = Mirror(
+            name: "Photos", source: ssd.path(percentEncoded: false), destination: nas.path(percentEncoded: false), changed: changed
+        )
+
+        let plan = try await MirrorRunner.plan(mirror)
+        let report = await MirrorRunner.run(plan, settle: 0, copier: copier)
+
+        #expect(plan.missing.isEmpty)
+        #expect(plan.changed.isEmpty)
+        #expect(plan.conflicts.map(\.source.relativePath) == ["2026/DSCF6307.JPG", "2026/DSCF6308.JPG"])
+        #expect(plan.conflicts.map(\.otherSpelling) == ["DSCF6307.jpg", "DSCF6308.jpg"])
+        #expect(plan.conflicts.first?.destinationSize == 3_000)
+        #expect(plan.conflicts.first?.explanation == "A different file whose name differs only in case: DSCF6307.jpg")
+        #expect(MirrorPlanInfo(plan).otherSpellings?["2026/DSCF6307.JPG"] == "DSCF6307.jpg")
+        #expect(report.failures.isEmpty)
+        #expect(report.copied == 0)
+        #expect(try VerifiedCopier.sha256(of: export) == before)
+        #expect(try Fixture.names(in: nas.appending(path: "2026")) == ["DSCF6307.jpg", "DSCF6308.jpg"])
+    }
+
+    @Test func theSameFileInAnotherCaseIsInSync() async throws {
+        guard let scratch = try caseFoldingScratch() else { return }
+        let ssd = try scratch.folder("ssd")
+        let nas = try scratch.folder("nas")
+        try Fixture.bytes(200_000, at: ssd.appending(path: "2026/IMG_0001.HEIC"), modified: tuesday)
+        try Fixture.bytes(200_000, at: nas.appending(path: "2026/IMG_0001.heic"), modified: tuesday)
+        // Copied by something that didn't keep its date: read to be sure.
+        try Fixture.bytes(200_000, at: ssd.appending(path: "2026/IMG_0002.HEIC"), modified: tuesday)
+        try Fixture.bytes(200_000, at: nas.appending(path: "2026/IMG_0002.heic"), modified: monday)
+
+        let plan = try await MirrorRunner.plan(
+            .photoArchive(source: ssd.path(percentEncoded: false), destination: nas.path(percentEncoded: false))
+        )
+
+        #expect(plan.inSync == 2)
+        #expect(plan.isInSync)
+    }
+
+    /// A case-sensitive source can hold both spellings. A destination that can't gets the
+    /// first; the second is a conflict from the start, not a copy that fails.
+    @Test func twoSpellingsInTheSourceNeedADestinationThatTellsThemApart() throws {
+        let scratch = try Scratch()
+        let ssd = try scratch.folder("ssd")
+        let nas = try scratch.folder("nas")
+        let mirror = Mirror.photoArchive(source: ssd.path(percentEncoded: false), destination: nas.path(percentEncoded: false))
+        let listing = MirrorRunner.SourceListing(files: [
+            MirrorFile(relativePath: "2026/DSCF6307.JPG", size: 20_000, modified: monday),
+            MirrorFile(relativePath: "2026/DSCF6307.jpg", size: 3_000, modified: tuesday),
+        ])
+
+        let folding = try MirrorRunner.compare(listing, of: mirror, foldsCase: true)
+        let sensitive = try MirrorRunner.compare(listing, of: mirror, foldsCase: false)
+
+        #expect(folding.missing.count == 1)
+        #expect(folding.conflicts.count == 1)
+        #expect(folding.conflicts.first?.otherSpelling == folding.missing.first.map { String($0.relativePath.dropFirst(5)) })
+        #expect(sensitive.missing.count == 2)
+        #expect(sensitive.conflicts.isEmpty)
+    }
+
     // MARK: Replacing with newer
 
     @Test func replaceWithNewerReplacesAnOlderCopyWithAVerifiedOne() async throws {

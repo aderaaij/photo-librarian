@@ -278,7 +278,8 @@ enum Manual {
           enabled, sourceOnline, destinationOnline, state: idle|queued|checking|copying,
           blockedReason, stale, lastSuccess, latestRun, lastCompare}`. `lastCompare` is
           `{checkedAt, sourceFiles, inSync, missing, changed, conflicts, bytesToCopy,
-          unreadable, missingSample, conflictSample}`.
+          unreadable, missingSample, conflictSample, otherSpellings?}`. `otherSpellings` gives, for a conflict
+          with a different file whose name differs only in case, how that one is spelled.
         - `mirrors run|check` → `{runs: [Run], dryRun, compares: {mirrorId: lastCompare}}`. A
           **Run** (also `mirrors history`) is `{mirrorId, mirrorName, startedAt, finishedAt,
           outcome: ok|checked|failed|skipped|cancelled|running, note, sourceFiles, inSync,

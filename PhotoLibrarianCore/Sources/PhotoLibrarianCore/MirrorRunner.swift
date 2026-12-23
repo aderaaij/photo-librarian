@@ -25,7 +25,20 @@ public enum MirrorRunner {
     ) async throws -> MirrorPlan {
         try checkRoots(of: mirror)
         if let busy = inUse(mirror) { throw MirrorError.inUse(busy) }
-        let source = try walk(mirror)
+        let foldsCase = !Destination(root: mirror.destinationURL).isCaseSensitive
+        return try compare(try walk(mirror), of: mirror, foldsCase: foldsCase, progress: progress)
+    }
+
+    /// The compare itself, on a source already walked. `foldsCase` says that the destination
+    /// takes names differing only in case for one; it only matters for two such names in the
+    /// source, neither of them copied yet. For what the destination already has, its own answer
+    /// counts (`entry(at:)`), since a network share's flags can't be relied on.
+    static func compare(
+        _ source: SourceListing,
+        of mirror: Mirror,
+        foldsCase: Bool,
+        progress: @Sendable (MirrorProgress) -> Void = { _ in }
+    ) throws -> MirrorPlan {
         var plan = MirrorPlan(mirror: mirror)
         plan.sourceFileCount = source.files.count
         plan.sourceBytes = source.files.reduce(0) { $0 + $1.size }
@@ -34,6 +47,8 @@ public enum MirrorRunner {
         // By the folder they're in, so each destination folder is listed once.
         let byFolder = Dictionary(grouping: source.files) { folderPath(of: $0.relativePath) }
         let folders = byFolder.keys.sorted(by: inFinderOrder)
+        // What's missing so far, by its path in one case.
+        var claimed: [String: MirrorFile] = [:]
         for (index, folder) in folders.enumerated() {
             try Task.checkCancellation()
             progress(MirrorProgress(
@@ -42,8 +57,35 @@ public enum MirrorRunner {
             ))
             let listing = try destinationListing(of: folder, in: mirror)
             let files = byFolder[folder, default: []].sorted { inFinderOrder($0.relativePath, $1.relativePath) }
+            // Only made when a name isn't there as spelled.
+            lazy var spellings = Dictionary(grouping: listing.keys.sorted()) { $0.lowercased() }
             for file in files {
-                compare(file, with: listing[name(of: file.relativePath)], under: mirror.changed, into: &plan)
+                let name = name(of: file.relativePath)
+                if let existing = listing[name] {
+                    compare(file, with: existing, under: mirror.changed, into: &plan)
+                    continue
+                }
+                if let other = spellings[name.lowercased()]?.first,
+                   compareWithOtherSpelling(file, other, in: mirror, into: &plan) {
+                    continue
+                }
+                if foldsCase {
+                    let path = file.relativePath.lowercased()
+                    if let first = claimed[path] {
+                        // A case-sensitive source with both spellings, and a destination with
+                        // room for one: the first is copied, and this one never can be.
+                        if isSameContent(file, at: sourceURL(of: file, in: mirror), as: first, at: sourceURL(of: first, in: mirror)) == false {
+                            plan.conflicts.append(MirrorDifference(
+                                source: file, destinationSize: first.size, destinationModified: first.modified,
+                                otherSpelling: spelling(of: first, for: file)
+                            ))
+                            continue
+                        }
+                    } else {
+                        claimed[path] = file
+                    }
+                }
+                plan.missing.append(file)
             }
         }
         progress(MirrorProgress(foldersDone: folders.count, folderCount: folders.count, currentFolder: nil))
@@ -54,7 +96,10 @@ public enum MirrorRunner {
             \(plan.unreadable.count) unreadable folders
             """)
         for conflict in plan.conflicts {
-            Log.backup.debug("Differs at the destination: \(conflict.source.relativePath, privacy: .public)")
+            Log.backup.debug("""
+                Differs at the destination: \(conflict.source.relativePath, privacy: .public) \
+                \(conflict.explanation ?? "", privacy: .public)
+                """)
         }
         return plan
     }
@@ -357,6 +402,72 @@ public enum MirrorRunner {
             )
         }
         return listing
+    }
+
+    /// What the destination opens under exactly this path, whatever it's spelled there. The
+    /// copier looks the same way before it writes, so this is what it would find: nothing on a
+    /// drive that tells the names apart, the other file on one that doesn't.
+    private static func entry(at url: URL) -> Listed? {
+        // Always asked afresh: a listing's answer is for the spelling it listed.
+        var info = stat()
+        guard stat(url.path(percentEncoded: false), &info) == 0 else { return nil }
+        let modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+        return Listed(
+            size: Int64(info.st_size),
+            modified: Date(timeIntervalSince1970: modified),
+            isFolder: info.st_mode & S_IFMT == S_IFDIR
+        )
+    }
+
+    /// Sorts a file whose name the destination lists only in another case. The NAS keeps
+    /// `DSCF6307.jpg` and `DSCF6307.JPG` as two files, but over SMB the Mac sees one, so a copy
+    /// under the second name would meet the first. The same content is in sync, whatever it's
+    /// called; different content is a conflict, never replaced: it isn't this mirror's copy.
+    /// False when the name is free after all — the drive tells the two apart — or when the
+    /// contents couldn't be read: then it's missing, and copying it says what's wrong.
+    private static func compareWithOtherSpelling(
+        _ file: MirrorFile, _ spelling: String, in mirror: Mirror, into plan: inout MirrorPlan
+    ) -> Bool {
+        let url = destinationURL(of: file, in: mirror)
+        guard let existing = entry(at: url) else { return false }
+        if !existing.isFolder {
+            let there = MirrorFile(relativePath: file.relativePath, size: existing.size, modified: existing.modified)
+            guard let same = isSameContent(file, at: sourceURL(of: file, in: mirror), as: there, at: url) else { return false }
+            if same {
+                plan.inSync += 1
+                return true
+            }
+        }
+        plan.conflicts.append(MirrorDifference(
+            source: file, destinationSize: existing.size, destinationModified: existing.modified, otherSpelling: spelling
+        ))
+        return true
+    }
+
+    /// Whether two files under different spellings hold the same thing. Size and date settle
+    /// most, as rsync would; the same size on another date is read, since two spellings are more
+    /// often two pictures than a copy that lost its date. Nil when they couldn't be read.
+    private static func isSameContent(_ a: MirrorFile, at aURL: URL, as b: MirrorFile, at bURL: URL) -> Bool? {
+        guard a.size == b.size else { return false }
+        if abs(a.modified.timeIntervalSince(b.modified)) <= dateTolerance { return true }
+        do {
+            // The ends first: different ends are different files, without reading them whole.
+            guard try ContentHash.quick(of: aURL).quick == ContentHash.quick(of: bURL).quick else { return false }
+            return try ContentHash.sha256(of: aURL) == ContentHash.sha256(of: bURL)
+        } catch {
+            Log.backup.error("""
+                Couldn't compare \(a.relativePath, privacy: .public) with its other spelling: \
+                \(error.localizedDescription, privacy: .public)
+                """)
+            return nil
+        }
+    }
+
+    /// How `first` is spelled, as far as it differs: its name, or its path when the case of a
+    /// folder is what differs.
+    private static func spelling(of first: MirrorFile, for file: MirrorFile) -> String {
+        folderPath(of: first.relativePath) == folderPath(of: file.relativePath)
+            ? name(of: first.relativePath) : first.relativePath
     }
 
     /// Sorts one source file into the plan by what the destination has under its name.
