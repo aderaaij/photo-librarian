@@ -35,6 +35,12 @@ struct LibraryView: View {
                     if let similar = model.filter.similar {
                         LibrarySimilarBar(model: model, similar: similar)
                     }
+                    if let described = model.filter.described {
+                        LibraryDescribedBar(model: model, described: described)
+                    }
+                    if model.search != nil, !typedWords.isEmpty {
+                        LibraryDescribeBar(model: model, words: typedWords)
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -59,13 +65,13 @@ struct LibraryView: View {
             .toolbar { toolbar }
             .quickLookPreview($model.previewURL, in: visible.previewURLs)
             .alert(
-                "Nothing to Compare Yet",
-                isPresented: Binding(get: { model.similarProblem != nil }, set: { if !$0 { model.similarProblem = nil } }),
-                presenting: model.similarProblem
+                model.problem?.title ?? "",
+                isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } }),
+                presenting: model.problem
             ) { _ in
                 Button("OK") {}
             } message: { problem in
-                Text(problem)
+                Text(problem.message)
             }
             .onAppear { model.shown() }
             .onDisappear { model.hidden() }
@@ -217,6 +223,8 @@ struct LibraryView: View {
             spacing: LibrarySectionPictures.gap
         ).first { $0.range.contains(place.index) }?.id
     }
+
+    private var typedWords: String { model.filter.text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func subtitle(_ visible: LibraryModel.Visible) -> Text {
         guard let total = model.catalog?.items.count, model.phase == .ready else { return Text(verbatim: "") }
@@ -630,6 +638,59 @@ private struct LibrarySimilarBar: View {
             Image(systemName: "rectangle.stack.badge.magnifyingglass")
                 .accessibilityHidden(true)
             Text("The photos most like \(similar.name), nearest first")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Button("Show All Photos") { model.clearFilters() }
+                .buttonStyle(.link)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+/// Words are being searched for in names and the like, as they're typed: the offer to look for
+/// photos they describe instead. Asked for, never done while typing: it's another order.
+private struct LibraryDescribeBar: View {
+    let model: LibraryModel
+    let words: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "text.magnifyingglass")
+                .accessibilityHidden(true)
+            Text("Showing where these words are found")
+                .lineLimit(1)
+            Spacer()
+            Button("Find Photos That Look Like “\(words)”") { model.find(described: words) }
+                .buttonStyle(.link)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Look for what's in the pictures, best match first (⌘Return)")
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+/// The grid shows the photos that fit a description: which, that they aren't by date, and the
+/// way back.
+private struct LibraryDescribedBar: View {
+    let model: LibraryModel
+    let described: LibraryFilter.Described
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "text.magnifyingglass")
+                .accessibilityHidden(true)
+            Text("Photos that look like “\(described.words)”, best match first, not by date")
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()

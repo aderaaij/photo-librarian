@@ -4,22 +4,26 @@ import PhotoLibrarianCore
 
 /// `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'` opens All Photos narrowed
 /// that way, as if the values had been clicked in the filter bar: a facet's values after its
-/// name (`LibraryFacet`), `text` for the search field.
+/// name (`LibraryFacet`), `text` for the search field, `shows` for a description to find photos by.
 @MainActor
 enum DebugLibrary {
     static func applyIfRequested(_ model: LibraryModel) {
         guard let spec = UserDefaults.standard.string(forKey: "debugLibraryFilter") else { return }
         var filter = LibraryFilter()
+        var shows: String?
         for part in spec.split(separator: ";") {
             let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
             guard pair.count == 2 else { continue }
             if pair[0] == "text" {
                 filter.text = pair[1]
+            } else if pair[0] == "shows" {
+                shows = pair[1]
             } else if let facet = LibraryFacet(rawValue: pair[0]) {
                 filter.selected[facet] = Set(pair[1].split(separator: ",").map(String.init))
             }
         }
         model.filter = filter
+        if let shows { model.find(described: shows) }
     }
 
     /// `-debugViewer 'open 2; next; zoom; wait; grid'` drives the viewer once All Photos has

@@ -1172,6 +1172,8 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     /// What's in the photo, as the Subject column names it: `dog`, `blue sky`; `utility` for
     /// screenshots and receipts.
     public var subjects: [String]?
+    /// What the photo shows, in words: `red bike in the snow`. Lists the best match first.
+    public var shows: String?
     /// From the Lightroom catalog, when one's set. A keyword brings the keywords beneath it.
     public var keywords: [String]?
     public var collections: [String]?
@@ -1193,8 +1195,9 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
         years: [String]? = nil, cameras: [String]? = nil, lenses: [String]? = nil, types: [String]? = nil,
         locations: [String]? = nil, keywords: [String]? = nil, collections: [String]? = nil, flags: [String]? = nil,
         ratings: [Int]? = nil, labels: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil,
-        films: [String]? = nil, subjects: [String]? = nil
+        films: [String]? = nil, subjects: [String]? = nil, shows: String? = nil
     ) {
+        self.shows = shows
         self.subjects = subjects
         self.years = years
         self.cameras = cameras
@@ -1259,6 +1262,8 @@ public struct LibraryItemInfo: Codable, Sendable, Hashable {
     public var film: FilmFolderInfo?
     /// What was seen in it, once it's been looked at.
     public var seen: LibrarySeenInfo?
+    /// How well it fits the description asked for: only good for comparing with the others.
+    public var match: Double?
 
     public init(
         id: String, name: String, taken: String, takenFrom: String, camera: String?, lens: String?,
@@ -1363,14 +1368,39 @@ public struct LibraryAnalysisInfo: Codable, Sendable, Hashable {
     public var progress: JobProgress?
     /// What the last pass since the app started did.
     public var lastPass: AnalysisPass.Report?
+    /// How many of the photos can be found by a description. Nil without a model for it.
+    public var search: LibrarySearchInfo?
 
-    public init(_ coverage: AnalysisPass.Coverage, running: Bool, progress: JobProgress?, lastPass: AnalysisPass.Report?) {
+    public init(
+        _ coverage: AnalysisPass.Coverage, running: Bool, progress: JobProgress?, lastPass: AnalysisPass.Report?,
+        search: LibrarySearchInfo? = nil
+    ) {
+        self.search = search
         photos = coverage.photos
         analysed = coverage.analysed
         ready = coverage.ready
         waiting = coverage.waiting
         self.running = running
         self.progress = progress
+        self.lastPass = lastPass
+    }
+}
+
+/// How many photos can be found by a description, and what the last pass for it did. Counted as
+/// `LibraryAnalysisInfo` counts.
+public struct LibrarySearchInfo: Codable, Sendable, Hashable {
+    /// The model they're found by.
+    public var model: String
+    public var analysed: Int
+    public var ready: Int
+    public var waiting: Int
+    public var lastPass: AnalysisPass.Report?
+
+    public init(_ coverage: AnalysisPass.Coverage, model: String, lastPass: AnalysisPass.Report?) {
+        self.model = model
+        analysed = coverage.analysed
+        ready = coverage.ready
+        waiting = coverage.waiting
         self.lastPass = lastPass
     }
 }
@@ -1419,7 +1449,7 @@ public struct LibraryFindResult: Codable, Sendable, Hashable {
     public var total: Int
     /// Items that match.
     public var matching: Int
-    /// Newest first, up to the limit.
+    /// Newest first — or, asked for by a description, the best match first — up to the limit.
     public var items: [LibraryItemInfo]
     /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`, and from Lightroom
     /// `keyword`, `collection`, `flag`, `rating`, `label`; `subject` once photos have been looked
