@@ -1361,7 +1361,7 @@ public struct LibraryAnalysisInfo: Codable, Sendable, Hashable {
     public var analysed: Int
     /// Have a thumbnail, and are looked at in the next pass.
     public var ready: Int
-    /// Have no thumbnail on this Mac yet: one is made when the photo's first shown.
+    /// Have no thumbnail on this Mac yet: `thumbnails` says what's happening about that.
     public var waiting: Int
     /// A pass is under way.
     public var running: Bool
@@ -1370,18 +1370,55 @@ public struct LibraryAnalysisInfo: Codable, Sendable, Hashable {
     public var lastPass: AnalysisPass.Report?
     /// How many of the photos can be found by a description. Nil without a model for it.
     public var search: LibrarySearchInfo?
+    /// The thumbnails that are made in the background for the photos still to be looked at.
+    public var thumbnails: LibraryThumbnailsInfo?
 
     public init(
         _ coverage: AnalysisPass.Coverage, running: Bool, progress: JobProgress?, lastPass: AnalysisPass.Report?,
-        search: LibrarySearchInfo? = nil
+        search: LibrarySearchInfo? = nil, thumbnails: LibraryThumbnailsInfo? = nil
     ) {
         self.search = search
+        self.thumbnails = thumbnails
         photos = coverage.photos
         analysed = coverage.analysed
         ready = coverage.ready
         waiting = coverage.waiting
         self.running = running
         self.progress = progress
+        self.lastPass = lastPass
+    }
+}
+
+/// The thumbnails still to be made of photos that haven't been looked at, from the originals.
+public struct LibraryThumbnailsInfo: Codable, Sendable, Hashable {
+    /// The analyse-photos and make-thumbnails settings are both on.
+    public var enabled: Bool
+    /// They're being made.
+    public var running: Bool
+    /// Why that waits: `busy`, `hot`, `lowPower`, `onBattery` or `inUse`.
+    public var paused: PassConditions.Pause?
+    /// Can be made now.
+    public var missing: Int
+    /// Only on drives that aren't connected: they wait for those.
+    public var offline: Int
+    /// Photos no copy of which could be read. They're tried again after a month.
+    public var unreadable: Int
+    /// Too large to open in the background: made when they're shown.
+    public var large: Int
+    /// What the last batch since the app started did.
+    public var lastPass: ThumbnailPass.Report?
+
+    public init(
+        _ coverage: ThumbnailPass.Coverage, enabled: Bool, running: Bool, paused: PassConditions.Pause?,
+        lastPass: ThumbnailPass.Report?
+    ) {
+        self.enabled = enabled
+        self.running = running
+        self.paused = running ? paused : nil
+        missing = coverage.missing
+        offline = coverage.offline
+        unreadable = coverage.unreadable
+        large = coverage.large
         self.lastPass = lastPass
     }
 }

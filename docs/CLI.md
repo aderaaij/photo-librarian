@@ -1230,7 +1230,8 @@ OVERVIEW: Look at what's in photos that haven't been looked at yet, now.
 The app does this on its own after each scan, unless the analyse-photos setting is off. One photo
 at a time, resting between them, and waiting while something imports or copies or the Mac is hot or
 in Low Power Mode. Stopping it keeps what's been done. Only photos with a thumbnail on this Mac can
-be looked at; the rest wait until they've been shown in the app.
+be looked at. With the make-thumbnails setting on, the app makes the missing ones by itself, in the
+background; `photolib library` says how far that is.
 
 USAGE: photolib library analyse [--everything] [--no-wait] [--json] [--quiet] [--socket <path>]
 
@@ -2002,9 +2003,13 @@ comment on each field.
   waiting|reading|read|failed|off, message, readAt, photos, matched}, analysis?}`.
   **Analysis** (also what `library analyse` gives) is `{photos, analysed, ready, waiting,
   running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp},
-  search?: {model, analysed, ready, waiting, lastPass?}}`; `search` is how many can be found with
+  search?: {model, analysed, ready, waiting, lastPass?}, thumbnails?: {enabled, running,
+  paused?: busy|hot|lowPower|onBattery|inUse, missing, offline, unreadable, large,
+  lastPass?: {made, unreadable, isFull, cancelled}}}`; `search` is how many can be found with
   `--shows`, absent when there's no model for it. In both,
-  `waiting` photos have no thumbnail on this Mac yet.
+  `waiting` photos have no thumbnail on this Mac yet; `thumbnails` says how many of those
+  the app can make in the background, and how many wait for a drive (`offline`), can't be
+  read, or are too large to make before they're shown.
 - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
   location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
   takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,

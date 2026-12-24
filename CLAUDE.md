@@ -510,8 +510,8 @@ words for the search), the text in it (words), a feature print (Find Similar), a
 it's a screenshot or a receipt (`isUtility`, a value of the Subject facet).
 
 - **It reads the 640 px thumbnails in the disk cache, never an original** (`AnalysisPass`). A
-  photo none of whose copies has one waits until a grid has shown it; the pass makes none,
-  since that would read the drives. It reads with `ThumbnailCache.peek`, which doesn't mark a
+  photo none of whose copies has one waits until `ThumbnailPass` has made it, or a grid has
+  shown it. It reads with `ThumbnailCache.peek`, which doesn't mark a
   thumbnail as used: eviction goes by what people looked at.
 - **Once per content**, whatever its copies. A RAW whose thumbnail is cached stands for the
   JPEG beside it, which stacked grids never make one for. Videos are left out.
@@ -524,6 +524,25 @@ it's a screenshot or a receipt (`isUtility`, a value of the Subject facet).
   resting as long as it worked, and waits while something imports, copies or scans, and while
   the Mac's hot or in Low Power Mode. Ten failures in a row end a pass. Settings › General
   turns it off. **A development build only looks at anything with `-thumbnailCachePath`.**
+- **The missing thumbnails are made in the background** (`ThumbnailPass`), five hundred at a
+  time with both passes after each lot, so photos can be found as it goes. On by default,
+  since without it only what's been scrolled past can be found; Settings › General or
+  `make-thumbnails` turns it off. `photolib library analyse` makes none and goes before it.
+  - It reads originals, and only what a preview takes. The nearest copy first: a disk before a
+    share, the RAW of a pair (the one a stacked grid shows). Disks' photos come before shares',
+    newest first. What isn't a RAW and is over 100 MB waits to be shown: decoding one takes
+    several times its size in memory.
+  - **Only for photos still to be looked at.** So an evicted thumbnail, an emptied Caches or a
+    share mounted at another path (the path's in the key) reads nothing again, and there's no
+    list of its own to keep: what's left is worked out from the index and the cache each time.
+  - It fills the cache to 80% of its limit at most, so it never causes an eviction, and what
+    it makes is dated 1970 (`writeUnseen`), so it's the first to go until somebody looks at it.
+  - It waits for more than the other two (`PassConditions`): also on battery, while a mirror
+    only compares, and while someone's using the app (it's in front and there was input in the
+    last minute).
+  - A root that isn't there is waited for, never mounted. A file that's no picture gets the
+    cache's 30-day marker. One that can't be read gets it only once another on its drive can
+    be; five in a row are the drive's fault, which is then left for that run.
 - About 50 ms a photo on drawn test pictures (`PL_MEASURE_VISION=40 swift test --filter
   measureVision`), so with the rests the best part of an hour for 31,000. The very first
   photo took 42 s, once, on a busy Mac: Vision readying its models, it seems.
@@ -840,8 +859,7 @@ name. Delete scratch copies of real photos when done.
    Then what's in a photo, worked out on this Mac rather than by a server like Immich:
    Vision's subjects, text in photos and Find Similar, read from the cached thumbnails, are
    there, and so are words ("red bike in the snow"), with SigLIP 2 once the user has put it in
-   place. Next: a thumbnail for photos no grid has shown, without which none of this sees them;
-   then faces, with a face-embedding model. People's names are the user's work, so they go in
+   place. Thumbnails of photos no grid has shown are made in the background. Next: faces, with a face-embedding model. People's names are the user's work, so they go in
    `LibraryStore`, never the index. Walking a share over SMB is orders of magnitude slower than on the
    server itself, so large scans should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view

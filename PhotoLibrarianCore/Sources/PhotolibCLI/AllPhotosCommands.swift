@@ -161,8 +161,9 @@ struct Library: ParsableCommand {
                 The app does this on its own after each scan, unless the analyse-photos setting \
                 is off. One photo at a time, resting between them, and waiting while something \
                 imports or copies or the Mac is hot or in Low Power Mode. Stopping it keeps \
-                what's been done. Only photos with a thumbnail on this Mac can be looked at; the \
-                rest wait until they've been shown in the app.
+                what's been done. Only photos with a thumbnail on this Mac can be looked at. With the \
+                make-thumbnails setting on, the app makes the missing ones by itself, in the \
+                background; `photolib library` says how far that is.
                 """,
             aliases: ["analyze"]
         )
@@ -242,7 +243,7 @@ extension Text {
     static func libraryAnalysis(_ info: LibraryAnalysisInfo) -> String {
         var line = "Looked at what's in \(info.analysed) of \(Format.count(info.photos, "photo"))"
         if info.ready > 0 { line += ", \(info.ready) to go" }
-        if info.waiting > 0 { line += "; \(info.waiting) wait for a thumbnail, made when they're first shown" }
+        if info.waiting > 0 { line += "; \(info.waiting) wait for a thumbnail" }
         if let failed = info.lastPass?.failed, failed > 0 { line += "; \(failed) couldn't be looked at last time" }
         if let search = info.search {
             line += ". \(search.analysed) can be found by a description"
@@ -250,7 +251,21 @@ extension Text {
             if let failed = search.lastPass?.failed, failed > 0 { line += "; \(failed) failed last time" }
         }
         if info.running { line += ". At it now" + (info.progress?.message.map { ": \($0)" } ?? "") }
+        if let thumbnails = info.thumbnails, let line2 = libraryThumbnails(thumbnails) { line += "\n" + line2 }
         return line
+    }
+
+    /// Nil when every photo that has to be looked at has one.
+    static func libraryThumbnails(_ info: LibraryThumbnailsInfo) -> String? {
+        var parts: [String] = []
+        if info.missing > 0 {
+            parts.append("\(info.missing) to make" + (info.enabled ? "" : " when they're shown: the make-thumbnails or analyse-photos setting is off"))
+        }
+        if info.offline > 0 { parts.append("\(info.offline) wait for a drive that isn't connected") }
+        if info.large > 0 { parts.append("\(info.large) too large to make before they're shown") }
+        if info.unreadable > 0 { parts.append("\(info.unreadable) can't be read") }
+        if info.lastPass?.isFull == true { parts.append("stopped, because the thumbnail cache is as full as it may get") }
+        return parts.isEmpty ? nil : "Thumbnails: " + parts.joined(separator: "; ")
     }
 
     static func librarySimilar(_ result: LibrarySimilarResult) -> String {

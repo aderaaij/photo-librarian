@@ -37,10 +37,27 @@ extension CommandServer {
         if let model = library.search?.encoder.model, let coverage = try await analysis.searchCoverage(under: roots) {
             search = LibrarySearchInfo(coverage, model: model.id, lastPass: analysis.lastSearchReport)
         }
+        let thumbnails = try await analysis.thumbnailCoverage(under: roots).map { coverage in
+            LibraryThumbnailsInfo(
+                coverage, enabled: settings.analysePhotos && settings.makeThumbnails, running: analysis.isMakingThumbnails,
+                paused: analysis.pause, lastPass: analysis.lastThumbnailReport
+            )
+        }
         return LibraryAnalysisInfo(
-            coverage, running: analysis.isRunning, progress: analysis.progress.map(JobProgress.init), lastPass: analysis.lastReport,
-            search: search
+            coverage, running: analysis.isRunning, progress: analysisProgress, lastPass: analysis.lastReport,
+            search: search, thumbnails: thumbnails
         )
+    }
+
+    private var analysisProgress: JobProgress? {
+        let analysis = library.analysis
+        return analysis.progress.map { progress in
+            guard analysis.isMakingThumbnails else { return JobProgress(progress) }
+            return JobProgress(
+                stage: "thumbnails", done: progress.done, total: progress.total,
+                message: "Made \(progress.done) of \(progress.total) thumbnails" + (analysis.pause.map { ", \($0.reason)" } ?? "")
+            )
+        }
     }
 
     func libraryAnalyse(_ params: LibraryAnalyseParams) throws -> Outcome<LibraryAnalysisInfo> {
@@ -49,7 +66,7 @@ extension CommandServer {
         let everything = params.everything ?? false
         return .job(JobWork(kind: "library.analyse", title: "Looking at what's in the photos") { job in
             job.onCancel = { library.analysis.cancel() }
-            let report = try await self.polling(job, { library.analysis.progress.map(JobProgress.init) }) {
+            let report = try await self.polling(job, { self.analysisProgress }) {
                 try await library.analysis.runAndWait(under: library.roots.map(\.path), everything: everything)
             }
             guard let report, let info = try await self.analysisInfo() else {

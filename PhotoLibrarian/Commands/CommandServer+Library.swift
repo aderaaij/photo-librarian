@@ -309,6 +309,9 @@ extension CommandServer {
         .bool("analyse-photos", ImportSettings.Key.analysePhotos,
               "Look at what's in photos in the background, on this Mac, for All Photos' subjects, text and Find Similar.",
               \.analysePhotos),
+        .bool("make-thumbnails", ImportSettings.Key.makeThumbnails,
+              "Include photos no grid has shown: their thumbnails are made in the background, from the originals, which are only read.",
+              \.makeThumbnails),
         Setting(
             key: "backup-schedule", defaultsKey: ImportSettings.Key.backupSchedule, type: "choice",
             choices: ImportSettings.BackupSchedule.allCases.map(\.rawValue),
@@ -404,7 +407,7 @@ extension CommandServer {
             if settings.notifyBackupProblems { app.backup.prepareNotifications() }
         case "lightroom-catalog":
             app.library.lightroomChanged()
-        case "analyse-photos":
+        case "analyse-photos", "make-thumbnails":
             app.library.analysisSettingChanged()
         default:
             break
