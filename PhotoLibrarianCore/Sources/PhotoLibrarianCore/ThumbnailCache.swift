@@ -129,6 +129,26 @@ public final class ThumbnailCache: Sendable {
         if place(data, at: file(key, "jpg")) { try? FileManager.default.removeItem(at: file(key, "none")) }
     }
 
+    /// Keeps a thumbnail nobody has looked at yet, and says how many bytes it took. Dated long ago, so
+    /// it's evicted before any that somebody did look at; the first look dates it like the rest.
+    @concurrent
+    func writeUnseen(_ thumbnail: Thumbnail, for key: ThumbnailKey) async -> Int64 {
+        guard let data = Self.jpeg(thumbnail), place(data, at: file(key, "jpg"), dated: Self.unseen) else { return 0 }
+        try? FileManager.default.removeItem(at: file(key, "none"))
+        return Int64(data.count)
+    }
+
+    static let unseen = Date(timeIntervalSince1970: 0)
+
+    /// The file behind `key` was tried, not long ago, and isn't a picture that can be read.
+    func hasFailed(_ key: ThumbnailKey) -> Bool {
+        guard let marked = Self.modificationDate(file(key, "none")) else { return false }
+        return Date.now.timeIntervalSince(marked) < Self.failureLifetime
+    }
+
+    /// What the thumbnails take on disk.
+    func usedBytes() -> Int64 { entries(in: folder).reduce(0) { $0 + $1.size } }
+
     /// Remembers that the file behind `key` isn't a picture. Only for a file that's still
     /// there, unchanged and readable (`isUnchangedAndReadable`): a drive that went away
     /// mid-read says nothing about the file.
@@ -166,7 +186,7 @@ public final class ThumbnailCache: Sendable {
     /// a half-written thumbnail never has the real name, and two copies of the app making
     /// the same one leave one file.
     @discardableResult
-    private func place(_ data: Data, at final: URL) -> Bool {
+    private func place(_ data: Data, at final: URL, dated: Date? = nil) -> Bool {
         let fm = FileManager.default
         let shard = final.deletingLastPathComponent()
         let key = final.deletingPathExtension().lastPathComponent
@@ -174,6 +194,9 @@ public final class ThumbnailCache: Sendable {
         do {
             try fm.createDirectory(at: shard, withIntermediateDirectories: true)
             try data.write(to: temporary)
+            if let dated {
+                try fm.setAttributes([.modificationDate: dated], ofItemAtPath: temporary.path(percentEncoded: false))
+            }
         } catch {
             try? fm.removeItem(at: temporary)
             Log.thumbnails.error("Couldn't write \(final.path(percentEncoded: false), privacy: .public): \(error.localizedDescription, privacy: .public)")

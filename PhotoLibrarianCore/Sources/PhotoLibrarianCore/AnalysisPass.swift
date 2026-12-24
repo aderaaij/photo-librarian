@@ -3,7 +3,7 @@ import Foundation
 /// Looks at every photo in the index that hasn't been looked at, one at a time, newest first.
 ///
 /// It reads the cached thumbnails (`ThumbnailCache`) and never an original: a photo whose
-/// thumbnail isn't cached waits until it's been shown somewhere. Each result is kept as it's
+/// thumbnail isn't cached waits until `ThumbnailPass` has made it, or a grid has shown it. Each result is kept as it's
 /// made, so a pass that stops — cancelled, or the app quit — goes on where it was. One that
 /// was made by another version of the analysis, or another model, is made again.
 ///
@@ -93,20 +93,23 @@ public struct AnalysisPass: Sendable {
     }
 
     /// `hold` is asked before each photo, and returns when it may go on: nothing's importing,
-    /// say, and the Mac isn't hot.
+    /// say, and the Mac isn't hot. `skipping` are left out, and `failed` is told of each photo that
+    /// couldn't be looked at: a pass that's run again and again tries it once.
     @concurrent
     public func run(
-        under roots: [String], hold: @Sendable () async -> Void = {}, progress: @Sendable (Progress) -> Void = { _ in }
+        under roots: [String], skipping: Set<String> = [], hold: @Sendable () async -> Void = {},
+        progress: @Sendable (Progress) -> Void = { _ in }, failed: @Sendable (String) -> Void = { _ in }
     ) async throws -> Report {
         var report = Report()
         let work = try plan(under: roots)
+        let ready = work.ready.filter { !skipping.contains($0.fingerprint) }
         report.waiting = work.coverage.waiting
-        var shown = Progress(total: work.ready.count)
+        var shown = Progress(total: ready.count)
         progress(shown)
         var failures = 0
         let clock = ContinuousClock()
         let started = clock.now
-        for (fingerprint, key) in work.ready {
+        for (fingerprint, key) in ready {
             await hold()
             if Task.isCancelled { break }
             let began = clock.now
@@ -125,6 +128,7 @@ public struct AnalysisPass: Sendable {
                 if Task.isCancelled { break }
                 Log.library.error("Couldn't analyse \(fingerprint, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 report.failed += 1
+                failed(fingerprint)
                 failures += 1
                 if failures >= Self.failuresInARow {
                     report.gaveUp = true
@@ -148,8 +152,15 @@ public struct AnalysisPass: Sendable {
         try plan(under: roots).coverage
     }
 
+    /// The photos that wait for a thumbnail, newest first: every file of each, of a pair both
+    /// files' copies.
+    func missing(under roots: [String]) throws -> [[IndexedFile]] {
+        try plan(under: roots).missing
+    }
+
     private struct Plan {
         var ready: [(fingerprint: String, key: ThumbnailKey)] = []
+        var missing: [[IndexedFile]] = []
         var coverage = Coverage()
     }
 
@@ -172,10 +183,16 @@ public struct AnalysisPass: Sendable {
         }
         plan.coverage.ready = plan.ready.count
         // The ones left stand for each other too: a pair waits as one photo.
+        var places: [String: Int] = [:]
         for candidate in without where !candidate.files.contains(where: { stoodFor.contains($0.shotKey) }) {
-            plan.coverage.waiting += 1
-            stoodFor.formUnion(candidate.files.map(\.shotKey))
+            if let place = candidate.files.lazy.compactMap({ places[$0.shotKey] }).first {
+                plan.missing[place] += candidate.files
+            } else {
+                for file in candidate.files { places[file.shotKey] = plan.missing.count }
+                plan.missing.append(candidate.files)
+            }
         }
+        plan.coverage.waiting = plan.missing.count
         plan.coverage.photos = plan.coverage.analysed + plan.coverage.ready + plan.coverage.waiting
         return plan
     }
@@ -197,16 +214,6 @@ public struct AnalysisPass: Sendable {
             return try index.featurePrint(part.content.fingerprint)
         }
         return nil
-    }
-
-    /// Waits while the Mac is hot or saving power.
-    public static func untilTheMacIsCool() async {
-        while !Task.isCancelled {
-            let process = ProcessInfo.processInfo
-            let isHot = process.thermalState == .serious || process.thermalState == .critical
-            guard isHot || process.isLowPowerModeEnabled else { return }
-            try? await Task.sleep(for: .seconds(30))
-        }
     }
 }
 
