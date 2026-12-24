@@ -120,8 +120,16 @@ final class LibraryModel {
     let indexError: String?
     /// Looks at what's in the photos, after each scan.
     let analysis: PhotoAnalysisModel
-    /// Why Find Similar found nothing, to say so.
-    var similarProblem: String?
+    /// Finds photos by a description; nil without a model for it, and then nothing offers to.
+    let search: PhotoSearch?
+    /// Why Find Similar, or a description, found nothing, to say so.
+    var problem: Problem?
+
+    struct Problem {
+        let title: String
+        let message: String
+    }
+
     /// Whether something's importing or a mirror's copying: a scan waits for it.
     @ObservationIgnored var isBusy: @MainActor () -> Bool = { false }
 
@@ -141,6 +149,7 @@ final class LibraryModel {
     @ObservationIgnored private var aspects: [String: Double] = [:]
     @ObservationIgnored private var learning: [SectionLayout] = []
     @ObservationIgnored private var isLearningAspects = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var lightroomTask: Task<Void, Never>?
     @ObservationIgnored private var lightroomObserver: (any NSObjectProtocol)?
 
@@ -162,12 +171,17 @@ final class LibraryModel {
             Log.library.error("Couldn't open the library's index: \(error.localizedDescription, privacy: .public)")
         }
         self.index = index
-        analysis = PhotoAnalysisModel(index: index, settings: settings)
+        let encoder = Self.photoEncoder(photoModel)
+        search = index.flatMap { index in encoder.map { PhotoSearch(index: index, encoder: $0) } }
+        analysis = PhotoAnalysisModel(index: index, settings: settings, encoder: encoder)
         analysis.isBusy = { [weak self] in
             guard let self else { return false }
             return isScanning || isBusy()
         }
-        analysis.onResults = { [weak self] in self?.reloadCatalog() }
+        analysis.onResults = { [weak self] in
+            self?.reloadCatalog()
+            Task { await self?.search?.forget() }
+        }
         // The moment Lightroom quits, its catalog is whole: read what changed.
         lightroomObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
@@ -175,6 +189,43 @@ final class LibraryModel {
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard app?.bundleIdentifier == Mirror.lightroomBundleID else { return }
             MainActor.assumeIsolated { self?.syncLightroom() }
+        }
+    }
+
+    /// Where the model that finds photos by a description goes: `PhotoModelFolder.defaultURL`, or
+    /// `-photoModelPath <dir>` for one launch. A development build only has one when given it.
+    let photoModel: PhotoModelFolder? = {
+        let compiled: URL
+        #if DEBUG
+        guard let path = UserDefaults.standard.string(forKey: "photoModelPath") else { return nil }
+        compiled = URL.temporaryDirectory.appending(path: "PhotoLibrarian-models", directoryHint: .isDirectory)
+        return PhotoModelFolder(url: URL(filePath: path, directoryHint: .isDirectory), compiled: compiled)
+        #else
+        compiled = URL.cachesDirectory.appending(path: "\(Log.subsystem)/Models", directoryHint: .isDirectory)
+        return PhotoModelFolder(url: PhotoModelFolder.defaultURL, compiled: compiled)
+        #endif
+    }()
+
+    /// The model, when all of it is there. A development build can stand in for it with
+    /// `-debugColourEncoder YES`.
+    private static func photoEncoder(_ folder: PhotoModelFolder?) -> (any PhotoEncoder)? {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "debugColourEncoder") { return ColourEncoder() }
+        #endif
+        guard let folder, folder.state == .ready else { return nil }
+        return SigLIP2Encoder(folder: folder)
+    }
+
+    /// Why photos can't be found by a description, in words for the user; nil when they can.
+    var photoModelProblem: String? {
+        guard search == nil else { return nil }
+        guard index != nil else { return "The library's index couldn't be opened." }
+        guard let photoModel else { return "This development build has no model: it needs -photoModelPath." }
+        let path = (photoModel.url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
+        return switch photoModel.state {
+        case .ready: "The model is there now. Quit and reopen Photo Librarian to use it."
+        case .missing: "Finding photos by a description needs a model that doesn't come with the app. It goes in \(path)."
+        case .incomplete(let files): "The model in \(path) isn't complete: missing, or not the right size, is \(files[0])\(files.count > 1 ? " and \(files.count - 1) more" : "")."
         }
     }
 
@@ -387,8 +438,10 @@ final class LibraryModel {
         order.reserveCapacity(result.items.count)
         var places: [String: LibraryPlace] = [:]
         places.reserveCapacity(result.items.count)
-        // Photos like one are in the order they're like it, not by day.
+        // Photos like one are in the order they're like it, not by day; photos that fit a
+        // description, the best match first.
         let sections = filter.similar.map { [(id: "similar", title: "Similar to \($0.name)", items: result.items)] }
+            ?? filter.described.map { [(id: "described", title: "Best matches for “\($0.words)”", items: result.items)] }
             ?? result.days.map { day, items in
                 (id: day.description, title: FolderDate.day(year: day.year, month: day.month, day: day.day).title, items: items)
             }
@@ -637,14 +690,35 @@ final class LibraryModel {
         Task {
             do {
                 guard let photos = try await similar(to: item, limit: Self.similarCount) else {
-                    similarProblem = "\(item.name) hasn't been looked at yet. Photos are looked at in the background, once they have a thumbnail on this Mac."
+                    problem = Problem(
+                        title: "Nothing to Compare Yet",
+                        message: "\(item.name) hasn't been looked at yet. Photos are looked at in the background, once they have a thumbnail on this Mac."
+                    )
                     return
                 }
                 // On its own: with other facets still chosen, few of the hundred would be left.
                 filter = LibraryFilter(similar: LibraryFilter.Similar(id: item.id, name: item.name, photos: photos))
                 leaveViewer()
             } catch {
-                similarProblem = error.localizedDescription
+                problem = Problem(title: "Nothing to Compare Yet", message: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Narrows All Photos to the photos the words describe, best match first. The facets chosen
+    /// stay chosen; the words go from the search field, where they'd have to be in a name too.
+    func find(described words: String) {
+        guard let search else { return }
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchTask?.cancel()
+        searchTask = Task {
+            do {
+                let scores = try await search.matches(words)
+                guard !Task.isCancelled else { return }
+                filter = LibraryFilter(selected: filter.selected, described: LibraryFilter.Described(words: words, scores: scores))
+            } catch {
+                guard !Task.isCancelled else { return }
+                problem = Problem(title: "Couldn't Search by Description", message: error.localizedDescription)
             }
         }
     }
@@ -670,6 +744,7 @@ final class LibraryModel {
     }
 
     func clearFilters() {
+        searchTask?.cancel()
         filter = LibraryFilter()
     }
 

@@ -31,9 +31,15 @@ extension CommandServer {
 
     private func analysisInfo() async throws -> LibraryAnalysisInfo? {
         let analysis = library.analysis
-        guard let coverage = try await analysis.coverage(under: library.roots.map(\.path)) else { return nil }
+        let roots = library.roots.map(\.path)
+        guard let coverage = try await analysis.coverage(under: roots) else { return nil }
+        var search: LibrarySearchInfo?
+        if let model = library.search?.encoder.model, let coverage = try await analysis.searchCoverage(under: roots) {
+            search = LibrarySearchInfo(coverage, model: model.id, lastPass: analysis.lastSearchReport)
+        }
         return LibraryAnalysisInfo(
-            coverage, running: analysis.isRunning, progress: analysis.progress.map(JobProgress.init), lastPass: analysis.lastReport
+            coverage, running: analysis.isRunning, progress: analysis.progress.map(JobProgress.init), lastPass: analysis.lastReport,
+            search: search
         )
     }
 
@@ -49,10 +55,11 @@ extension CommandServer {
             guard let report, let info = try await self.analysisInfo() else {
                 throw CommandError(.unavailable, "There are no thumbnails on disk to look at. A development build needs -thumbnailCachePath.")
             }
-            if report.cancelled || job.isCancelled {
+            let searchReport = library.analysis.lastSearchReport
+            if report.cancelled || searchReport?.cancelled == true || job.isCancelled {
                 throw CommandError(.cancelled, "Stopped. What was looked at is kept, and the next pass goes on from there.")
             }
-            if report.gaveUp {
+            if let report = [report, searchReport].compactMap(\.self).first(where: \.gaveUp) {
                 throw CommandError(.failed, "\(report.failed) photos in a row couldn't be looked at, so it stopped. The next pass tries them again.")
             }
             return info
@@ -157,6 +164,17 @@ extension CommandServer {
             }
             choose(subjects.map { $0.replacingOccurrences(of: "_", with: " ") }, .subject)
         }
+        if let words = params.shows {
+            guard let search = library.search else {
+                let problem = library.photoModelProblem ?? "There's no model to find photos by a description."
+                throw CommandError(.unavailable, "\(problem) --subject and words find what Vision saw in them.")
+            }
+            do {
+                filter.described = LibraryFilter.Described(words: words, scores: try await search.matches(words))
+            } catch let problem as PhotoSearch.Problem {
+                throw CommandError(problem == .noWords ? .invalidArgument : .unavailable, problem.localizedDescription)
+            }
+        }
         let lightroomAsked = [params.keywords, params.collections, params.flags, params.labels].contains { $0?.isEmpty == false }
             || params.ratings?.isEmpty == false
         if lightroomAsked, !catalog.hasLightroom {
@@ -187,7 +205,11 @@ extension CommandServer {
         return LibraryFindResult(
             total: catalog.items.count,
             matching: result.items.count,
-            items: shown.map(LibraryItemInfo.init),
+            items: shown.map { item in
+                var info = LibraryItemInfo(item)
+                info.match = filter.described?.score(of: item).map(Double.init)
+                return info
+            },
             facets: facets
                 ? Dictionary(uniqueKeysWithValues: result.facets.map { facet, values in
                     (facet.rawValue, values.map { LibraryFacetValueInfo(value: $0.value, title: $0.title, count: $0.count) })

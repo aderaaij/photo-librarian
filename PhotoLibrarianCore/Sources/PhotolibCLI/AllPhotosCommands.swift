@@ -57,6 +57,9 @@ struct Library: ParsableCommand {
                 different options narrow each other; every word has to be in a photo's names, \
                 folders, camera or lens, its subjects or the text in it (and Lightroom's \
                 keywords, collections and caption). \
+                --shows finds photos by what the picture looks like, in your own words, and is the \
+                one option that changes the order: the best match first, whatever its date. Other \
+                options narrow what it finds. It needs a model that this version may not have. \
                 --facets counts each option's values over what the others let through: what to \
                 narrow by next. An empty value (--camera "") is a photo whose headers name none. \
                 The Lightroom options need a catalog set, and leave out photos Lightroom doesn't have.
@@ -87,6 +90,9 @@ struct Library: ParsableCommand {
         @Option(name: .customLong("subject"), help: "What's in it: dog, \"blue sky\"; utility for screenshots and receipts. --facets lists them.")
         var subjects: [String] = []
 
+        @Option(help: ArgumentHelp("What the photo shows, in words: \"red bike in the snow\". Best match first.", valueName: "description"))
+        var shows: String?
+
         @Option(name: .customLong("keyword"), help: "Lightroom: a keyword, or one above it (portugal finds lisbon).")
         var keywords: [String] = []
 
@@ -116,7 +122,7 @@ struct Library: ParsableCommand {
                 locations: locations.map(Parse.path), keywords: keywords, collections: collections,
                 flags: flags, ratings: ratings, labels: labels, text: words.joined(separator: " "),
                 limit: limit, facets: facets, films: films,
-                subjects: subjects
+                subjects: subjects, shows: shows
             )
             try options.run("library.find", params, as: LibraryFindResult.self, text: Text.libraryFind)
         }
@@ -161,7 +167,7 @@ struct Library: ParsableCommand {
             aliases: ["analyze"]
         )
 
-        @Flag(help: "Look at every photo again, also those that have been.")
+        @Flag(help: "Have Vision look at every photo again, also those that have been.")
         var everything = false
 
         @Flag(help: "Return the job at once instead of following it.")
@@ -172,7 +178,7 @@ struct Library: ParsableCommand {
         func run() throws {
             try options.runJob(
                 "library.analyse", LibraryAnalyseParams(everything: everything), as: LibraryAnalysisInfo.self,
-                noWait: noWait, status: { ($0.lastPass?.failed ?? 0) > 0 ? Exit.attention : Exit.ok }, text: Text.libraryAnalysis
+                noWait: noWait, status: { ($0.lastPass?.failed ?? 0) + ($0.search?.lastPass?.failed ?? 0) > 0 ? Exit.attention : Exit.ok }, text: Text.libraryAnalysis
             )
         }
     }
@@ -238,6 +244,11 @@ extension Text {
         if info.ready > 0 { line += ", \(info.ready) to go" }
         if info.waiting > 0 { line += "; \(info.waiting) wait for a thumbnail, made when they're first shown" }
         if let failed = info.lastPass?.failed, failed > 0 { line += "; \(failed) couldn't be looked at last time" }
+        if let search = info.search {
+            line += ". \(search.analysed) can be found by a description"
+            if search.ready > 0 { line += ", \(search.ready) to go" }
+            if let failed = search.lastPass?.failed, failed > 0 { line += "; \(failed) failed last time" }
+        }
         if info.running { line += ". At it now" + (info.progress?.message.map { ": \($0)" } ?? "") }
         return line
     }
@@ -273,7 +284,8 @@ extension Text {
     static func libraryFind(_ result: LibraryFindResult) -> String {
         var lines: [String] = []
         for item in result.items {
-            var head = "\(item.taken.prefix(16))  \(item.name)  \(item.files.map(\.type).joined(separator: "+"))"
+            var head = item.match.map { String(format: "%.3f  ", $0) } ?? ""
+            head += "\(item.taken.prefix(16))  \(item.name)  \(item.files.map(\.type).joined(separator: "+"))"
             let gear = [item.camera, item.lens].compactMap { $0 }
             if !gear.isEmpty { head += "  \(gear.joined(separator: " · "))" }
             if let lightroom = item.lightroom {
@@ -299,7 +311,10 @@ extension Text {
         var summary = result.matching == result.total
             ? Format.count(result.total, "item")
             : "\(result.matching) of \(Format.count(result.total, "item"))"
-        if result.items.count < result.matching { summary += ", the newest \(result.items.count) shown — more beyond --limit" }
+        if result.items.count < result.matching {
+            let order = result.items.first?.match == nil ? "newest" : "best"
+            summary += ", the \(order) \(result.items.count) shown — more beyond --limit"
+        }
         if result.scannedAt == nil { summary += ". Not scanned since the app started: `photolib library scan`" }
         lines.append(summary)
         return lines.joined(separator: "\n")

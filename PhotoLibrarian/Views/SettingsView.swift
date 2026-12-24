@@ -104,6 +104,20 @@ struct GeneralSettings: View {
 
             Section {
                 Toggle("Look at what's in photos", isOn: $settings.analysePhotos)
+                LabeledContent("Find photos by describing them") {
+                    if let problem = app.library.photoModelProblem {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text(problem)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                                .textSelection(.enabled)
+                            Link("The Model's Page", destination: PhotoModelFolder.source)
+                        }
+                    } else {
+                        Text("Ready")
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } header: {
                 Text("All Photos")
             } footer: {

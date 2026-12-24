@@ -272,6 +272,13 @@ public final class LibraryIndex: Sendable {
                 t.column("data", .blob).notNull()
             }
         }
+        migrator.registerMigration("v4 photos by description") { db in
+            try db.create(table: "photoVector") { t in
+                t.primaryKey("fingerprint", .text)
+                t.column("model", .text).notNull()
+                t.column("data", .blob).notNull()
+            }
+        }
         return migrator
     }
 
@@ -343,7 +350,7 @@ public final class LibraryIndex: Sendable {
                 let isNested = roots.contains { root.path.hasPrefix($0 + "/") || $0.hasPrefix(root.path + "/") }
                 if !isNested { try Self.removeFolder(root.path, db) }
             }
-            for table in ["content", "analysis", "featurePrint"] {
+            for table in ["content", "analysis", "featurePrint", "photoVector"] {
                 try db.execute(sql: "DELETE FROM \(table) WHERE fingerprint NOT IN (SELECT fingerprint FROM file)")
             }
         }

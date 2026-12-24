@@ -185,6 +185,7 @@ photolib library find --year 2015 --facets --limit 0   # what to narrow by next
 photolib library find --keyword japan --flag picked    # with a Lightroom catalog set
 photolib library find --subject dog --year 2024        # what's in the photo
 photolib library find padaria                          # words, and the text in photos
+photolib library find --shows "red bike in the snow"   # by description, best match first
 photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
 photolib library scan                                  # look for what's new now
 ```
@@ -1132,10 +1133,12 @@ OVERVIEW: Photos and videos, newest first, narrowed the way the filter bar narro
 
 Values given for one option are alternatives (--camera X-T4 --camera X100S); different options
 narrow each other; every word has to be in a photo's names, folders, camera or lens, its subjects
-or the text in it (and Lightroom's keywords, collections and caption). --facets counts each
-option's values over what the others let through: what to narrow by next. An empty value (--camera
-"") is a photo whose headers name none. The Lightroom options need a catalog set, and leave out
-photos Lightroom doesn't have.
+or the text in it (and Lightroom's keywords, collections and caption). --shows finds photos by what
+the picture looks like, in your own words, and is the one option that changes the order: the best
+match first, whatever its date. Other options narrow what it finds. It needs a model that this
+version may not have. --facets counts each option's values over what the others let through: what
+to narrow by next. An empty value (--camera "") is a photo whose headers name none. The Lightroom
+options need a catalog set, and leave out photos Lightroom doesn't have.
 
 USAGE: photolib library find [<options>] [<words> ...]
 
@@ -1153,6 +1156,7 @@ OPTIONS:
                           G200.
   --subject <subject>     What's in it: dog, "blue sky"; utility for screenshots and receipts.
                           --facets lists them.
+  --shows <description>   What the photo shows, in words: "red bike in the snow". Best match first.
   --keyword <keyword>     Lightroom: a keyword, or one above it (portugal finds lisbon).
   --collection <collection>
                           Lightroom: a collection (not a smart one).
@@ -1231,7 +1235,7 @@ be looked at; the rest wait until they've been shown in the app.
 USAGE: photolib library analyse [--everything] [--no-wait] [--json] [--quiet] [--socket <path>]
 
 OPTIONS:
-  --everything            Look at every photo again, also those that have been.
+  --everything            Have Vision look at every photo again, also those that have been.
   --no-wait               Return the job at once instead of following it.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
@@ -1997,18 +2001,22 @@ comment on each field.
   scanning, progress?, lastScannedAt, lastScan, lightroom?: {catalog, state:
   waiting|reading|read|failed|off, message, readAt, photos, matched}, analysis?}`.
   **Analysis** (also what `library analyse` gives) is `{photos, analysed, ready, waiting,
-  running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp}}`:
+  running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp},
+  search?: {model, analysed, ready, waiting, lastPass?}}`; `search` is how many can be found with
+  `--shows`, absent when there's no model for it. In both,
   `waiting` photos have no thumbnail on this Mac yet.
 - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
   location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
   takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
   exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
   paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
-  collections, caption}, film?, seen?: {subjects, text?, utility}}`: one photo, with every copy of each of its files, the
+  collections, caption}, film?, seen?: {subjects, text?, utility}, match?}`: one photo, with every copy of each of its files, the
   import folder's first. `film` is its roll (as `film show` gives it), when the library
   has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
   the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
   and `label`.
+  With `--shows`, items are best match first and each has `match`, how well it fits: compare it
+  only within one result.
 - `library similar` → `{item, similar: [{distance, item}]}`, nearest first; 0 is the same
   picture.
 - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
