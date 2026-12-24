@@ -293,9 +293,13 @@ enum Manual {
           waiting|reading|read|failed|off, message, readAt, photos, matched}, analysis?}`.
           **Analysis** (also what `library analyse` gives) is `{photos, analysed, ready, waiting,
           running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp},
-          search?: {model, analysed, ready, waiting, lastPass?}}`; `search` is how many can be found with
+          search?: {model, analysed, ready, waiting, lastPass?}, thumbnails?: {enabled, running,
+          paused?: busy|hot|lowPower|onBattery|inUse, missing, offline, unreadable, large,
+          lastPass?: {made, unreadable, isFull, cancelled}}}`; `search` is how many can be found with
           `--shows`, absent when there's no model for it. In both,
-          `waiting` photos have no thumbnail on this Mac yet.
+          `waiting` photos have no thumbnail on this Mac yet; `thumbnails` says how many of those
+          the app can make in the background, and how many wait for a drive (`offline`), can't be
+          read, or are too large to make before they're shown.
         - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
           location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
           takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,

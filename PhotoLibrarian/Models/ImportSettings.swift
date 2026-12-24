@@ -23,6 +23,7 @@ final class ImportSettings {
         static let lightroomCatalog = "lightroomCatalogPath"
         static let locationPaths = "locationPaths"
         static let analysePhotos = "analysePhotos"
+        static let makeThumbnails = "makeThumbnails"
         static let showSubfolders = "showPhotosInSubfolders"
         static let copyLiveMovies = "copyLiveMovies"
         static let copyRawOnly = "photosRawOnly"
@@ -91,6 +92,9 @@ final class ImportSettings {
     /// Whether photos are looked at in the background, on this Mac, for what's in them
     /// (`PhotoAnalysisModel`).
     var analysePhotos: Bool { didSet { save(analysePhotos, Key.analysePhotos) } }
+    /// Whether that includes photos no grid has shown, whose thumbnails are then made from the
+    /// originals.
+    var makeThumbnails: Bool { didSet { save(makeThumbnails, Key.makeThumbnails) } }
     /// Folders kept copied into others: the archive's backup (`Mirror`).
     var mirrors: [Mirror] { didSet { saveMirrors() } }
     var backupSchedule: BackupSchedule { didSet { save(backupSchedule.rawValue, Key.backupSchedule) } }
@@ -120,6 +124,7 @@ final class ImportSettings {
             Key.showSubfolders: true,
             Key.copyRawOnly: true,
             Key.analysePhotos: true,
+            Key.makeThumbnails: true,
             Key.backupSchedule: BackupSchedule.every6Hours.rawValue,
             Key.backupOnMount: true,
             Key.backupAfterImport: true,
@@ -138,6 +143,7 @@ final class ImportSettings {
         copyRawOnly = defaults.bool(forKey: Key.copyRawOnly)
         lightroomCatalogPath = defaults.string(forKey: Key.lightroomCatalog) ?? ""
         analysePhotos = defaults.bool(forKey: Key.analysePhotos)
+        makeThumbnails = defaults.bool(forKey: Key.makeThumbnails)
         mirrors = Self.readMirrors(defaults)
         backupSchedule = defaults.string(forKey: Key.backupSchedule).flatMap(BackupSchedule.init) ?? .every6Hours
         backupOnMount = defaults.bool(forKey: Key.backupOnMount)

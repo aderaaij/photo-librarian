@@ -104,6 +104,8 @@ struct GeneralSettings: View {
 
             Section {
                 Toggle("Look at what's in photos", isOn: $settings.analysePhotos)
+                Toggle("Include photos you haven't scrolled past", isOn: $settings.makeThumbnails)
+                    .disabled(!settings.analysePhotos)
                 LabeledContent("Find photos by describing them") {
                     if let problem = app.library.photoModelProblem {
                         VStack(alignment: .trailing, spacing: 4) {
@@ -121,9 +123,10 @@ struct GeneralSettings: View {
             } header: {
                 Text("All Photos")
             } footer: {
-                Text("In the background, after the library's updated: what a photo shows, the text in it, and which photos look alike, to narrow and search by. It's worked out on this Mac, from the thumbnails it keeps. Nothing is sent anywhere, and no photo is changed.")
+                Text("In the background, after the library's updated: what a photo shows, the text in it, and which photos look alike, to narrow and search by. It's worked out on this Mac, from the thumbnails it keeps. Nothing is sent anywhere, and no photo is changed. For photos you haven't scrolled past, it first makes thumbnails from the files on your drives. That can take hours the first time, and waits while you use the app, while anything imports or copies, and while the Mac's on battery.")
             }
             .onChange(of: settings.analysePhotos) { app.library.analysisSettingChanged() }
+            .onChange(of: settings.makeThumbnails) { app.library.analysisSettingChanged() }
 
             LightroomSection()
         }

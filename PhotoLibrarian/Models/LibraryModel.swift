@@ -132,6 +132,8 @@ final class LibraryModel {
 
     /// Whether something's importing or a mirror's copying: a scan waits for it.
     @ObservationIgnored var isBusy: @MainActor () -> Bool = { false }
+    /// Whether a mirror's at work at all, if only comparing: making thumbnails waits for that too.
+    @ObservationIgnored var isBackingUp: @MainActor () -> Bool = { false }
 
     @ObservationIgnored private let settings: ImportSettings
     /// Film rolls the library has details for: their frames are dated and described by them.
@@ -178,6 +180,7 @@ final class LibraryModel {
             guard let self else { return false }
             return isScanning || isBusy()
         }
+        analysis.isReadingDrives = { [weak self] in self?.isBackingUp() ?? false }
         analysis.onResults = { [weak self] in
             self?.reloadCatalog()
             Task { await self?.search?.forget() }

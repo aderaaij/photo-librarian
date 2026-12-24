@@ -107,6 +107,7 @@ final class AppModel {
             guard let self else { return false }
             return isImporting || isRunningPendingBackups || backup.isCopying
         }
+        library.isBackingUp = { [weak self] in self?.isBackingUp ?? false }
         refreshHistory()
         // What's linked to iCloud Photos, for Locations to show each original's exports.
         // Only the app's own records: Photos isn't asked for anything until its view opens.

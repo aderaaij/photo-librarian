@@ -705,7 +705,7 @@ private struct LibraryDescribedBar: View {
     }
 }
 
-/// Photos being looked at for what's in them, and how far that is.
+/// Photos being looked at for what's in them, or thumbnails made for that, and how far that is.
 private struct LibraryAnalysisBar: View {
     let model: PhotoAnalysisModel
     let progress: AnalysisPass.Progress
@@ -714,19 +714,40 @@ private struct LibraryAnalysisBar: View {
         HStack(spacing: 8) {
             ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
                 .frame(width: 120)
-            Text("Looking at what's in your photos… \(progress.done.formatted()) of \(progress.total.formatted())")
+            Text(text)
                 .monospacedDigit()
                 .lineLimit(1)
             Spacer()
             Button("Stop") { model.cancel() }
                 .buttonStyle(.link)
-                .help("It goes on from here after the next update of the library")
+                .help("It goes on from here after the next update of the library. Settings › General turns it off.")
         }
         .font(.callout)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    private var text: String {
+        let count = "\(progress.done.formatted()) of \(progress.total.formatted())"
+        let doing = model.isMakingThumbnails
+            ? "Making thumbnails of your photos… \(count)"
+            : "Looking at what's in your photos… \(count)"
+        return model.pause.map { "\(doing) — \($0.reason)" } ?? doing
+    }
+}
+
+extension PassConditions.Pause {
+    /// After what's being done: `Making thumbnails… 12 of 300 — waiting while you use the app`.
+    var reason: String {
+        switch self {
+        case .busy: "waiting for an import, a copy or a scan"
+        case .hot: "waiting for the Mac to cool down"
+        case .lowPower: "waiting while the Mac's in Low Power Mode"
+        case .onBattery: "waiting for the Mac to be plugged in"
+        case .inUse: "waiting while you use the app"
+        }
     }
 }
 
