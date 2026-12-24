@@ -8,8 +8,25 @@ second copy goes to the backup drive — or waits for it, if it isn't connected.
 everything on the card is on both drives, the app says it's safe to format. It lives in
 the menu bar and can open at login, so a card is picked up even with the window closed.
 
-**Next:** one place to find every photo — on the SSD, the NAS and the phone — also by
-describing it ("red bike in the snow"), and where every export of it went.
+**Next:** one place to find every photo — on the SSD, the NAS and the phone — and where every
+export of it went.
+
+## Finding photos by describing them
+
+"Red bike in the snow", in All Photos' search field (⌘Return) or with `photolib library find
+--shows`. It's worked out on the Mac, from the thumbnails of photos you've scrolled past. It needs
+a model that isn't part of the app and that the app never downloads: Google's
+[SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-256), in
+[Fluid Inference's Core ML version](https://huggingface.co/FluidInference/siglip2-base-patch16-256-coreml/tree/524a5a7d666f23002853831915cf1cc13734f73f),
+both under the Apache 2.0 licence. From that page, put `tokenizer.json` and the two `fp16`
+`.mlpackage` folders (785 MB) in
+
+```
+~/Library/Application Support/PhotoLibrarian/Models/siglip2-base-patch16-256
+```
+
+and reopen the app. Settings › General says whether it's all there. Without it, everything else
+works the same.
 
 ## Command line
 

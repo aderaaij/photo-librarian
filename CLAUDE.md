@@ -537,10 +537,30 @@ it's a screenshot or a receipt (`isUtility`, a value of the Subject facet).
 "Red bike in the snow", through a CLIP-style model: an image encoder and a text encoder that
 put photos and words in one space (`PhotoEncoder`).
 
-- **There's no model in the app yet**, so the window doesn't offer it and `library find --shows`
-  says why. `LibraryModel.photoEncoder` is the one place a model goes. What's left is a type
-  that conforms to `PhotoEncoder` (Core ML and the model's tokenizer), its cut-off, and tests
-  that skip when the model isn't there. **Never commit weights.**
+- **The model is SigLIP 2** (`SigLIP2Encoder`): Google's `siglip2-base-patch16-256`, Apache 2.0, in
+  [Fluid Inference's Core ML version](https://huggingface.co/FluidInference/siglip2-base-patch16-256-coreml),
+  also Apache 2.0, at revision `524a5a7d666f23002853831915cf1cc13734f73f`.
+- **It isn't part of the app, and the app never downloads it. Never commit weights.** Its folder
+  (785 MB) goes in `~/Library/Application Support/PhotoLibrarian/Models/siglip2-base-patch16-256`:
+  the two `fp16` `.mlpackage`s and `tokenizer.json`, checked by size (`PhotoModelFolder`).
+  Without it all else works; Settings › General and `library find --shows` say what's missing.
+  It's looked for at launch only. Core ML's compiled form, about as large again, is made at first
+  use and kept in `~/Library/Caches/com.ardennl.PhotoLibrarian/Models`.
+- **A development build has a model only with `-photoModelPath <dir>`**, and compiles it into the
+  temporary folder.
+- **Photos go in as it was trained**: squeezed to 256 × 256, not cropped, shrunk the way Pillow's
+  `BILINEAR` does, sRGB, from -1 to 1. That's the model's `config.json`; the model does none of
+  it itself. Text is lower case, up to 64 tokens. Changing any of this needs a new `PhotoModel.id`.
+- `GemmaTokenizer` is our own, about 150 lines: `swift-transformers` would bring a package and its
+  dependencies for one tokenizer and one line of text. It gives the ids Hugging Face's own tests
+  expect. The vocabulary is compared as bytes: Swift's strings take some of its tokens for one.
+- On the processor and the Neural Engine, about 15 ms a photo on an M5 Pro, and as much again for
+  the rest: a quarter of an hour for 31,000 by that sum. A short real pass, starting included,
+  came to twice as long. Each half is let go of after two minutes.
+  `PL_PHOTO_MODEL=<folder> PL_MEASURE_PHOTO_MODEL=300 swift test --filter measurePhotoModel`.
+- **The cut-off, 0.08, is from a small set of real thumbnails, judged by eye**, many of them
+  alike. English, Dutch and Portuguese all found what was there. Things that weren't there stayed
+  under 0.09. With many more photos there'll be more near misses; look again then.
 - Apple's MobileCLIP wasn't taken (December 2026): its repository licenses the models for
   research only (`LICENSE_MODELS`), and the Core ML version's own page still names an older,
   freer licence whose link is dead. Read a model's own licence, not its code's.
@@ -678,6 +698,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
 ```sh
 cd PhotoLibrarianCore && swift test
 PL_SAMPLE_CARD=<folder with real camera files> swift test   # also runs RealSampleTests
+PL_PHOTO_MODEL=<the model's folder> swift test              # also runs RealPhotoModelTests
 xcodegen generate
 xcodebuild -project PhotoLibrarian.xcodeproj -scheme PhotoLibrarian \
   -derivedDataPath build/DerivedData -destination 'platform=macOS' build
@@ -745,13 +766,14 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-debugShowLibrary YES` opens on All Photos; `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'`
   narrows it as if the values had been clicked (`LibraryFacet` names, `text` for the
   search field, `shows` for a description). Give it `-indexPath <scratch file>` to keep the index between launches.
-- `-debugColourEncoder YES` finds photos by a description without a model: only by the names of
-  colours. Give it `-thumbnailCachePath` and `-indexPath` too, and a scratch index only.
+- `-photoModelPath <dir>` gives a development build the model that finds photos by a description;
+  `-debugColourEncoder YES` does without one, and knows only the names of colours. Give either
+  `-thumbnailCachePath` and `-indexPath` too, and a scratch index only.
 - `-debugViewer 'select 3; key space; key right; click 0.5 0.5; key escape'` drives All
   Photos' viewer once it has photos, a command a second (`-debugViewerEvery <s>`): `open`
   and `select <n>` (the grid's nth item), `next`, `previous`, `zoom`, `grid`, `wait`, and —
   through the window, the way a keyboard or mouse would — `key <left|right|up|down|space|
-  return|escape|z|g>` and `click <x> <y>` (fractions of the window, from the top left). The
+  return|escape|z|g|command-return>` and `click <x> <y>` (fractions of the window, from the top left). The
   `library` log category says at debug level how long each photo took and whether it had
   been read ahead. Window snapshots don't capture a playing video; `screencapture -l` does.
 - `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
@@ -817,9 +839,10 @@ name. Delete scratch copies of real photos when done.
    as locations; smart collections; a full hash where two fingerprints need telling apart.
    Then what's in a photo, worked out on this Mac rather than by a server like Immich:
    Vision's subjects, text in photos and Find Similar, read from the cached thumbnails, are
-   there. Words ("red bike in the snow") are there but for the model, a CLIP-style one in Core
-   ML that still has to be chosen; then faces, with a face-embedding model. People's names are the user's work, so they go in `LibraryStore`,
-   never the index. Walking a share over SMB is orders of magnitude slower than on the
+   there, and so are words ("red bike in the snow"), with SigLIP 2 once the user has put it in
+   place. Next: a thumbnail for photos no grid has shown, without which none of this sees them;
+   then faces, with a face-embedding model. People's names are the user's work, so they go in
+   `LibraryStore`, never the index. Walking a share over SMB is orders of magnitude slower than on the
    server itself, so large scans should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view
    browses the whole library by day; its inspector edits caption, keywords, rating,
