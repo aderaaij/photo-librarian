@@ -532,6 +532,33 @@ it's a screenshot or a receipt (`isUtility`, a value of the Subject facet).
   nearest, however unlike it is.
 - Words are found anywhere in a word, as in names: `car` finds `carnival`.
 
+### Finding a photo by describing it
+
+"Red bike in the snow", through a CLIP-style model: an image encoder and a text encoder that
+put photos and words in one space (`PhotoEncoder`).
+
+- **There's no model in the app yet**, so the window doesn't offer it and `library find --shows`
+  says why. `LibraryModel.photoEncoder` is the one place a model goes. What's left is a type
+  that conforms to `PhotoEncoder` (Core ML and the model's tokenizer), its cut-off, and tests
+  that skip when the model isn't there. **Never commit weights.**
+- Apple's MobileCLIP wasn't taken (December 2026): its repository licenses the models for
+  research only (`LICENSE_MODELS`), and the Core ML version's own page still names an older,
+  freer licence whose link is dead. Read a model's own licence, not its code's.
+- **A second `AnalysisPass`, after Vision's**, with the same thumbnails, rests, waits and
+  resuming. The two know apart what they have left. `photoVector` holds a vector per content
+  (`UnitVector`: `Int16`, 1 to 1.5 KB) **and the id of the model that made it**: only vectors of
+  one id are compared, and another model's are made again. Change `PhotoModel.id` when the model
+  or how photos are fed to it changes.
+- `PhotoSearch` compares the words with every vector, in memory, with Accelerate: 2 to 3 ms for
+  31,000 made-up vectors of 512 or 768 elements, read in 0.08 s at the first search; 45 to 66 MB
+  in the index (`PL_MEASURE_SEARCH=31000 swift test --filter measureSearch`, a release build).
+- **A score, not a yes or no.** Everything above the model's own cut-off (`PhotoModel.cutOff`) is
+  shown, best match first, in one section with a bar that says it isn't by date
+  (`LibraryFilter.described`). The facets still narrow it.
+- **The search field stays a word search**: a bar under it offers to look for photos that look
+  like the words (⌘Return). Never done while typing, since it's another order.
+- `ColourEncoder` stands in for a model in tests and debug builds: it knows colours by name.
+
 ### Lightroom Classic, if there is one
 
 The app needs no Lightroom. With a catalog set (`lightroomCatalogPath`: Settings › General ›
@@ -717,7 +744,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
   real one.
 - `-debugShowLibrary YES` opens on All Photos; `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'`
   narrows it as if the values had been clicked (`LibraryFacet` names, `text` for the
-  search field). Give it `-indexPath <scratch file>` to keep the index between launches.
+  search field, `shows` for a description). Give it `-indexPath <scratch file>` to keep the index between launches.
+- `-debugColourEncoder YES` finds photos by a description without a model: only by the names of
+  colours. Give it `-thumbnailCachePath` and `-indexPath` too, and a scratch index only.
 - `-debugViewer 'select 3; key space; key right; click 0.5 0.5; key escape'` drives All
   Photos' viewer once it has photos, a command a second (`-debugViewerEvery <s>`): `open`
   and `select <n>` (the grid's nth item), `next`, `previous`, `zoom`, `grid`, `wait`, and —
@@ -788,8 +817,8 @@ name. Delete scratch copies of real photos when done.
    as locations; smart collections; a full hash where two fingerprints need telling apart.
    Then what's in a photo, worked out on this Mac rather than by a server like Immich:
    Vision's subjects, text in photos and Find Similar, read from the cached thumbnails, are
-   there; next are words ("red bike in the snow") through a CLIP-style model in Core ML; then faces, with a
-   face-embedding model. People's names are the user's work, so they go in `LibraryStore`,
+   there. Words ("red bike in the snow") are there but for the model, a CLIP-style one in Core
+   ML that still has to be chosen; then faces, with a face-embedding model. People's names are the user's work, so they go in `LibraryStore`,
    never the index. Walking a share over SMB is orders of magnitude slower than on the
    server itself, so large scans should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view

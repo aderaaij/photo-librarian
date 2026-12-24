@@ -8,8 +8,8 @@ second copy goes to the backup drive — or waits for it, if it isn't connected.
 everything on the card is on both drives, the app says it's safe to format. It lives in
 the menu bar and can open at login, so a card is picked up even with the window closed.
 
-**Next:** one place to find every photo — on the SSD, the NAS and the phone — and where
-every export of it went.
+**Next:** one place to find every photo — on the SSD, the NAS and the phone — also by
+describing it ("red bike in the snow"), and where every export of it went.
 
 ## Command line
 
