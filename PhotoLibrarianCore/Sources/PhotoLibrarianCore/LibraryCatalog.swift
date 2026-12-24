@@ -202,18 +202,45 @@ public struct LibraryFilter: Sendable, Hashable, Codable {
         }
     }
 
+    /// The photos a description fits (`PhotoSearch`).
+    public struct Described: Sendable, Hashable, Codable {
+        /// `red bike in the snow`.
+        public var words: String
+        /// By fingerprint, how well each fits.
+        public var scores: [String: Float]
+
+        public init(words: String, scores: [String: Float]) {
+            self.words = words
+            self.scores = scores
+        }
+
+        /// How well an item fits: its best file. Nil when it doesn't.
+        public func score(of item: LibraryItem) -> Float? {
+            if let score = item.parts.compactMap({ scores[$0.content.fingerprint] }).max() { return score }
+            // Unstacked, a JPEG whose RAW was looked at is still that picture.
+            return item.analysis?.fingerprints.compactMap { scores[$0] }.max()
+        }
+    }
+
     public var selected: [LibraryFacet: Set<String>]
     public var text: String
     /// Only the photos that look like this one, the nearest first.
     public var similar: Similar?
+    /// Only the photos these words describe, the best match first.
+    public var described: Described?
 
-    public init(selected: [LibraryFacet: Set<String>] = [:], text: String = "", similar: Similar? = nil) {
+    public init(
+        selected: [LibraryFacet: Set<String>] = [:], text: String = "", similar: Similar? = nil, described: Described? = nil
+    ) {
         self.selected = selected
         self.text = text
         self.similar = similar
+        self.described = described
     }
 
-    public var isEmpty: Bool { selected.values.allSatisfy(\.isEmpty) && words.isEmpty && similar == nil }
+    public var isEmpty: Bool {
+        selected.values.allSatisfy(\.isEmpty) && words.isEmpty && similar == nil && described == nil
+    }
 
     var words: [String] {
         text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
@@ -397,7 +424,8 @@ public struct LibraryCatalog: Sendable {
     // MARK: Narrowing
 
     public struct Result: Sendable {
-        /// Newest first, or — narrowed to photos like one — the nearest first.
+        /// Newest first, or — narrowed to photos like one, or that fit a description — the nearest
+        /// or the best match first.
         public let items: [LibraryItem]
         /// Each facet's values, counted over the items every *other* facet and the words let
         /// through — so choosing a camera narrows the lenses, and the cameras stay there to
@@ -415,6 +443,7 @@ public struct LibraryCatalog: Sendable {
         for item in items {
             if !words.isEmpty, !words.allSatisfy(item.searchText.contains) { continue }
             if let similar = filter.similar, similar.distance(of: item) == nil { continue }
+            if let described = filter.described, described.score(of: item) == nil { continue }
             let values = facets.map { Self.values(of: $0, for: item) }
             // The facets that leave this item out.
             var failing: [Int] = []
@@ -456,6 +485,11 @@ public struct LibraryCatalog: Sendable {
                 if x != y { return x }
                 return distances[a] != distances[b] ? distances[a] < distances[b] : a < b
             }
+            matching = order.map { matching[$0] }
+        } else if let described = filter.described {
+            let scores = matching.map { described.score(of: $0) ?? 0 }
+            // As good a match, the newest first.
+            let order = matching.indices.sorted { a, b in scores[a] != scores[b] ? scores[a] > scores[b] : a < b }
             matching = order.map { matching[$0] }
         }
         return Result(items: matching, facets: result)

@@ -5,7 +5,10 @@ import Foundation
 /// It reads the cached thumbnails (`ThumbnailCache`) and never an original: a photo whose
 /// thumbnail isn't cached waits until it's been shown somewhere. Each result is kept as it's
 /// made, so a pass that stops — cancelled, or the app quit — goes on where it was. One that
-/// was made by another version of the analysis is made again.
+/// was made by another version of the analysis, or another model, is made again.
+///
+/// There are two: Vision's (`PhotoAnalyzer`), and a `PhotoEncoder`'s for finding photos by a
+/// description. Each knows by itself what it has left to do.
 public struct AnalysisPass: Sendable {
     public struct Progress: Sendable, Hashable {
         public var done = 0
@@ -21,12 +24,12 @@ public struct AnalysisPass: Sendable {
     public struct Report: Sendable, Hashable, Codable {
         /// Looked at in this pass.
         public var analysed = 0
-        /// Vision couldn't look at them. They're tried again next time.
+        /// Couldn't be looked at. They're tried again next time.
         public var failed = 0
         /// Without a cached thumbnail, so not looked at yet.
         public var waiting = 0
         public var cancelled = false
-        /// Given up on: one photo after another failed, which is Vision's trouble and not theirs.
+        /// Given up on: one photo after another failed, which is Vision's or the model's trouble and not theirs.
         public var gaveUp = false
 
         public init() {}
@@ -47,8 +50,10 @@ public struct AnalysisPass: Sendable {
 
     let index: LibraryIndex
     let cache: ThumbnailCache
-    let version: Int
-    let analyse: Analyse
+    /// The stills under some roots, and which have been looked at.
+    let candidates: @Sendable ([String]) throws -> [AnalysisCandidate]
+    /// Looks at a photo and keeps the result.
+    let look: @Sendable (Thumbnail, String) async throws -> Void
     /// How long it rests after each photo, as a share of the time the photo took.
     let rest: Double
 
@@ -64,9 +69,27 @@ public struct AnalysisPass: Sendable {
     init(index: LibraryIndex, cache: ThumbnailCache, version: Int, rest: Double, analyse: @escaping Analyse) {
         self.index = index
         self.cache = cache
-        self.version = version
         self.rest = rest
-        self.analyse = analyse
+        candidates = { try index.analysisCandidates(under: $0, version: version) }
+        look = { thumbnail, fingerprint in
+            let result = try await analyse(thumbnail, fingerprint)
+            try index.save(result.analysis, print: result.print)
+        }
+    }
+
+    /// Makes the vectors photos are found by (`PhotoSearch`).
+    public init(index: LibraryIndex, cache: ThumbnailCache, encoder: any PhotoEncoder, rest: Double = 1) {
+        self.index = index
+        self.cache = cache
+        self.rest = rest
+        let model = encoder.model.id
+        candidates = { try index.vectorCandidates(under: $0, model: model) }
+        look = { thumbnail, fingerprint in
+            guard let vector = PhotoVector(
+                fingerprint: fingerprint, model: model, vector: try await encoder.vector(of: thumbnail)
+            ) else { throw PhotoSearch.Problem.unusableVector }
+            try index.save(vector)
+        }
     }
 
     /// `hold` is asked before each photo, and returns when it may go on: nothing's importing,
@@ -95,8 +118,7 @@ public struct AnalysisPass: Sendable {
                 continue
             }
             do {
-                let result = try await analyse(thumbnail, fingerprint)
-                try index.save(result.analysis, print: result.print)
+                try await look(thumbnail, fingerprint)
                 report.analysed += 1
                 failures = 0
             } catch {
@@ -137,8 +159,8 @@ public struct AnalysisPass: Sendable {
         var plan = Plan()
         var stoodFor = Set<String>()
         var without: [AnalysisCandidate] = []
-        for candidate in try index.analysisCandidates(under: roots) {
-            if candidate.version == version {
+        for candidate in try candidates(roots) {
+            if candidate.isDone {
                 plan.coverage.analysed += 1
             } else if let key = cachedThumbnail(of: candidate.files) {
                 plan.ready.append((candidate.fingerprint, key))
@@ -166,14 +188,13 @@ public struct AnalysisPass: Sendable {
     }
 
     /// Looks at one photo now, if a thumbnail of any of its files is cached, and keeps the
-    /// result: Find Similar on a photo the pass hasn't come to. Nil without a thumbnail.
+    /// result: Find Similar on a photo Vision's pass hasn't come to. Nil without a thumbnail.
     @concurrent
     public func analyseNow(_ item: LibraryItem) async throws -> FeaturePrint? {
         for part in item.parts where part.kind != .video {
             guard let key = cachedThumbnail(of: part.copies), let thumbnail = cache.peek(key) else { continue }
-            let result = try await analyse(thumbnail, part.content.fingerprint)
-            try index.save(result.analysis, print: result.print)
-            return result.print
+            try await look(thumbnail, part.content.fingerprint)
+            return try index.featurePrint(part.content.fingerprint)
         }
         return nil
     }

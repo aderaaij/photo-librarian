@@ -52,17 +52,13 @@ public struct FeaturePrint: Codable, Sendable, Hashable, FetchableRecord, Persis
     public var fingerprint: String
     /// Prints of different versions can't be compared.
     public var version: Int
-    /// The vector at length 1, each element a little-endian `Int16` of 32767ths: half the size
-    /// of floats, and much finer than the differences between photos.
+    /// As `UnitVector` packs it.
     public var data: Data
 
     public init(fingerprint: String, version: Int = PhotoAnalyzer.version, vector: [Float]) {
         self.fingerprint = fingerprint
         self.version = version
-        let length = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
-        let scale = length > 0 ? Float(Int16.max) / length : 0
-        let elements = vector.map { Int16(max(-32767, min(32767, ($0 * scale).rounded()))).littleEndian }
-        data = elements.withUnsafeBytes { Data($0) }
+        data = UnitVector.data(vector)
     }
 
     /// How far apart two photos are: 0 for the same picture, up to 2. Infinite for prints that
@@ -99,9 +95,8 @@ public struct SimilarPhoto: Sendable, Hashable {
 struct AnalysisCandidate: Sendable {
     let fingerprint: String
     var files: [IndexedFile]
-    let capture: String
-    /// The version it was analysed with, if it was.
-    let version: Int?
+    /// Looked at already, by the version or the model that's asking.
+    let isDone: Bool
 }
 
 extension LibraryIndex {
@@ -115,15 +110,20 @@ extension LibraryIndex {
         }
     }
 
-    /// Every still under `roots`, newest first.
-    func analysisCandidates(under roots: [String]) throws -> [AnalysisCandidate] {
-        let rows = try db.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT file.*, content.capture AS capture, analysis.version AS analysisVersion
-                FROM file JOIN content USING (fingerprint) LEFT JOIN analysis USING (fingerprint)
+    /// Every still under `roots`, newest first, and whether this version analysed it.
+    func analysisCandidates(under roots: [String], version: Int) throws -> [AnalysisCandidate] {
+        try stills(under: roots, done: "SELECT fingerprint FROM analysis WHERE version = ?", [version])
+    }
+
+    /// `done` selects the fingerprints that have been looked at.
+    func stills(under roots: [String], done: String, _ arguments: StatementArguments) throws -> [AnalysisCandidate] {
+        let (rows, done) = try db.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT file.* FROM file JOIN content USING (fingerprint)
                 WHERE file.kind <> ?
                 ORDER BY content.capture DESC, file.name DESC
                 """, arguments: [MediaKind.video.rawValue])
+            return (rows, try String.fetchSet(db, sql: done, arguments: arguments))
         }
         var order: [String] = []
         var candidates: [String: AnalysisCandidate] = [:]
@@ -133,7 +133,7 @@ extension LibraryIndex {
             if candidates[file.fingerprint] == nil {
                 order.append(file.fingerprint)
                 candidates[file.fingerprint] = AnalysisCandidate(
-                    fingerprint: file.fingerprint, files: [], capture: row["capture"], version: row["analysisVersion"]
+                    fingerprint: file.fingerprint, files: [], isDone: done.contains(file.fingerprint)
                 )
             }
             candidates[file.fingerprint]?.files.append(file)
