@@ -30,7 +30,7 @@ enum DebugLibrary {
     /// photos to show, a command a second (`-debugViewerEvery <seconds>`): `open <n>` shows
     /// the grid's nth item (from 0), `select <n>` picks it, `next` and `previous` step, `zoom`
     /// zooms in or back out, `grid` goes back to the grid, and `wait` lets a turn go by.
-    /// `key <left|right|up|down|space|return|escape|z|g>` presses a key in the window, the
+    /// `key <left|right|up|down|space|return|escape|z|g|command-return>` presses a key in the window, the
     /// way the keyboard does: through whatever has the focus. `click <x> <y>` clicks the
     /// window at that fraction of its width and height, from the top left.
     static func runViewerScript(_ model: LibraryModel) {
@@ -38,7 +38,8 @@ enum DebugLibrary {
         let every = UserDefaults.standard.double(forKey: "debugViewerEvery")
         let commands = script.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
         Task {
-            while model.visible.order.isEmpty {
+            // Or words that are found nowhere, which can still be a description.
+            while model.visible.order.isEmpty, model.catalog == nil || model.filter.text.isEmpty {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             // Thumbnails first, as someone looking would have them.
@@ -85,18 +86,24 @@ enum DebugLibrary {
         let keys: [String: (code: UInt16, characters: String)] = [
             "left": (123, "\u{F702}"), "right": (124, "\u{F703}"), "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
             "space": (49, " "), "return": (36, "\r"), "escape": (53, "\u{1B}"), "z": (6, "z"), "g": (5, "g"),
+            "command-return": (36, "\r"),
         ]
         guard let key = keys[name],
               let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })
         else { return }
         let flags: NSEvent.ModifierFlags = (123...126).contains(key.code) ? [.numericPad, .function] : []
+        let isShortcut = name.hasPrefix("command-")
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                with: type, location: .zero, modifierFlags: isShortcut ? .command : flags, timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, characters: key.characters,
                 charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.code
             ) else { continue }
-            window.sendEvent(event)
+            if isShortcut {
+                if type == .keyDown { _ = window.performKeyEquivalent(with: event) }
+            } else {
+                window.sendEvent(event)
+            }
         }
     }
 }

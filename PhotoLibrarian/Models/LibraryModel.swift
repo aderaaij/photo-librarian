@@ -171,7 +171,7 @@ final class LibraryModel {
             Log.library.error("Couldn't open the library's index: \(error.localizedDescription, privacy: .public)")
         }
         self.index = index
-        let encoder = Self.photoEncoder()
+        let encoder = Self.photoEncoder(photoModel)
         search = index.flatMap { index in encoder.map { PhotoSearch(index: index, encoder: $0) } }
         analysis = PhotoAnalysisModel(index: index, settings: settings, encoder: encoder)
         analysis.isBusy = { [weak self] in
@@ -192,13 +192,41 @@ final class LibraryModel {
         }
     }
 
-    /// The model that finds photos by a description. There isn't one in the app yet: this is the
-    /// one place it goes. A development build can stand in for it with `-debugColourEncoder YES`.
-    private static func photoEncoder() -> (any PhotoEncoder)? {
+    /// Where the model that finds photos by a description goes: `PhotoModelFolder.defaultURL`, or
+    /// `-photoModelPath <dir>` for one launch. A development build only has one when given it.
+    let photoModel: PhotoModelFolder? = {
+        let compiled: URL
+        #if DEBUG
+        guard let path = UserDefaults.standard.string(forKey: "photoModelPath") else { return nil }
+        compiled = URL.temporaryDirectory.appending(path: "PhotoLibrarian-models", directoryHint: .isDirectory)
+        return PhotoModelFolder(url: URL(filePath: path, directoryHint: .isDirectory), compiled: compiled)
+        #else
+        compiled = URL.cachesDirectory.appending(path: "\(Log.subsystem)/Models", directoryHint: .isDirectory)
+        return PhotoModelFolder(url: PhotoModelFolder.defaultURL, compiled: compiled)
+        #endif
+    }()
+
+    /// The model, when all of it is there. A development build can stand in for it with
+    /// `-debugColourEncoder YES`.
+    private static func photoEncoder(_ folder: PhotoModelFolder?) -> (any PhotoEncoder)? {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "debugColourEncoder") { return ColourEncoder() }
         #endif
-        return nil
+        guard let folder, folder.state == .ready else { return nil }
+        return SigLIP2Encoder(folder: folder)
+    }
+
+    /// Why photos can't be found by a description, in words for the user; nil when they can.
+    var photoModelProblem: String? {
+        guard search == nil else { return nil }
+        guard index != nil else { return "The library's index couldn't be opened." }
+        guard let photoModel else { return "This development build has no model: it needs -photoModelPath." }
+        let path = (photoModel.url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
+        return switch photoModel.state {
+        case .ready: "The model is there now. Quit and reopen Photo Librarian to use it."
+        case .missing: "Finding photos by a description needs a model that doesn't come with the app. It goes in \(path)."
+        case .incomplete(let files): "The model in \(path) isn't complete: missing, or not the right size, is \(files[0])\(files.count > 1 ? " and \(files.count - 1) more" : "")."
+        }
     }
 
     // MARK: What it's made of

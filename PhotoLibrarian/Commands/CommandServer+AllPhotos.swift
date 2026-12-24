@@ -166,7 +166,8 @@ extension CommandServer {
         }
         if let words = params.shows {
             guard let search = library.search else {
-                throw CommandError(.unavailable, "This version has no model to find photos by a description. --subject and words find what Vision saw in them.")
+                let problem = library.photoModelProblem ?? "There's no model to find photos by a description."
+                throw CommandError(.unavailable, "\(problem) --subject and words find what Vision saw in them.")
             }
             do {
                 filter.described = LibraryFilter.Described(words: words, scores: try await search.matches(words))

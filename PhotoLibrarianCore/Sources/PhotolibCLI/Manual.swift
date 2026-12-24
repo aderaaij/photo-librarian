@@ -294,7 +294,7 @@ enum Manual {
           **Analysis** (also what `library analyse` gives) is `{photos, analysed, ready, waiting,
           running, progress?, lastPass?: {analysed, failed, waiting, cancelled, gaveUp},
           search?: {model, analysed, ready, waiting, lastPass?}}`; `search` is how many can be found with
-          `--shows`, absent when this version has no model for it. In both,
+          `--shows`, absent when there's no model for it. In both,
           `waiting` photos have no thumbnail on this Mac yet.
         - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
           location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
