@@ -108,6 +108,15 @@ final class AppModel {
             return isImporting || isRunningPendingBackups || backup.isCopying
         }
         library.isBackingUp = { [weak self] in self?.isBackingUp ?? false }
+        // An import the app was stopped in the middle of would look as if it's still going.
+        if let store {
+            do {
+                let closed = try store.closeUnfinishedImports()
+                if closed > 0 { Log.store.notice("Closed \(closed) imports the app was stopped in the middle of") }
+            } catch {
+                Log.store.error("Couldn't close unfinished imports: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         refreshHistory()
         // What's linked to iCloud Photos, for Locations to show each original's exports.
         // Only the app's own records: Photos isn't asked for anything until its view opens.
@@ -438,7 +447,9 @@ final class AppModel {
             guard let self, self.isResumingBackups else { return }
             self.backupProgress = progress
         }
-        let report = await Importer(store: store).resumePendingBackups { progress in
+        // To the backup folder as it's set now, for a backup whose own root isn't there: a
+        // share can be mounted somewhere else since the import.
+        let report = await Importer(store: store).resumePendingBackups(into: settings.backup) { progress in
             Task { @MainActor in shown.send(progress) }
         }
         isResumingBackups = false

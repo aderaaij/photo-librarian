@@ -331,7 +331,8 @@ public struct SessionSummary: Sendable, Hashable, Identifiable {
 
 public struct PendingBackup: Sendable {
     public var file: ImportedFile
-    /// The backup root the import used. A backup waits until this is back.
+    /// The backup root the import used. A backup waits until this is back, or goes to the
+    /// backup folder as it's set now (`Importer.resumePendingBackups`).
     public var backupRoot: String?
 }
 
@@ -558,12 +559,32 @@ public final class LibraryStore: Sendable {
         }
     }
 
-    public func markBackedUp(_ fileID: Int64, at date: Date = .now) throws {
+    /// - Parameter path: where the copy was verified, when that isn't where it was planned:
+    ///   a backup that waited goes to the backup folder as it's set by then.
+    public func markBackedUp(_ fileID: Int64, path: String? = nil, at date: Date = .now) throws {
         try dbQueue.write { db in
             try db.execute(
-                sql: "UPDATE importedFile SET backupVerifiedAt = ? WHERE id = ?",
-                arguments: [date, fileID]
+                sql: "UPDATE importedFile SET backupVerifiedAt = ?, backupPath = COALESCE(?, backupPath) WHERE id = ?",
+                arguments: [date, path, fileID]
             )
+        }
+    }
+
+    /// Imports the app was stopped in the middle of: ended when the last of their files was
+    /// placed, with what was placed, so none looks like it's still going. Only at launch,
+    /// before anything imports. What they still owe the backup stays owed. Returns how many.
+    @discardableResult
+    public func closeUnfinishedImports() throws -> Int {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE importSession SET
+                    finishedAt = COALESCE(
+                        (SELECT MAX(primaryVerifiedAt) FROM importedFile WHERE sessionId = importSession.id), startedAt),
+                    fileCount = (SELECT COUNT(*) FROM importedFile WHERE sessionId = importSession.id),
+                    byteCount = (SELECT COALESCE(SUM(size), 0) FROM importedFile WHERE sessionId = importSession.id)
+                WHERE finishedAt IS NULL
+                """)
+            return db.changesCount
         }
     }
 
