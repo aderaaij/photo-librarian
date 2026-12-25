@@ -30,6 +30,14 @@ to the archive, and keep personal details there, never in this file or in code.
 - A destination root must already exist. Creating it would mean writing onto the boot
   disk when the drive it lives on is unplugged. `Destination.isAvailable` is the check;
   `ImporterTests.refusesWhenThePrimaryIsUnplugged` pins it.
+- And its drive must still be there for every file, not only when an import starts. A
+  copy makes the folders it needs, so into a share that dropped out halfway — mounted in
+  the home folder, where anything can make folders — it would make them again where the
+  share was, on the boot disk, read the copy back there and count it as backed up. So
+  `VerifiedCopier` asks before every copy, and before anything arrives (`Incoming`),
+  whether the destination's drive is still mounted (`checkDrive(of:)`,
+  `CopyError.destinationUnavailable`). A file in a folder left where a drive was isn't the
+  drive's copy either. What didn't get there stays owed. `DriveLossTests` pins it.
 - The only files the app ever deletes are its own leftovers, by exact name pattern, and only
   once nothing has written to them for an hour (`VerifiedCopier.removeStalePartials`): an
   import's backup and a mirror can be copying into one folder at the same time. And its

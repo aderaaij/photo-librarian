@@ -9,6 +9,8 @@ public enum CopyError: Error, LocalizedError, Sendable {
     case verificationFailed(URL)
     /// The source didn't match the hash it was expected to have.
     case sourceChanged(URL)
+    /// The drive it would be on has gone. Nothing was written where it was.
+    case destinationUnavailable(URL)
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +20,8 @@ public enum CopyError: Error, LocalizedError, Sendable {
             "The copy of \(url.lastPathComponent) didn't read back the same as the original, so it was discarded."
         case .sourceChanged(let url):
             "\(url.lastPathComponent) no longer matches what was imported, so it wasn't copied."
+        case .destinationUnavailable(let url):
+            "\(url.driveName) isn't connected, so \(url.lastPathComponent) wasn't copied."
         }
     }
 }
@@ -45,6 +49,10 @@ public struct CopyResult: Sendable {
 /// then renamed into place, so an interrupted import never leaves a truncated photo that
 /// looks complete. The one exception is `replace(_:at:)`, which only a `.replaceWithNewer`
 /// mirror uses.
+///
+/// And a copy only ever lands on the drive it's meant for. A copy makes the folders it
+/// needs, so one into a drive that has gone would make them again where the drive was —
+/// on the Mac's own disk — and verify there. Every copy asks first (`checkDrive(of:)`).
 public struct VerifiedCopier: Sendable {
     public var chunkSize = 8 << 20
 
@@ -62,6 +70,7 @@ public struct VerifiedCopier: Sendable {
         progress: @Sendable (Int64) -> Void = { _ in }
     ) async throws -> CopyResult {
         let fm = FileManager.default
+        for destination in destinations { try Self.checkDrive(of: destination) }
         let attributes = try fm.attributesOfItem(atPath: source.path(percentEncoded: false))
         let dates = [
             FileAttributeKey.modificationDate: attributes[.modificationDate],
@@ -152,6 +161,7 @@ public struct VerifiedCopier: Sendable {
         progress: @Sendable (Int64) -> Void = { _ in }
     ) async throws -> CopyResult {
         let fm = FileManager.default
+        try Self.checkDrive(of: destination)
         let sourcePath = source.path(percentEncoded: false)
         let before = try fm.attributesOfItem(atPath: sourcePath)
         let dates = [
@@ -221,6 +231,7 @@ public struct VerifiedCopier: Sendable {
 
         public init(name: String, staging: URL, chunkSize: Int = 8 << 20) throws {
             let fm = FileManager.default
+            try VerifiedCopier.checkDrive(of: staging)
             let temporary = staging.appending(path: VerifiedCopier.temporaryName(for: name, tag: VerifiedCopier.newTag()))
             guard fm.createFile(atPath: temporary.path(percentEncoded: false), contents: nil) else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temporary.path(percentEncoded: false)])
@@ -271,6 +282,7 @@ public struct VerifiedCopier: Sendable {
         public func place(at final: URL, dates: [FileAttributeKey: Any] = [:]) throws -> CopyOutcome {
             let digest = try finish().digest
             let fm = FileManager.default
+            try VerifiedCopier.checkDrive(of: final)
             try fm.createDirectory(at: final.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !dates.isEmpty {
                 try? fm.setAttributes(dates, ofItemAtPath: temporary.path(percentEncoded: false))
@@ -298,6 +310,25 @@ public struct VerifiedCopier: Sendable {
             }
             if !isPlaced { try? FileManager.default.removeItem(at: temporary) }
         }
+    }
+
+    /// Refuses a destination whose drive has gone: its mount point isn't there, or is a
+    /// folder left on the Mac's own disk (`isAvailableFolder`).
+    ///
+    /// An import and a mirror look at their roots before they start, and can then run for
+    /// hours. Without this, a share that drops out halfway — one an automounter keeps in the
+    /// home folder, where anything can make folders — would have its folders made again
+    /// where it was, and every copy after that written to the Mac's own disk, read back, and
+    /// counted as the backup. A file found in such a folder isn't the drive's copy either,
+    /// so this is asked before anything is looked for, not just before writing.
+    ///
+    /// A few stats of the mount point, none of the destination's own folders: cheap enough
+    /// for every file. A path that names no drive is the Mac's own disk, and always there.
+    static func checkDrive(of destination: URL) throws {
+        guard let mountPoint = destination.driveMountPoint,
+              !URL(filePath: mountPoint, directoryHint: .isDirectory).isAvailableFolder
+        else { return }
+        throw CopyError.destinationUnavailable(destination)
     }
 
     /// SHA-256 of a file as it is on disk: `ContentHash.sha256(of:)`, the same hash the
