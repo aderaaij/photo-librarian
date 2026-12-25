@@ -266,6 +266,63 @@ struct LibraryTests {
         #expect(days.map { $0.items.map(\.name) } == [["C"], ["A", "B"]])
     }
 
+    /// What's in one location has one home, and what a location has twice is a duplicate:
+    /// by what's in the files, whatever they're called.
+    @Test func copiesSayWhatHasOneHomeAndDuplicatesWhatIsThereTwice() async throws {
+        let archive = try Archive()
+        let (ssd, nas) = (archive.ssd.folderKey, archive.nas.folderKey)
+        // Backed up.
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/03/DSCF0001.JPG"), taken: "2024:05:03 10:00:00", shade: 0.1)
+        try archive.copy("2024/05/03/DSCF0001.JPG", from: archive.ssd, to: archive.nas)
+        // Not backed up yet.
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/04/DSCF0002.JPG"), taken: "2024:05:04 10:00:00", shade: 0.2)
+        // Retired off the working drive.
+        try Fixture.jpeg(at: archive.nas.appending(path: "2015/01/01/IMG_0001.JPG"), taken: "2015:01:01 12:00:00", shade: 0.3)
+        // Renamed on the working drive after a sync that never deletes took it: twice on the backup.
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2024/05/05/harbour.JPG"), taken: "2024:05:05 10:00:00", shade: 0.4)
+        try archive.copy("2024/05/05/harbour.JPG", from: archive.ssd, to: archive.nas)
+        try archive.copy("2024/05/05/harbour.JPG", from: archive.ssd, to: archive.nas, as: "DSCF0003.JPG")
+        await archive.scan()
+        let catalog = try archive.catalog()
+
+        let all = catalog.apply(LibraryFilter())
+        #expect(counts(all, .copies) == [ssd: 1, nas: 1, "2": 2])
+        #expect(titles(all, .copies) == ["Only in SSD", "Only in NAS", "In 2 Locations"])
+        #expect(counts(all, .duplicates) == [nas: 1])
+        #expect(titles(all, .duplicates) == ["NAS"])
+        #expect(catalog.duplicatedItems == 1)
+
+        #expect(catalog.apply(LibraryFilter(selected: [.copies: [ssd]])).items.map(\.name) == ["DSCF0002"])
+        #expect(catalog.apply(LibraryFilter(selected: [.copies: [nas]])).items.map(\.name) == ["IMG_0001"])
+        #expect(catalog.apply(LibraryFilter(selected: [.copies: ["2"]])).items.map(\.name) == ["harbour", "DSCF0001"])
+        let twice = catalog.apply(LibraryFilter(selected: [.duplicates: [nas]])).items
+        #expect(twice.map(\.name) == ["harbour"])
+        #expect(twice.first?.parts[0].copies.map(\.name) == ["harbour.JPG", "DSCF0003.JPG", "harbour.JPG"])
+        // In the location too, and only there: the facets narrow each other.
+        #expect(catalog.apply(LibraryFilter(selected: [.location: [ssd], .copies: [nas]])).items.isEmpty)
+    }
+
+    /// A shot is as safe as its least copied file: a RAW whose JPEG reached the backup without it
+    /// is only on the working drive, though the shot's on both.
+    @Test func aPairWithOneFileBackedUpIsOnlyWhereTheOtherIs() async throws {
+        let archive = try Archive()
+        try Fixture.bytes(4096, at: archive.ssd.appending(path: "2026/09/25/DSCF0001.RAF"))
+        try Fixture.jpeg(at: archive.ssd.appending(path: "2026/09/25/DSCF0001.JPG"))
+        try archive.copy("2026/09/25/DSCF0001.JPG", from: archive.ssd, to: archive.nas)
+        await archive.scan()
+
+        let pair = try #require(try archive.catalog().items.first)
+        #expect(pair.roots == [archive.ssd.folderKey, archive.nas.folderKey])
+        #expect(pair.onlyIn == [archive.ssd.folderKey])
+        #expect(pair.locationCount == 1)
+        #expect(pair.duplicatedIn.isEmpty)
+        // Unstacked, each file says where it is.
+        let files = try archive.catalog(stacked: false).items
+        #expect(files.first { $0.types == ["RAF"] }?.onlyIn == [archive.ssd.folderKey])
+        #expect(files.first { $0.types == ["JPEG"] }?.onlyIn == [])
+        #expect(files.first { $0.types == ["JPEG"] }?.locationCount == 2)
+    }
+
     /// A scan says when it was scanned, and that a scanner took it. Its roll says what it is.
     @Test func aFilmFrameIsDatedAndDescribedByItsRoll() async throws {
         let archive = try Archive()
@@ -326,5 +383,9 @@ struct LibraryTests {
 
     private func counts(_ result: LibraryCatalog.Result, _ facet: LibraryFacet) -> [String: Int] {
         Dictionary(uniqueKeysWithValues: (result.facets[facet] ?? []).map { ($0.value, $0.count) })
+    }
+
+    private func titles(_ result: LibraryCatalog.Result, _ facet: LibraryFacet) -> [String] {
+        (result.facets[facet] ?? []).map(\.title)
     }
 }

@@ -40,6 +40,15 @@ public struct LibraryItem: Sendable, Hashable, Identifiable {
     public let parts: [Part]
     /// The roots any copy is in, in the library's order.
     public let roots: [String]
+    /// The roots that alone hold one of its files: every copy of that file is there, so what's
+    /// lost with that drive is lost. A RAW that's on two drives beside a JPEG that's on one is
+    /// only on that one, as far as the JPEG goes.
+    public let onlyIn: [String]
+    /// How many roots hold all of it: the fewest any of its files is in.
+    public let locationCount: Int
+    /// The roots that hold one of its files more than once: a folder renamed on one drive and
+    /// synced to another that never deletes, an import made twice.
+    public let duplicatedIn: [String]
     public let camera: String?
     public let lens: String?
     /// `RAF`, `JPEG`, `MOV`: one for each part.
@@ -124,6 +133,12 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
     case lens
     case type
     case location
+    /// Where its copies are: the one location that alone holds it, by its path, or how many
+    /// hold all of it, `2`. Copies are known by their fingerprint, so this says "probably": it
+    /// finds what to look at, and never that a file's safe to remove.
+    case copies
+    /// The locations that hold a file of it more than once, by path.
+    case duplicates
     /// A frame's film stock, from its roll's details.
     case film
     /// What Vision saw in it (`PhotoAnalysis`).
@@ -142,6 +157,8 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
         case .lens: "Lens"
         case .type: "File Type"
         case .location: "Location"
+        case .copies: "Copies"
+        case .duplicates: "Duplicates"
         case .film: "Film"
         case .subject: "Subject"
         case .keyword: "Keyword"
@@ -159,7 +176,7 @@ public enum LibraryFacet: String, CaseIterable, Codable, Sendable, CodingKeyRepr
     /// Known only from a Lightroom catalog.
     public var isLightroom: Bool {
         switch self {
-        case .year, .camera, .lens, .type, .location, .film, .subject: false
+        case .year, .camera, .lens, .type, .location, .copies, .duplicates, .film, .subject: false
         case .keyword, .collection, .flag, .rating, .label: true
         }
     }
@@ -266,6 +283,8 @@ public struct LibraryCatalog: Sendable {
     public let filmItems: Int
     /// How many items Vision has looked at: the Subject facet means something.
     public let analysedItems: Int
+    /// How many items some location holds more than once: the Duplicates facet means something.
+    public let duplicatedItems: Int
 
     /// `stacked` makes a RAW and its JPEG one item, as Locations does unless pairs are
     /// unstacked; they pair when they share a folder and a base name in any copy.
@@ -361,6 +380,7 @@ public struct LibraryCatalog: Sendable {
         lightroomItems = hasLightroom ? items.count { $0.lightroom != nil } : 0
         filmItems = rolls.isEmpty ? 0 : items.count { $0.roll != nil }
         analysedItems = analyses.isEmpty ? 0 : items.count { $0.analysis != nil }
+        duplicatedItems = items.count { !$0.duplicatedIn.isEmpty }
     }
 
     private static func item(
@@ -370,6 +390,19 @@ public struct LibraryCatalog: Sendable {
         // Dated and described by the picture a camera showed, as an import is.
         let preview = parts.first { $0.kind == .image } ?? first
         let held = Set(parts.flatMap { $0.copies.compactMap { root($0.folder) } })
+        // Where each file's copies are, a file at a time: a shot is as safe as its least copied file.
+        var only = Set<String>()
+        var twice = Set<String>()
+        var fewest = Int.max
+        for part in parts {
+            var copies: [String: Int] = [:]
+            for copy in part.copies {
+                if let root = root(copy.folder) { copies[root, default: 0] += 1 }
+            }
+            fewest = min(fewest, copies.count)
+            if copies.count == 1, let root = copies.keys.first { only.insert(root) }
+            twice.formUnion(copies.filter { $0.value > 1 }.keys)
+        }
         let names = Set(parts.flatMap { $0.copies.map(\.name) })
         let folders = Set(parts.flatMap { $0.copies.map { file in
             root(file.folder).map { String(file.folder.dropFirst($0.count)) } ?? file.folder
@@ -398,6 +431,9 @@ public struct LibraryCatalog: Sendable {
                 ?? CaptureTime(fileDate: Date(timeIntervalSince1970: preview.copies[0].modified)),
             parts: parts,
             roots: roots.filter(held.contains),
+            onlyIn: roots.filter(only.contains),
+            locationCount: fewest,
+            duplicatedIn: roots.filter(twice.contains),
             camera: camera,
             lens: lens,
             types: parts.map { typeLabel($0.copies[0].name) },
@@ -505,6 +541,8 @@ public struct LibraryCatalog: Sendable {
         case .lens: return [item.lens ?? ""]
         case .type: return Array(Set(item.types))
         case .location: return item.roots
+        case .copies: return item.onlyIn.isEmpty ? [String(item.locationCount)] : item.onlyIn
+        case .duplicates: return item.duplicatedIn
         case .film: return item.roll.map { [$0.stock ?? ""] } ?? []
         case .subject:
             guard let analysis = item.analysis else { return [] }
@@ -526,7 +564,8 @@ public struct LibraryCatalog: Sendable {
         switch facet {
         case .camera where value.isEmpty: "Unknown Camera"
         case .lens where value.isEmpty: "Unknown Lens"
-        case .location: roots.first { $0.path == value }?.name ?? value
+        case .location, .duplicates: name(ofRoot: value)
+        case .copies: Int(value).map { "In \($0) Locations" } ?? "Only in \(name(ofRoot: value))"
         case .film where value.isEmpty: "Unknown Film"
         case .subject where value.isEmpty: "Nothing Recognised"
         case .subject where value == LibraryFacet.utility: "Screenshots & Receipts"
@@ -539,13 +578,26 @@ public struct LibraryCatalog: Sendable {
         }
     }
 
+    private func name(ofRoot path: String) -> String {
+        roots.first { $0.path == path }?.name ?? path
+    }
+
     private func sorted(_ values: [LibraryFacetValue], _ facet: LibraryFacet) -> [LibraryFacetValue] {
         switch facet {
         case .year:
             return values.sorted { $0.value > $1.value }
-        case .location:
+        case .location, .duplicates:
             let order = roots.map(\.path)
             return values.sorted { (order.firstIndex(of: $0.value) ?? .max) < (order.firstIndex(of: $1.value) ?? .max) }
+        case .copies:
+            // What has one home first, a location at a time; then what's in two, in three.
+            let order = roots.map(\.path)
+            return values.sorted { a, b in
+                let (x, y) = (Int(a.value), Int(b.value))
+                if let x, let y { return x < y }
+                if (x == nil) != (y == nil) { return x == nil }
+                return (order.firstIndex(of: a.value) ?? .max) < (order.firstIndex(of: b.value) ?? .max)
+            }
         case .rating:
             return values.sorted { (Int($0.value) ?? 0) > (Int($1.value) ?? 0) }
         case .flag:

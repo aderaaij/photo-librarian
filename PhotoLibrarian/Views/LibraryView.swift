@@ -453,6 +453,9 @@ struct LibraryFilterBar: View {
             if facet.isLightroom { return model.catalog?.hasLightroom == true }
             if facet == .film { return (model.catalog?.filmItems ?? 0) > 0 }
             if facet == .subject { return (model.catalog?.analysedItems ?? 0) > 0 }
+            // With one location everything's only there; with nothing held twice there's nothing to list.
+            if facet == .copies { return model.roots.count > 1 }
+            if facet == .duplicates { return (model.catalog?.duplicatedItems ?? 0) > 0 }
             return true
         }
         let columns = columns(available)
@@ -463,7 +466,7 @@ struct LibraryFilterBar: View {
                     FacetColumn(
                         facet: facet,
                         values: facets[facet] ?? [],
-                        offline: facet == .location ? Set(model.roots.map(\.path)).subtracting(model.online) : [],
+                        offline: [.location, .copies, .duplicates].contains(facet) ? Set(model.roots.map(\.path)).subtracting(model.online) : [],
                         selection: Binding(
                             get: { model.filter.selected[facet] ?? [] },
                             set: { model.setSelection($0, for: facet) }

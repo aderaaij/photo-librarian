@@ -317,6 +317,12 @@ final class LibraryModel {
                 if catalog.analysedItems == 0, filter.selected[.subject] != nil {
                     filter.selected[.subject] = nil
                 }
+                if catalog.roots.count < 2, filter.selected[.copies] != nil {
+                    filter.selected[.copies] = nil
+                }
+                if catalog.duplicatedItems == 0, filter.selected[.duplicates] != nil {
+                    filter.selected[.duplicates] = nil
+                }
                 refreshVisible()
                 await followMoves(moves)
             } catch {
@@ -488,9 +494,18 @@ final class LibraryModel {
         let others = item.roots.filter { $0 != shown }
         var lines: [String] = []
         if let shown {
-            lines.append(others.isEmpty ? "Showing its only copy: \(name(shown))" : "Showing: \(name(shown))")
+            // A location that has it twice doesn't have its only copy.
+            let alone = others.isEmpty && !item.duplicatedIn.contains(shown)
+            lines.append(alone ? "Showing its only copy: \(name(shown))" : "Showing: \(name(shown))")
         }
         if !others.isEmpty { lines.append("Also in: \(others.map(name).joined(separator: ", "))") }
+        // A RAW on both drives beside a JPEG on one: in both, and not all of it.
+        if !others.isEmpty, !item.onlyIn.isEmpty {
+            lines.append("One of its files is only in: \(item.onlyIn.map(name).joined(separator: ", "))")
+        }
+        if !item.duplicatedIn.isEmpty {
+            lines.append("More than once in: \(item.duplicatedIn.map(name).joined(separator: ", "))")
+        }
         return (shown.map { URL(filePath: $0).driveName }, lines.joined(separator: "\n"))
     }
 

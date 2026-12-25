@@ -186,6 +186,7 @@ photolib library find --keyword japan --flag picked    # with a Lightroom catalo
 photolib library find --subject dog --year 2024        # what's in the photo
 photolib library find padaria                          # words, and the text in photos
 photolib library find --shows "red bike in the snow"   # by description, best match first
+photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0   # what has no other copy
 photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
 photolib library scan                                  # look for what's new now
 ```
@@ -1089,6 +1090,7 @@ thumbnails, never the photos, so a photo waits until it's been shown in the app 
     photolib library find --keyword japan --flag picked
     photolib library find --type DNG --limit 0 --json
     photolib library find --subject dog --subject cat --year 2024
+    photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0
     photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
     photolib library find --facets --limit 0
 
@@ -1137,8 +1139,12 @@ or the text in it (and Lightroom's keywords, collections and caption). --shows f
 the picture looks like, in your own words, and is the one option that changes the order: the best
 match first, whatever its date. Other options narrow what it finds. It needs a model that this
 version may not have. --facets counts each option's values over what the others let through: what
-to narrow by next. An empty value (--camera "") is a photo whose headers name none. The Lightroom
-options need a catalog set, and leave out photos Lightroom doesn't have.
+to narrow by next. An empty value (--camera "") is a photo whose headers name none. --only-in finds
+what has one home: for the import folder, what isn't in its backup, and for the backup, what's no
+longer on the working drive. --duplicated-in finds what a location holds twice, under any name.
+Both go by what's in the files, as the library does, which says a copy is probably the same: look
+before removing anything. The Lightroom options need a catalog set, and leave out photos Lightroom
+doesn't have.
 
 USAGE: photolib library find [<options>] [<words> ...]
 
@@ -1152,6 +1158,9 @@ OPTIONS:
   --lens <lens>           As its headers name it: XF33mmF1.4 R LM WR.
   --type <type>           RAF, JPEG, HEIF, TIFF, DNG, MOV …
   --location <location>   A location's path: a copy in it.
+  --only-in <location>    A location's path: a file of it is there and in no other location.
+  --duplicated-in <location>
+                          A location's path: a file of it is there more than once.
   --film <film>           A film stock, for frames of rolls with details kept: "Kodak Gold 200",
                           G200.
   --subject <subject>     What's in it: dog, "blue sky"; utility for screenshots and receipts.
@@ -2011,7 +2020,7 @@ comment on each field.
   the app can make in the background, and how many wait for a drive (`offline`), can't be
   read, or are too large to make before they're shown.
 - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
-  location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+  location|copies|duplicates|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
   takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
   exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
   paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
@@ -2020,6 +2029,9 @@ comment on each field.
   has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
   the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
   and `label`.
+  A value of `copies` is the path of the one location that holds a file of the photo
+  (`--only-in`), or how many locations hold all of it; one of `duplicates` is the path of a
+  location that holds a file of it more than once (`--duplicated-in`).
   With `--shows`, items are best match first and each has `match`, how well it fits: compare it
   only within one result.
 - `library similar` → `{item, similar: [{distance, item}]}`, nearest first; 0 is the same

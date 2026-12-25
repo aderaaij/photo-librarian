@@ -30,6 +30,7 @@ struct Library: ParsableCommand {
                 photolib library find --keyword japan --flag picked
                 photolib library find --type DNG --limit 0 --json
                 photolib library find --subject dog --subject cat --year 2024
+                photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0
                 photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
                 photolib library find --facets --limit 0
             """,
@@ -62,6 +63,10 @@ struct Library: ParsableCommand {
                 options narrow what it finds. It needs a model that this version may not have. \
                 --facets counts each option's values over what the others let through: what to \
                 narrow by next. An empty value (--camera "") is a photo whose headers name none. \
+                --only-in finds what has one home: for the import folder, what isn't in its backup, \
+                and for the backup, what's no longer on the working drive. --duplicated-in finds \
+                what a location holds twice, under any name. Both go by what's in the files, as the \
+                library does, which says a copy is probably the same: look before removing anything. \
                 The Lightroom options need a catalog set, and leave out photos Lightroom doesn't have.
                 """
         )
@@ -83,6 +88,12 @@ struct Library: ParsableCommand {
 
         @Option(name: .customLong("location"), help: "A location's path: a copy in it.")
         var locations: [String] = []
+
+        @Option(name: .customLong("only-in"), help: ArgumentHelp("A location's path: a file of it is there and in no other location.", valueName: "location"))
+        var onlyIn: [String] = []
+
+        @Option(name: .customLong("duplicated-in"), help: ArgumentHelp("A location's path: a file of it is there more than once.", valueName: "location"))
+        var duplicatedIn: [String] = []
 
         @Option(name: .customLong("film"), help: "A film stock, for frames of rolls with details kept: \"Kodak Gold 200\", G200.")
         var films: [String] = []
@@ -122,7 +133,8 @@ struct Library: ParsableCommand {
                 locations: locations.map(Parse.path), keywords: keywords, collections: collections,
                 flags: flags, ratings: ratings, labels: labels, text: words.joined(separator: " "),
                 limit: limit, facets: facets, films: films,
-                subjects: subjects, shows: shows
+                subjects: subjects, shows: shows,
+                onlyIn: onlyIn.map(Parse.path), duplicatedIn: duplicatedIn.map(Parse.path)
             )
             try options.run("library.find", params, as: LibraryFindResult.self, text: Text.libraryFind)
         }

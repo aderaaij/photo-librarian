@@ -1167,6 +1167,10 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
     public var types: [String]?
     /// Locations' paths: a photo with a copy in any of them.
     public var locations: [String]?
+    /// Locations' paths: a photo with a file that's in one of them and in no other location.
+    public var onlyIn: [String]?
+    /// Locations' paths: a photo with a file that's in one of them more than once.
+    public var duplicatedIn: [String]?
     /// Film stocks, `Kodak Gold 200`: frames of rolls the library has details for.
     public var films: [String]?
     /// What's in the photo, as the Subject column names it: `dog`, `blue sky`; `utility` for
@@ -1195,8 +1199,11 @@ public struct LibraryFindParams: Codable, Sendable, Hashable {
         years: [String]? = nil, cameras: [String]? = nil, lenses: [String]? = nil, types: [String]? = nil,
         locations: [String]? = nil, keywords: [String]? = nil, collections: [String]? = nil, flags: [String]? = nil,
         ratings: [Int]? = nil, labels: [String]? = nil, text: String? = nil, limit: Int? = nil, facets: Bool? = nil,
-        films: [String]? = nil, subjects: [String]? = nil, shows: String? = nil
+        films: [String]? = nil, subjects: [String]? = nil, shows: String? = nil,
+        onlyIn: [String]? = nil, duplicatedIn: [String]? = nil
     ) {
+        self.onlyIn = onlyIn
+        self.duplicatedIn = duplicatedIn
         self.shows = shows
         self.subjects = subjects
         self.years = years
@@ -1488,10 +1495,11 @@ public struct LibraryFindResult: Codable, Sendable, Hashable {
     public var matching: Int
     /// Newest first — or, asked for by a description, the best match first — up to the limit.
     public var items: [LibraryItemInfo]
-    /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`, and from Lightroom
-    /// `keyword`, `collection`, `flag`, `rating`, `label`; `subject` once photos have been looked
-    /// at), counted over what the other facets
-    /// and the words let through. Only when asked for.
+    /// Each facet's values (`year`, `camera`, `lens`, `type`, `location`, `copies`, `duplicates`,
+    /// and from Lightroom `keyword`, `collection`, `flag`, `rating`, `label`; `subject` once photos
+    /// have been looked at), counted over what the other facets and the words let through. A
+    /// value of `copies` is the path of the one location that holds a file of the photo, or
+    /// how many locations hold all of it. Only when asked for.
     public var facets: [String: [LibraryFacetValueInfo]]?
     /// When the drives were last gone through; nil when they haven't been since the app started.
     public var scannedAt: Date?
