@@ -477,6 +477,17 @@ the same timeline.
   facets narrow each other; a facet's counts are over what the *other* facets and the words
   let through, so choosing a camera doesn't hide the other cameras. Words must all be in an
   item's names, its folders below the location, its camera or its lens.
+- **Where the copies are is a facet too** (`LibraryFacet.copies`, `.duplicates`). Copies:
+  what's only in one location — in the import folder, what isn't in its backup; in the backup,
+  the years retired off the working drive — and how many locations hold the rest. Duplicates:
+  what a location holds more than once, as a folder renamed on the working drive does under a
+  sync that never deletes. By what's in the files, so a copy under another name or in another
+  folder counts, which a mirror's compare, by path, can't know. And by file, not by shot
+  (`LibraryItem.onlyIn`): a RAW on both drives beside a JPEG on one is only on that one.
+  It's the fingerprint's "probably": it finds what to look at, and never says a file's safe
+  to remove. Copies is offered with two locations or more, Duplicates once there are any.
+  `photolib library find --only-in <location>` and `--duplicated-in` refuse a path that isn't
+  a location: finding nothing there would read as everything being backed up.
 - Scans run on their own two minutes after launch and every six hours, when a location's
   drive comes back, after an import and after a mirror copies, and when asked (⌘R; "Read
   Every Folder Again" ignores folder dates). One at a time, and not while something imports

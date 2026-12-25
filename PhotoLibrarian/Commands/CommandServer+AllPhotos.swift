@@ -174,6 +174,8 @@ extension CommandServer {
         choose(params.lenses, .lens)
         choose(params.types?.map { $0.uppercased() }, .type)
         choose(try params.locations?.map { try Self.absolute($0).folderKey }, .location)
+        choose(try params.onlyIn?.map(location), .copies)
+        choose(try params.duplicatedIn?.map(location), .duplicates)
         choose(params.films?.map { FilmStock.known(named: $0)?.title ?? $0 }, .film)
         if let subjects = params.subjects, !subjects.isEmpty {
             guard catalog.analysedItems > 0 else {
@@ -234,6 +236,19 @@ extension CommandServer {
                 : nil,
             scannedAt: scannedAt
         )
+    }
+
+    /// A location, by its path. Anything else is refused rather than found nowhere: nothing
+    /// that's only in a folder that isn't a location would read as everything being backed up.
+    private func location(_ path: String) throws -> String {
+        let key = try Self.absolute(path).folderKey
+        // Typed the way it comes to mind, like every other value.
+        guard let root = library.roots.first(where: { $0.path == key })
+            ?? library.roots.first(where: { $0.path.lowercased() == key.lowercased() })
+        else {
+            throw CommandError(.notFound, "\(key) isn't a location. `photolib locations` lists them.")
+        }
+        return root.path
     }
 
     static func flagValue(_ flag: String) throws -> String {

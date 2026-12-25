@@ -215,6 +215,7 @@ enum Manual {
         photolib library find --subject dog --year 2024        # what's in the photo
         photolib library find padaria                          # words, and the text in photos
         photolib library find --shows "red bike in the snow"   # by description, best match first
+        photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0   # what has no other copy
         photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
         photolib library scan                                  # look for what's new now
         ```
@@ -301,7 +302,7 @@ enum Manual {
           the app can make in the background, and how many wait for a drive (`offline`), can't be
           read, or are too large to make before they're shown.
         - `library find` → `{total, matching, items: [Item], facets?: {year|camera|lens|type|
-          location|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
+          location|copies|duplicates|film|subject: [{value, title, count}]}, scannedAt}`. An **Item** is `{id, name, taken,
           takenFrom: exif|movie|fileDate|assigned, camera, lens, focalLength, fNumber,
           exposureTime, iso, width, height, latitude, longitude, locations, files: [{type,
           paths}], lightroom?: {path, flag: picked|rejected|null, rating, label, keywords,
@@ -310,6 +311,9 @@ enum Manual {
           has details for its folder: then `taken` is the roll's day (`assigned`) and `camera`
           the roll's. Facets with a catalog also have `keyword`, `collection`, `flag`, `rating`
           and `label`.
+          A value of `copies` is the path of the one location that holds a file of the photo
+          (`--only-in`), or how many locations hold all of it; one of `duplicates` is the path of a
+          location that holds a file of it more than once (`--duplicated-in`).
           With `--shows`, items are best match first and each has `match`, how well it fits: compare it
           only within one result.
         - `library similar` → `{item, similar: [{distance, item}]}`, nearest first; 0 is the same
