@@ -67,6 +67,159 @@ struct ImporterTests {
         #expect(FileManager.default.fileExists(atPath: backup.root.appending(path: "2026/09/24/DSCF0002.JPG").path(percentEncoded: false)))
     }
 
+    static let cardPaths = ["2026/09/25/DSCF0001.RAF", "2026/09/25/DSCF0001.JPG", "2026/09/24/DSCF0002.JPG"]
+
+    /// An import made while its backup drive, at `planned`, wasn't connected: three backups owed.
+    func importOwingBackups(
+        in scratch: Scratch, to planned: Destination
+    ) async throws -> (importer: Importer, store: LibraryStore, primary: Destination, session: String) {
+        let card = try makeCard(in: scratch)
+        let primary = Destination(root: try scratch.folder("ssd"))
+        let store = try LibraryStore()
+        let importer = Importer(store: store)
+        let plan = await ImportPlanner.plan(try await CardScanner.scan(card), primary: primary, backup: planned)
+        let report = await importer.run(plan, primary: primary, backup: planned, sourceName: "FUJI") { _ in }
+        #expect(report.backupPending == 3)
+        return (importer, store, primary, try #require(report.sessionID))
+    }
+
+    /// A share an automounter moved out of `/Volumes`: the root the import recorded never
+    /// comes back, and the backups it's owed would wait for good.
+    @Test func aBackupOwedToARootThatsGoneGoesToTheBackupFolder() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, _, session) = try await importOwingBackups(in: scratch, to: planned)
+
+        let mounted = Destination(root: try scratch.folder("mounts/nas/photos"))
+        let resumed = await importer.resumePendingBackups(into: mounted) { _ in }
+
+        #expect(resumed.backedUp == 3)
+        #expect(resumed.backupPending == 0)
+        #expect(resumed.failures.isEmpty)
+        #expect(try store.pendingBackupCount() == 0)
+        for path in Self.cardPaths {
+            #expect(FileManager.default.fileExists(atPath: mounted.root.appending(path: path).path(percentEncoded: false)))
+        }
+        // Nothing appears where the drive used to be mounted.
+        #expect(!FileManager.default.fileExists(atPath: scratch.path("volumes").path(percentEncoded: false)))
+        // The history says where each copy is.
+        let files = try store.files(inSession: session, limit: 10).files
+        #expect(files.count == 3)
+        for file in files {
+            #expect(file.backupVerifiedAt != nil)
+            let path = try #require(file.backupPath)
+            #expect(path.hasPrefix(mounted.root.path(percentEncoded: false)))
+            #expect(FileManager.default.fileExists(atPath: path))
+        }
+    }
+
+    @Test func aCopyAlreadyAtTheBackupFolderIsVerifiedNotCopiedAgain() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, primary, _) = try await importOwingBackups(in: scratch, to: planned)
+        // A mirror got there first.
+        let mounted = Destination(root: try scratch.folder("mounts/nas/photos"))
+        for path in Self.cardPaths {
+            let copy = mounted.root.appending(path: path)
+            try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: primary.root.appending(path: path), to: copy)
+        }
+
+        let resumed = await importer.resumePendingBackups(into: mounted) { _ in }
+
+        #expect(resumed.alreadyBackedUp == 3)
+        #expect(resumed.backedUp == 0)
+        #expect(resumed.failures.isEmpty)
+        #expect(try store.pendingBackupCount() == 0)
+    }
+
+    @Test func aDifferentFileUnderTheNameAtTheBackupFolderIsLeftAlone() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, _, _) = try await importOwingBackups(in: scratch, to: planned)
+        let mounted = Destination(root: try scratch.folder("mounts/nas/photos"))
+        let other = try Fixture.bytes(512, at: mounted.root.appending(path: "2026/09/24/DSCF0002.JPG"))
+        let before = try Data(contentsOf: other)
+
+        let resumed = await importer.resumePendingBackups(into: mounted) { _ in }
+
+        #expect(resumed.backedUp == 2)
+        #expect(resumed.failures.count == 1)
+        #expect(try Data(contentsOf: other) == before)
+        // Still owed, and still recorded as it was planned.
+        let owed = try store.pendingBackups()
+        #expect(owed.count == 1)
+        #expect(owed.first?.file.backupPath == planned.root.appending(path: "2026/09/24/DSCF0002.JPG").path(percentEncoded: false))
+    }
+
+    @Test func aBackupGoesWhereItWasPlannedWhileThatRootIsThere() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, _, _) = try await importOwingBackups(in: scratch, to: planned)
+        _ = try scratch.folder("volumes/nas/photos")   // plugged back in
+        // The backup folder was changed since: what was planned for the old one still goes there.
+        let changed = Destination(root: try scratch.folder("other"))
+
+        let resumed = await importer.resumePendingBackups(into: changed) { _ in }
+
+        #expect(resumed.backedUp == 3)
+        #expect(try store.pendingBackupCount() == 0)
+        for path in Self.cardPaths {
+            #expect(FileManager.default.fileExists(atPath: planned.root.appending(path: path).path(percentEncoded: false)))
+        }
+        #expect(try Fixture.names(in: changed.root).isEmpty)
+    }
+
+    @Test func aBackupWaitsWhileTheBackupFolderIsntThereEither() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, _, _) = try await importOwingBackups(in: scratch, to: planned)
+
+        for folder in [planned, Destination(root: scratch.path("mounts/nas/photos")), nil] {
+            let resumed = await importer.resumePendingBackups(into: folder) { _ in }
+            #expect(resumed.backupPending == 3)
+            #expect(resumed.backedUp == 0)
+        }
+        #expect(try store.pendingBackupCount() == 3)
+        #expect(try Fixture.names(in: scratch.url) == ["card", "ssd"])
+    }
+
+    @Test func anImportStoppedHalfwayIsClosedWithWhatItPlaced() throws {
+        let store = try LibraryStore()
+        let started = Date(timeIntervalSince1970: 1_800_000_000)
+        func session(_ id: String, finished: Date?) -> ImportSession {
+            ImportSession(
+                id: id, startedAt: started, finishedAt: finished, sourceName: "FUJI", profile: .camera,
+                primaryRoot: "/ssd/", backupRoot: "/nas/", fileCount: 0, byteCount: 0, origin: .card
+            )
+        }
+        try store.save(session("stopped", finished: nil))
+        try store.save(session("empty", finished: nil))
+        try store.save(session("done", finished: started.addingTimeInterval(60)))
+        for (index, size) in [Int64(100), 250].enumerated() {
+            try store.insert(ImportedFile(
+                id: nil, sessionId: "stopped", fileName: "DSCF000\(index).JPG", size: size, sha256: "hash\(index)",
+                captureTime: nil, cameraModel: nil,
+                primaryPath: "/ssd/2026/09/25/DSCF000\(index).JPG",
+                primaryVerifiedAt: started.addingTimeInterval(Double(10 * (index + 1))),
+                backupPath: "/nas/2026/09/25/DSCF000\(index).JPG", backupVerifiedAt: nil
+            ))
+        }
+
+        #expect(try store.closeUnfinishedImports() == 2)
+
+        let sessions = Dictionary(uniqueKeysWithValues: try store.sessions().map { ($0.id, $0) })
+        let stopped = try #require(sessions["stopped"])
+        // Ended when its last file was placed, with what was placed; its backups are still owed.
+        #expect(stopped.session.finishedAt == started.addingTimeInterval(20))
+        #expect(stopped.session.fileCount == 2)
+        #expect(stopped.session.byteCount == 350)
+        #expect(stopped.pendingBackups == 2)
+        #expect(sessions["empty"]?.session.finishedAt == started)
+        #expect(sessions["done"]?.session.finishedAt == started.addingTimeInterval(60))
+        #expect(try store.closeUnfinishedImports() == 0)
+    }
+
     @Test func onlyThePickedHalfOfAPairIsImported() async throws {
         let scratch = try Scratch()
         let card = try makeCard(in: scratch)

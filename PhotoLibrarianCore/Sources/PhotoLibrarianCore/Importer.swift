@@ -254,8 +254,17 @@ public struct Importer: Sendable {
     }
 
     /// Runs backups that had to wait because their drive wasn't connected.
+    ///
+    /// A backup is owed to the backup folder, not to the path it was planned for: a share can
+    /// be mounted somewhere else since, and the folder can be changed. While the root an import
+    /// recorded is there, its copies go where they were planned. When it isn't, they go to the
+    /// same place under `backup`, the backup folder as it's set now, checked against the
+    /// hash from the card like any other, and the history is told where they went.
     @concurrent
-    public func resumePendingBackups(progress: @escaping @Sendable (ImportProgress) -> Void) async -> ImportReport {
+    public func resumePendingBackups(
+        into backup: Destination? = nil,
+        progress: @escaping @Sendable (ImportProgress) -> Void
+    ) async -> ImportReport {
         var report = ImportReport()
         guard let store else { return report }
         let pending: [PendingBackup]
@@ -266,16 +275,30 @@ public struct Importer: Sendable {
             return report
         }
         var reachable: [String: Bool] = [:]
+        func isThere(_ root: URL) -> Bool {
+            let key = root.path(percentEncoded: false)
+            let available = reachable[key] ?? Destination(root: root).isAvailable
+            reachable[key] = available
+            return available
+        }
         var ready: [ImportedFile] = []
+        var moved = 0
         for entry in pending {
             guard let root = entry.backupRoot else { continue }
-            let available = reachable[root]
-                ?? Destination(root: URL(filePath: root, directoryHint: .isDirectory)).isAvailable
-            reachable[root] = available
-            if available { ready.append(entry.file) } else { report.backupPending += 1 }
+            if isThere(URL(filePath: root, directoryHint: .isDirectory)) {
+                ready.append(entry.file)
+            } else if let backup, isThere(backup.root),
+                      let path = entry.file.backupPath, let there = Self.path(path, under: root, movedTo: backup.root) {
+                var file = entry.file
+                file.backupPath = there
+                ready.append(file)
+                moved += 1
+            } else {
+                report.backupPending += 1
+            }
         }
         guard !ready.isEmpty else { return report }
-        Log.importer.notice("Resuming \(ready.count) backups")
+        Log.importer.notice("Resuming \(ready.count) backups, \(moved) of them where the backup folder is now")
         _ = await backUp(ready, into: &report, progress: progress)
         return report
     }
@@ -319,7 +342,7 @@ public struct Importer: Sendable {
                 case .alreadyPresent?: report.alreadyBackedUp += 1
                 case nil: break
                 }
-                do { try store?.markBackedUp(id) } catch {
+                do { try store?.markBackedUp(id, path: backupPath) } catch {
                     Log.store.error("Couldn't record backup of \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
                 done.insert(id)
@@ -336,6 +359,16 @@ public struct Importer: Sendable {
             bytesDone += file.size
         }
         return done
+    }
+
+    /// Where a file planned for `path` under `root` goes under another root: the same place
+    /// beneath it. Nil for a path that isn't under `root`.
+    static func path(_ path: String, under root: String, movedTo other: URL) -> String? {
+        let root = root.hasSuffix("/") ? root : root + "/"
+        guard path.hasPrefix(root) else { return nil }
+        let relative = path.dropFirst(root.count)
+        guard !relative.isEmpty, !relative.split(separator: "/").contains(where: { $0 == ".." }) else { return nil }
+        return other.appending(path: String(relative), directoryHint: .notDirectory).path(percentEncoded: false)
     }
 
     func save(_ session: ImportSession) {

@@ -60,6 +60,15 @@ NAS kept in step by a one-way sync that never deletes:
   copy and the sync's copy then land on the same path and never double up. Copies keep
   the source's modification and creation dates for the same reason: rsync-style syncs
   compare size and mtime.
+- **A backup that waited is owed to the backup folder, not to a path.** The history keeps
+  the path each copy was planned for, and a share can be mounted somewhere else by the time
+  its drive is back (an automounter took one out of `/Volumes`, and its backups waited for
+  a root that never came). While the root an import recorded is there, its copies go where
+  they were planned. When it isn't, `Importer.resumePendingBackups(into:)` puts them at the
+  same place under the backup folder as it's set now, checked against the hash from the card
+  like any backup — so a copy a mirror already made there is verified, not copied again —
+  and the history is told where they went. `ImporterTests` pins both, and that a different
+  file under the name is left alone and the backup stays owed.
 - **A shot that's only on the backup is `archived`, not new** — years get retired off the
   working drive, and a card still holding them shouldn't import them again.
 - **Under a sync that never deletes, a rename on the working drive becomes a duplicate on
@@ -704,7 +713,9 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   (`orderFrontRegardless`) without taking focus.
 - `LibraryStore` (GRDB, `~/Library/Application Support/PhotoLibrarian/Library.sqlite`) is
   the app's own record of imports and owed backups. It's an index, never the truth:
-  deleting it loses history, not photos.
+  deleting it loses history, not photos. An import the app was stopped in the middle of is
+  closed at the next launch (`closeUnfinishedImports`), ended when its last file was placed;
+  what it still owes the backup stays owed.
 - The Xcode project is generated: edit `project.yml`, then run `xcodegen generate`.
   `PhotoLibrarian.xcodeproj`, `PhotoLibrarian/Info.plist` and
   `PhotoLibrarian/PhotoLibrarian.entitlements` are not committed.
