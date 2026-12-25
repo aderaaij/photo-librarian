@@ -52,7 +52,7 @@ struct LibraryView: View {
             }
             .overlay {
                 if model.isViewing {
-                    PhotoViewer(model: model)
+                    PhotoViewer(model: model, space: Self.space)
                 }
             }
             .coordinateSpace(.named(Self.space))
@@ -382,7 +382,7 @@ private struct LibrarySectionPictures: View {
         ) {
             model.view(tile.id)
         }
-        .overlay { LibrarySelectionRing(model: model, id: tile.id) }
+        .overlay { ViewerSelectionRing(model: model, id: tile.id, space: LibraryView.space) }
         .id(tile.id)
         .onTapGesture {
             model.select(tile.id)
@@ -410,28 +410,6 @@ private struct LibrarySectionPictures: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// The ring round the picked photo. A view of its own, so picking another redraws two of
-/// these rather than every tile. The picked one says where it is, for the viewer to open
-/// out of and close back into.
-private struct LibrarySelectionRing: View {
-    let model: LibraryModel
-    let id: String
-
-    var body: some View {
-        if model.selected == id {
-            RoundedRectangle(cornerRadius: 3)
-                .strokeBorder(Color.accentColor, lineWidth: 3)
-                .allowsHitTesting(false)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LibraryView.space)) } action: {
-                    model.selectedFrame = $0
-                }
-                .onDisappear {
-                    if model.selected == id { model.selectedFrame = nil }
-                }
         }
     }
 }

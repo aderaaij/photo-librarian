@@ -375,9 +375,20 @@ added with "Add Location…" (the `locationPaths` default; a test run passes its
 `-locationPaths '("/tmp/pl/a", "/tmp/pl/b")'`). "Remove Location" only takes a folder off
 the list.
 
-- **Read-only.** The viewer lists and shows; it never creates, renames, moves or deletes.
+- **Read-only.** Locations lists and shows; it never creates, renames, moves or deletes.
   A folder under `film`, or one the library has roll details for, has them in its heading
   (`FolderRollAccessory`): kept in `LibraryStore`, never on disk.
+- **A photo's picked and looked at as in All Photos** (`PhotoViewing`, which both models
+  are): a click picks one (`LocationModel.selected`), the arrow keys move from it through
+  the sections as they're laid out, and Space, Return or a double click shows it in the
+  window (`PhotoViewer`), stepping through every photo the grid shows — with subfolders
+  shown, every folder's. Nothing here is indexed, so the caption under it and what 100% is
+  come from the file's own headers, read off the main actor as each is shown, one at a
+  time (`LocationModel.headers`); a film scanner's date and name are left out. The grid has
+  the keys only once a picture's been picked: until then the arrow keys may be going through
+  the sidebar's folders. Opening another folder drops what's picked and closes the viewer,
+  and so does a filter, or unstacking, that takes it out of the grid. Quick Look is still in
+  a tile's menu.
 - Each location is a folder tree in the sidebar, like Lightroom's Folders panel
   (`FolderNode`). A folder's own folders are listed the first time it's expanded — one
   listing, never a walk — and until then it shows a disclosure triangle. The sidebar's
@@ -494,7 +505,8 @@ the same timeline.
   into it (the picked tile says where it is, `selectedFrame`). ← → and a sideways swipe
   step, Z or a click zooms to 100% where it's clicked, a pinch anywhere to 400%: AppKit's
   scroll view zooms (`PhotoScrollView`). A filmstrip shows the photos either side. Quick
-  Look is still in a tile's menu.
+  Look is still in a tile's menu. The viewer knows a grid only as a `PhotoViewing` — what's
+  picked, the grid's order, a caption — so Locations shows its photos with it too.
 - **The picture comes in stages** (`ViewerImages`, in memory only): the grid's thumbnail at
   once, then one the size of the space it has — a RAW's own embedded preview, never the RAW
   (an X-T4's is 4416 px, read in ~0.2 s) — read ahead for the photo after, the one before
@@ -795,6 +807,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
   return|escape|z|g|command-return>` and `click <x> <y>` (fractions of the window, from the top left). The
   `library` log category says at debug level how long each photo took and whether it had
   been read ahead. Window snapshots don't capture a playing video; `screencapture -l` does.
+  With `-debugShowLocation <folder>` it drives that folder's viewer instead, and `select`
+  gives the grid the keys as a click would. A `click` doesn't pick a tile in an instance
+  that isn't the active app, as one started from a script isn't: pick with `select`.
 - `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
   straightening view; `-debugStraightenAngle <degrees>` (positive only: the arguments domain
   reads `-1` as a flag) turns it, `-debugStraightenSave YES` saves once the border's found.
@@ -852,9 +867,9 @@ name. Delete scratch copies of real photos when done.
    added folder, one folder at a time. All Photos indexes every location — one photo, many
    copies, by content fingerprint — and narrows it by date, camera, lens, file type and
    location — and, with a Lightroom catalog, its keywords, collections, flags, stars and
-   labels, and shows a photo large in the window (`PhotoViewer`). Next: the same viewer for
-   Locations, the import grid and iCloud Photos (whose preview is still a sheet, and the
-   others Quick Look), with an info panel (⌘I) and full screen; `~/Pictures` and other drives
+   labels, and shows a photo large in the window (`PhotoViewer`), as Locations does. Next:
+   the same viewer for the import grid and iCloud Photos (whose preview is still a sheet, and
+   the import grid's Quick Look), with an info panel (⌘I) and full screen; `~/Pictures` and other drives
    as locations; smart collections; a full hash where two fingerprints need telling apart.
    Then what's in a photo, worked out on this Mac rather than by a server like Immich:
    Vision's subjects, text in photos and Find Similar, read from the cached thumbnails, are
