@@ -33,24 +33,35 @@ enum DebugLibrary {
     /// `key <left|right|up|down|space|return|escape|z|g|command-return>` presses a key in the window, the
     /// way the keyboard does: through whatever has the focus. `click <x> <y>` clicks the
     /// window at that fraction of its width and height, from the top left.
+    ///
+    /// With `-debugShowLocation <folder>` it's that folder's viewer instead.
     static func runViewerScript(_ model: LibraryModel) {
+        guard UserDefaults.standard.string(forKey: "debugShowLocation") == nil else { return }
+        // Or words that are found nowhere, which can still be a description.
+        runViewerScript(model) { !model.visible.order.isEmpty || (model.catalog != nil && !model.filter.text.isEmpty) }
+    }
+
+    static func runViewerScript(_ model: LocationModel) {
+        runViewerScript(model) { model.viewerCount > 0 }
+    }
+
+    private static func runViewerScript(_ model: any PhotoViewing, isReady: @escaping @MainActor () -> Bool) {
         guard let script = UserDefaults.standard.string(forKey: "debugViewer") else { return }
         let every = UserDefaults.standard.double(forKey: "debugViewerEvery")
         let commands = script.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
         Task {
-            // Or words that are found nowhere, which can still be a description.
-            while model.visible.order.isEmpty, model.catalog == nil || model.filter.text.isEmpty {
+            while !isReady() {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             // Thumbnails first, as someone looking would have them.
             try? await Task.sleep(for: .seconds(2))
             for command in commands {
                 let words = command.split(separator: " ")
-                let order = model.visible.order
-                let n = words.count > 1 ? Int(words[1]).map { min(max($0, 0), order.count - 1) } : nil
+                let n = words.count > 1 ? Int(words[1]).map { min(max($0, 0), model.viewerCount - 1) } : nil
+                let id = n.flatMap { model.viewerEntry(at: $0)?.tile.id }
                 switch words.first {
-                case "open": if let n { model.view(order[n]) }
-                case "select": if let n { model.select(order[n]) }
+                case "open": if let id { model.view(id) }
+                case "select": if let id { model.select(id) }
                 case "next": model.step(1)
                 case "previous": model.step(-1)
                 case "zoom": model.toggleZoom()

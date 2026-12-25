@@ -303,6 +303,10 @@ final class LocationModel: Identifiable {
         var previewURLs: [URL] = []
         /// The open folder's own folders, newest first, when it's shown on its own.
         var subfolders: [URL] = []
+        /// Every picture's id in the grid's order, and where each is: what the arrow keys
+        /// and the viewer step through.
+        var order: [String] = []
+        var places: [String: LibraryPlace] = [:]
         /// How many of `folders` it's made from.
         fileprivate var folderCount = 0
     }
@@ -326,6 +330,27 @@ final class LocationModel: Identifiable {
     var previewURL: URL?
     /// A scan being straightened in the window, over the grid (`StraightenView`).
     var straightening: CardFile?
+    /// The picture picked out in the grid, by id: where the arrow keys move from, and what the
+    /// viewer shows. Until the view moves to another folder.
+    private(set) var selected: String?
+    /// Counts the clicks on pictures. Each gives the grid the keys, even one on the picture
+    /// that's picked already.
+    private(set) var clicks = 0
+    /// The viewer's over the grid, showing `selected` (`PhotoViewer`).
+    private(set) var isViewing = false
+    /// The viewer's been asked to go: it shrinks back into its tile, then calls `viewerClosed`.
+    private(set) var isLeavingViewer = false
+    /// The viewer's photo is closer than fitted.
+    var isZoomed = false
+    /// Counts the times zooming's been asked for, from the toolbar or a script.
+    private(set) var zoomRequests = 0
+    /// Where the selected picture's tile is, in the view's space, while it's laid out: what
+    /// the viewer opens out of and closes back into.
+    @ObservationIgnored var selectedFrame: CGRect?
+    /// What the headers of the files the viewer has shown say, by path: read as each is
+    /// shown, for its caption and for what 100% is. Forgotten when the viewer closes.
+    private(set) var headers: [String: PhotoMetadata] = [:]
+    @ObservationIgnored private var headersRead: Task<Void, Never>?
     /// A file to pick out in the grid: the original of an iCloud Photos export, say. Until
     /// the view moves to another folder.
     private(set) var highlighted: URL?
@@ -368,6 +393,8 @@ final class LocationModel: Identifiable {
         let key: String
         let title: String
         let path: String?
+        /// From the location's root down, `2026 › 09 › 25`; the location's name for the root.
+        let place: String
     }
 
     init(location: Location, settings: ImportSettings) {
@@ -417,6 +444,14 @@ final class LocationModel: Identifiable {
             guard !items.isEmpty else { continue }
             let named = named(contents.folder)
             let videos = items.count(where: \.isVideo)
+            // A name that's there twice, in two spellings on a case-sensitive share, keeps
+            // its first place.
+            for (index, item) in items.enumerated() where visible.places[item.id] == nil {
+                visible.places[item.id] = LibraryPlace(
+                    section: visible.sections.count, index: index, position: visible.order.count
+                )
+                visible.order.append(item.id)
+            }
             visible.sections.append(FolderSection(
                 id: named.key,
                 folder: contents.folder,
@@ -461,7 +496,8 @@ final class LocationModel: Identifiable {
         let result = Named(
             key: key.count > 1 && key.hasSuffix("/") ? String(key.dropLast()) : key,
             title: heading.0,
-            path: heading.1
+            path: heading.1,
+            place: below.isEmpty ? location.name : below.joined(separator: " › ")
         )
         named[path] = result
         return result
@@ -562,6 +598,7 @@ final class LocationModel: Identifiable {
 
     private func moved() {
         highlighted = nil
+        dropSelection()
         load()
         let folder = folder
         onNavigate?(folder)
@@ -753,5 +790,165 @@ final class LocationModel: Identifiable {
     @concurrent
     nonisolated static func isOnline(_ root: URL) async -> Bool {
         root.isAvailableFolder
+    }
+}
+
+// MARK: Picking and viewing
+
+extension LocationModel: PhotoViewing {
+    var viewerCount: Int { visible.order.count }
+
+    func select(_ id: String?) {
+        guard id != selected else { return }
+        selected = id
+        // Its tile says where it is once it's laid out.
+        selectedFrame = nil
+        readHeaders()
+    }
+
+    /// A click on a picture: it's picked, and the keys are the grid's from then on.
+    func click(_ id: String) {
+        select(id)
+        clicks += 1
+    }
+
+    /// Nothing's picked any more, and the viewer has nothing to show: the view moved to
+    /// another folder, or what was picked isn't in the grid now — filtered out, unstacked
+    /// into two, or gone when the folder was read again.
+    func dropSelection() {
+        select(nil)
+        if isViewing { viewerClosed() }
+    }
+
+    @discardableResult
+    func step(_ delta: Int) -> Bool {
+        let visible = visible
+        guard let place = selected.flatMap({ visible.places[$0] }) else {
+            guard let first = visible.order.first else { return false }
+            select(first)
+            return true
+        }
+        let next = place.position + delta
+        guard visible.order.indices.contains(next) else { return false }
+        select(visible.order[next])
+        return true
+    }
+
+    func viewerEntry(_ id: String) -> ViewerEntry? {
+        let visible = visible
+        guard let place = visible.places[id], visible.sections.indices.contains(place.section) else { return nil }
+        let items = visible.sections[place.section].items
+        guard items.indices.contains(place.index) else { return nil }
+        let item = items[place.index]
+        return ViewerEntry(
+            tile: item, position: place.position, pixelSize: headers[Self.path(of: item.previewFile)]?.uprightSize
+        )
+    }
+
+    func viewerEntry(at position: Int) -> ViewerEntry? {
+        let order = visible.order
+        return order.indices.contains(position) ? viewerEntry(order[position]) : nil
+    }
+
+    func view(_ id: String) {
+        select(id)
+        isViewing = true
+        isLeavingViewer = false
+        readHeaders()
+    }
+
+    func leaveViewer() {
+        if isViewing { isLeavingViewer = true }
+    }
+
+    func viewerClosed() {
+        isViewing = false
+        isLeavingViewer = false
+        isZoomed = false
+        headers = [:]
+        ViewerImages.shared.forgetFullSize()
+    }
+
+    func toggleZoom() {
+        zoomRequests += 1
+    }
+
+    /// Its name, and where it is under the location; once its headers are read, when it was
+    /// taken and with what. Nothing here is indexed, so the file itself says.
+    func viewerCaption(of entry: ViewerEntry) -> ViewerCaptionText {
+        let file = entry.file
+        let visible = visible
+        let folder = visible.places[entry.tile.id]
+            .flatMap { visible.sections.indices.contains($0.section) ? visible.sections[$0.section].folder : nil }
+            ?? file.url.deletingLastPathComponent()
+        let place = named(folder).place
+        var text = ViewerCaptionText(name: entry.tile.name, format: entry.tile.formatLabel, details: place)
+        text.help = entry.tile.files
+            .map { ($0.url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath }
+            .joined(separator: "\n")
+        guard let metadata = headers[Self.path(of: file)] else { return text }
+        // A film scanner's headers say when it scanned, and name itself: neither is the photo's.
+        let isScan = ImportProfile.isScanner(make: metadata.cameraMake, model: metadata.cameraModel)
+        // Dated as an import files it: a still by its headers, a video by its file's date
+        // unless it says what the clock read where it was taken, as a phone's does.
+        let fileDate = CaptureTime(fileDate: file.modificationDate)
+        let capture = file.kind == .video
+            ? metadata.capture.flatMap { $0.source == .movie ? $0 : nil } ?? fileDate
+            : metadata.capture ?? fileDate
+        text.details = ViewerCaptionText.details(
+            capture: isScan ? nil : capture,
+            camera: isScan ? nil : metadata.cameraModel,
+            lens: metadata.lensModel,
+            exposure: ViewerCaptionText.exposure(
+                focalLength: metadata.focalLength, fNumber: metadata.fNumber,
+                exposureTime: metadata.exposureTime, iso: metadata.iso
+            ),
+            place: place
+        )
+        return text
+    }
+
+    /// Reads the headers of the file the viewer's showing, unless they're known. One read at
+    /// a time, and after it whatever's shown by then: holding an arrow key down over a share
+    /// mustn't queue a read for every photo passed.
+    private func readHeaders() {
+        guard headersRead == nil, unreadFile() != nil else { return }
+        headersRead = Task {
+            while let file = unreadFile() {
+                let metadata = await Self.headers(of: file)
+                // Closed meanwhile: there's no one to tell.
+                guard isViewing else { break }
+                headers[Self.path(of: file)] = metadata
+            }
+            headersRead = nil
+        }
+    }
+
+    private func unreadFile() -> CardFile? {
+        guard isViewing, let selected, let file = viewerEntry(selected)?.file,
+              headers[Self.path(of: file)] == nil
+        else { return nil }
+        return file
+    }
+
+    private nonisolated static func path(of file: CardFile) -> String {
+        file.url.path(percentEncoded: false)
+    }
+
+    /// Off the main actor: the file can be on a share.
+    @concurrent
+    private nonisolated static func headers(of file: CardFile) async -> PhotoMetadata {
+        file.kind == .video ? await MetadataReader.readMovie(file.url) : MetadataReader.read(file.url)
+    }
+}
+
+extension PhotoMetadata {
+    /// Its size in pixels as it's shown, turned by its orientation.
+    fileprivate var uprightSize: CGSize? {
+        guard let pixelWidth, let pixelHeight, pixelWidth > 0, pixelHeight > 0 else { return nil }
+        let turned = (5...8).contains(orientation ?? 1)
+        return turned
+            ? CGSize(width: pixelHeight, height: pixelWidth)
+            : CGSize(width: pixelWidth, height: pixelHeight)
     }
 }

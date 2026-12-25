@@ -3,17 +3,20 @@ import AVKit
 import PhotoLibrarianCore
 import SwiftUI
 
-/// A photo from All Photos, large, over the grid — in the window, not a panel of its own.
-/// The arrow keys and a sideways swipe step through the grid's order, a click zooms to 100%
-/// where it's clicked, and Escape or Space goes back to the grid, at the photo it was on.
-/// It opens out of the photo's tile and closes back into it.
+/// A photo from All Photos or a location, large, over the grid — in the window, not a panel
+/// of its own. The arrow keys and a sideways swipe step through the grid's order, a click
+/// zooms to 100% where it's clicked, and Escape or Space goes back to the grid, at the photo
+/// it was on. It opens out of the photo's tile and closes back into it.
 struct PhotoViewer: View {
-    let model: LibraryModel
+    let model: any PhotoViewing
+    /// The space the grid's tiles and the viewer measure themselves in, so the viewer can
+    /// open out of a tile and close back into it.
+    let space: String
     @AppStorage("viewerShowsFilmstrip") private var showsFilmstrip = true
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
-    /// The viewer's own frame and its photo's, in All Photos' space.
+    /// The viewer's own frame and its photo's, in the grid's space.
     @State private var frame: CGRect = .zero
     @State private var photoArea: CGRect = .zero
     /// Out of its tile and in place. The backdrop and the bars fade in with it.
@@ -27,7 +30,7 @@ struct PhotoViewer: View {
     static let backdrop = Color(white: 0.09)
 
     var body: some View {
-        let entry = model.selected.flatMap { model.entry($0) }
+        let entry = model.selected.flatMap { model.viewerEntry($0) }
         ZStack {
             Self.backdrop
                 .opacity(expanded ? 1 : 0)
@@ -36,12 +39,12 @@ struct PhotoViewer: View {
                     ViewerPhoto(model: model, entry: entry, edge: edge, onStep: step)
                         .id(entry.tile.id)
                         .opacity(isMoving ? 0 : 1)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LibraryView.space)) } action: {
+                        .onGeometryChange(for: CGRect.self) { [space] in $0.frame(in: .named(space)) } action: {
                             photoArea = $0
                         }
                     VStack(spacing: 0) {
                         Divider()
-                        ViewerCaption(model: model, entry: entry)
+                        ViewerCaption(text: model.viewerCaption(of: entry), position: entry.position, count: model.viewerCount)
                         if showsFilmstrip {
                             Filmstrip(model: model, position: entry.position) { model.select($0) }
                         }
@@ -55,12 +58,12 @@ struct PhotoViewer: View {
         }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(entry.map { "\($0.item.name), \($0.position + 1) of \(model.visible.order.count)" } ?? "")
+        .accessibilityLabel(entry.map { "\($0.tile.name), \($0.position + 1) of \(model.viewerCount)" } ?? "")
         .accessibilityAction(named: "Next Photo") { _ = step(1) }
         .accessibilityAction(named: "Previous Photo") { _ = step(-1) }
         .accessibilityAction(named: "Zoom") { model.toggleZoom() }
         .accessibilityAction(.escape) { model.leaveViewer() }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LibraryView.space)) } action: { frame = $0 }
+        .onGeometryChange(for: CGRect.self) { [space] in $0.frame(in: .named(space)) } action: { frame = $0 }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -124,7 +127,7 @@ struct PhotoViewer: View {
 
     /// The photo on its way between its tile and its place: cropped as the tile crops it,
     /// whole once it's there.
-    private func hero(_ entry: LibraryEntry) -> some View {
+    private func hero(_ entry: ViewerEntry) -> some View {
         let fitted = fittedRect(entry)
         let rect = expanded
             ? fitted
@@ -145,14 +148,14 @@ struct PhotoViewer: View {
             .allowsHitTesting(false)
     }
 
-    private func heroPicture(_ entry: LibraryEntry) -> Thumbnail? {
+    private func heroPicture(_ entry: ViewerEntry) -> Thumbnail? {
         edge.flatMap { ViewerImages.shared.cached(entry.file, edge: $0) }
             ?? ThumbnailLoader.shared.cached(for: entry.tile.thumbnailFile, maxPixelSize: 640)
             ?? ThumbnailLoader.shared.cached(for: entry.tile.previewFile, maxPixelSize: 640)
     }
 
     /// Where the zooming view shows the photo fitted, in the viewer's space.
-    private func fittedRect(_ entry: LibraryEntry) -> CGRect {
+    private func fittedRect(_ entry: ViewerEntry) -> CGRect {
         let area = photoArea.offsetBy(dx: -frame.minX, dy: -frame.minY)
             .insetBy(dx: ZoomableImage.padding, dy: ZoomableImage.padding)
         let size = entry.pixelSize ?? heroPicture(entry).map { CGSize(width: $0.width, height: $0.height) }
@@ -189,32 +192,19 @@ struct PhotoViewer: View {
     /// The photo after this one first, then the one before, then the next again: the way
     /// people step through.
     private func readAhead() {
-        guard let edge, let position = model.selectedPlace?.position else { return }
-        let files = [1, -1, 2].compactMap { model.entry(at: position + $0) }
+        guard let edge, let position = model.selected.flatMap({ model.viewerEntry($0) })?.position else { return }
+        let files = [1, -1, 2].compactMap { model.viewerEntry(at: position + $0) }
             .filter { !$0.isOffline && !$0.tile.isVideo }
             .map(\.file)
         ViewerImages.shared.readAhead(files, edge: edge)
     }
 }
 
-extension LibraryEntry {
-    /// The file the viewer shows: a pair's JPEG, which looks the way the camera showed it.
-    var file: CardFile { tile.previewFile }
-
-    /// That file's size in pixels, upright, as its headers said.
-    var pixelSize: CGSize? {
-        guard let index = tile.files.firstIndex(of: file), item.parts.indices.contains(index) else { return nil }
-        let content = item.parts[index].content
-        guard let width = content.width, let height = content.height, width > 0, height > 0 else { return nil }
-        return CGSize(width: width, height: height)
-    }
-}
-
 /// One photo or video in the viewer. What's at hand shows at once — the grid's thumbnail —
 /// then the picture at the size it's shown, and, zoomed in, every pixel of it.
 private struct ViewerPhoto: View {
-    let model: LibraryModel
-    let entry: LibraryEntry
+    let model: any PhotoViewing
+    let entry: ViewerEntry
     let edge: Int?
     let onStep: (Int) -> KeyPress.Result
     @State private var zoom = ZoomState()
@@ -334,71 +324,39 @@ private struct ViewerPhoto: View {
 /// What the photo is, under it: its name, when it was taken and with what, where it's
 /// shown from, what Lightroom says, and where it is in the grid.
 private struct ViewerCaption: View {
-    let model: LibraryModel
-    let entry: LibraryEntry
+    let text: ViewerCaptionText
+    let position: Int
+    let count: Int
 
     var body: some View {
-        let item = entry.item
-        let whereabouts = model.whereabouts(of: item, shown: entry.tile)
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.name)
+                    Text(text.name)
                         .font(.headline)
-                    Text(item.formatLabel)
+                    Text(text.format)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(details(item, drive: whereabouts.drive))
+                // A space while there's nothing to say yet, so the caption keeps its height.
+                Text(text.details.isEmpty ? " " : text.details)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(whereabouts.detail)
+                    .help(text.help)
             }
             Spacer(minLength: 12)
-            if let lightroom = item.lightroom {
+            if let lightroom = text.lightroom {
                 LightroomMarks(photo: lightroom)
             }
-            Text("\((entry.position + 1).formatted()) of \(model.visible.order.count.formatted())")
+            Text("\((position + 1).formatted()) of \(count.formatted())")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-    }
-
-    /// `Saturday 27 September 2026 at 14:05 · X-T4 · XF23mmF2 R WR · 23 mm f/2 1/250 s ISO 160 · Extreme SSD`
-    private func details(_ item: LibraryItem, drive: String?) -> String {
-        var parts: [String] = []
-        let capture = item.capture
-        let components = DateComponents(
-            year: capture.year, month: capture.month, day: capture.day,
-            hour: capture.hour, minute: capture.minute, second: capture.second
-        )
-        if let date = Calendar.current.date(from: components) {
-            parts.append(date.formatted(date: .complete, time: .shortened))
-        }
-        if let camera = item.camera { parts.append(camera) }
-        if let lens = item.lens { parts.append(lens) }
-        let shown = item.parts.first { $0.kind == .image }?.content ?? item.parts[0].content
-        let exposure = Self.exposure(shown)
-        if !exposure.isEmpty { parts.append(exposure) }
-        if let drive { parts.append(drive) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// `23 mm f/2 1/250 s ISO 160`, with whatever the headers said.
-    static func exposure(_ content: IndexedContent) -> String {
-        var parts: [String] = []
-        if let focal = content.focalLength, focal > 0 { parts.append("\(Int(focal.rounded())) mm") }
-        if let f = content.fNumber, f > 0 { parts.append("f/\(f.formatted(.number.precision(.fractionLength(0...1))))") }
-        if let time = content.exposureTime, time > 0 {
-            parts.append(time < 1 ? "1/\(Int((1 / time).rounded())) s" : "\(time.formatted(.number.precision(.fractionLength(0...1)))) s")
-        }
-        if let iso = content.iso, iso > 0 { parts.append("ISO \(iso)") }
-        return parts.joined(separator: " ")
     }
 }
 
@@ -434,7 +392,7 @@ private struct LightroomMarks: View {
 /// The photos either side of the one shown, as in Lightroom's filmstrip: the one shown in
 /// the middle, the rest sliding past as it steps.
 private struct Filmstrip: View {
-    let model: LibraryModel
+    let model: any PhotoViewing
     let position: Int
     let onPick: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -469,12 +427,12 @@ private struct Filmstrip: View {
     private struct Slot {
         let id: String
         let offset: Int
-        let entry: LibraryEntry?
+        let entry: ViewerEntry?
     }
 
     private func slots(_ half: Int) -> [Slot] {
         (-half...half).map { offset in
-            if let entry = model.entry(at: position + offset) {
+            if let entry = model.viewerEntry(at: position + offset) {
                 Slot(id: entry.tile.id, offset: offset, entry: entry)
             } else {
                 Slot(id: "nothing \(offset)", offset: offset, entry: nil)
@@ -484,7 +442,7 @@ private struct Filmstrip: View {
 }
 
 private struct FilmstripCell: View {
-    let entry: LibraryEntry
+    let entry: ViewerEntry
     let isCurrent: Bool
     @State private var thumbnail: Thumbnail?
 
@@ -509,7 +467,7 @@ private struct FilmstripCell: View {
             }
             .opacity(isCurrent ? 1 : entry.isOffline ? 0.35 : 0.65)
             .contentShape(.rect)
-            .help(entry.item.name)
+            .help(entry.tile.name)
             .task(id: entry.tile.thumbnailFile) {
                 guard shown == nil else { return }
                 let loader = ThumbnailLoader.shared
@@ -519,6 +477,30 @@ private struct FilmstripCell: View {
                 }
                 thumbnail = loaded
             }
+    }
+}
+
+/// The ring round the picked photo in a grid. A view of its own, so picking another redraws
+/// two of these rather than every tile. The picked one says where it is, for the viewer to
+/// open out of and close back into.
+struct ViewerSelectionRing: View {
+    let model: any PhotoViewing
+    let id: String
+    /// The grid's space: the one its `PhotoViewer` is given.
+    let space: String
+
+    var body: some View {
+        if model.selected == id {
+            RoundedRectangle(cornerRadius: 3)
+                .strokeBorder(Color.accentColor, lineWidth: 3)
+                .allowsHitTesting(false)
+                .onGeometryChange(for: CGRect.self) { [space] in $0.frame(in: .named(space)) } action: {
+                    model.selectedFrame = $0
+                }
+                .onDisappear {
+                    if model.selected == id { model.selectedFrame = nil }
+                }
+        }
     }
 }
 

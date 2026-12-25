@@ -139,7 +139,11 @@ final class AppModel {
         DebugLibrary.runViewerScript(library)
         if UserDefaults.standard.bool(forKey: "debugShowBackup") { selection = .backup }
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
-            reveal(URL(filePath: path, directoryHint: .isDirectory))
+            let folder = URL(filePath: path, directoryHint: .isDirectory)
+            reveal(folder)
+            if let model = location(containing: folder).flatMap({ locationModels[$0.id] }) {
+                DebugLibrary.runViewerScript(model)
+            }
         }
         // `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
         // straightening view, as "Straighten…" in its tile's menu would.

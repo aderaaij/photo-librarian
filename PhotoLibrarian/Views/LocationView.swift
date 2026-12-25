@@ -6,6 +6,9 @@ import SwiftUI
 /// A folder of a location: its photos and, when subfolders are shown, those in every folder
 /// beneath it, a section per folder, newest first — the way Picasa showed a drive. Otherwise
 /// its folders come first, as tiles.
+///
+/// As in All Photos, a click picks a photo and the arrow keys move from it; Space, Return or
+/// a double click shows it large, in the viewer over the grid (`PhotoViewer`).
 struct LocationView: View {
     @Bindable var model: LocationModel
     @Environment(AppModel.self) private var app
@@ -14,8 +17,14 @@ struct LocationView: View {
     @AppStorage("locationTileSize") private var tileSize = 150.0
     /// Cropped squares in a grid, rather than whole pictures in rows.
     @AppStorage("squareThumbnails") private var squareThumbnails = false
+    @AppStorage("viewerShowsFilmstrip") private var showsFilmstrip = true
     /// What there is to fill with rows of pictures.
     @State private var width = 0.0
+    @FocusState private var gridFocused: Bool
+
+    /// The space tiles and the viewer measure themselves in, so the viewer can open out of
+    /// a tile and close back into it.
+    static let space = "location"
 
     var body: some View {
         let visible = model.visible
@@ -33,14 +42,22 @@ struct LocationView: View {
                 if let file = model.straightening {
                     StraightenView(model: model, file: file)
                         .id(file.url)
+                } else if model.isViewing {
+                    PhotoViewer(model: model, space: Self.space)
                 }
             }
+            .coordinateSpace(.named(Self.space))
             .navigationTitle(model.location.name)
             .navigationSubtitle(subtitle(visible))
             .toolbar { toolbar(visible) }
             .quickLookPreview($model.previewURL, in: visible.previewURLs)
             .task { model.loadIfNeeded() }
             .onChange(of: app.settings.showSubfolders) { model.load() }
+            // What's picked isn't in the grid any more: filtered out, unstacked into two, or
+            // gone when the folder was read again.
+            .onChange(of: model.selected.map { visible.places[$0] != nil }, initial: true) { _, isThere in
+                if isThere == false { model.dropSelection() }
+            }
             .onDisappear { model.pause() }
     }
 
@@ -106,16 +123,52 @@ struct LocationView: View {
         }
     }
 
-    /// The row a picture's in, to scroll to it.
-    private func row(holding id: String, in visible: LocationModel.Visible) -> AnyHashable? {
-        for section in visible.sections {
-            guard let index = section.items.firstIndex(where: { $0.id == id }) else { continue }
-            let rows = section.layout.rows(
-                of: section.items, width: width - 2 * SectionPictures.margin, height: tileSize, spacing: SectionPictures.gap
-            )
-            return rows.first { $0.range.contains(index) }?.id
+    /// What to scroll to for a picture: the row it's in, when pictures are in rows.
+    private func scrollTarget(_ id: String, in visible: LocationModel.Visible) -> AnyHashable? {
+        if squareThumbnails { return id }
+        guard let place = visible.places[id], visible.sections.indices.contains(place.section) else { return nil }
+        let section = visible.sections[place.section]
+        return section.layout.rows(
+            of: section.items, width: width - 2 * SectionPictures.margin, height: tileSize, spacing: SectionPictures.gap
+        ).first { $0.range.contains(place.index) }?.id
+    }
+
+    private func key(_ key: KeyEquivalent, in visible: LocationModel.Visible) -> KeyPress.Result {
+        switch key {
+        case .leftArrow: model.step(-1)
+        case .rightArrow: model.step(1)
+        case .upArrow, .downArrow:
+            guard let place = model.selected.flatMap({ visible.places[$0] }) else {
+                model.step(0)
+                return .handled
+            }
+            let sections = visible.sections
+            let target = GridMove.vertical(
+                from: GridMove.Place(section: place.section, index: place.index), up: key == .upArrow,
+                sectionCount: sections.count, spacing: SectionPictures.gap
+            ) { rows(of: sections[$0]) }
+            if let target { model.select(sections[target.section].items[target.index].id) }
+        case .space, .return:
+            guard let selected = model.selected else { return .ignored }
+            model.view(selected)
+        case .escape:
+            guard model.selected != nil else { return .ignored }
+            model.select(nil)
+        default:
+            return .ignored
         }
-        return nil
+        return .handled
+    }
+
+    /// A section's rows as the grid lays them out, for the arrow keys.
+    private func rows(of section: FolderSection) -> [GridMove.Row] {
+        let width = width - 2 * SectionPictures.margin
+        if squareThumbnails {
+            let columns = GridMove.columns(width: width, minimum: tileSize, spacing: SectionPictures.gap)
+            return GridMove.squares(count: section.items.count, columns: columns)
+        }
+        return section.layout.rows(of: section.items, width: width, height: tileSize, spacing: SectionPictures.gap)
+            .map { GridMove.Row(range: $0.range, widths: $0.widths) }
     }
 
     /// A section per folder under its heading: the open folder's own photos, and with
@@ -171,9 +224,40 @@ struct LocationView: View {
                     }
                     otherFiles(visible)
                 }
+                // A click between the pictures picks nothing.
+                .background {
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            model.select(nil)
+                            gridFocused = true
+                        }
+                }
             }
-            .scrollingToHighlight(highlighted, proxy) { id in
-                squareThumbnails ? AnyHashable(id) : row(holding: id, in: visible)
+            // The keys are the grid's once a picture's been picked, never just for showing
+            // a folder: the arrow keys may be going through the sidebar's folders.
+            .focusable()
+            .focusEffectDisabled()
+            .focused($gridFocused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space, .return, .escape]) { press in
+                // An arrow key carries the function and keypad flags; ⌘, ⌥ and ⌃ are for others.
+                guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+                return key(press.key, in: visible)
+            }
+            .scrollingToHighlight(highlighted, proxy) { scrollTarget($0, in: visible) }
+            // The picked photo stays in sight as the keys move it, and as the viewer steps
+            // through: closing, the viewer goes back into its tile.
+            .onChange(of: model.selected) { _, id in
+                guard let id else { return }
+                // Picked without a click, by a script: the keys go on from it all the same.
+                if !model.isViewing { gridFocused = true }
+                if let target = scrollTarget(id, in: visible) { proxy.scrollTo(target) }
+            }
+            // A click on a picture, counted by the model: a section isn't handed the focus
+            // to set, so that it's still drawn again only when what it shows changes.
+            .onChange(of: model.clicks) { gridFocused = true }
+            .onChange(of: model.isViewing) { _, viewing in
+                if !viewing { gridFocused = true }
             }
             .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
         }
@@ -215,6 +299,52 @@ struct LocationView: View {
     }
 
     @ToolbarContentBuilder private func toolbar(_ visible: LocationModel.Visible) -> some ToolbarContent {
+        if model.isViewing, model.straightening == nil {
+            viewerToolbar
+        } else {
+            gridToolbar(visible)
+        }
+    }
+
+    @ToolbarContentBuilder private var viewerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button {
+                model.leaveViewer()
+            } label: {
+                Label(model.folder.lastPathComponent, systemImage: "chevron.backward")
+            }
+            .help("Back to the grid (Esc)")
+        }
+        ToolbarItem {
+            Toggle(isOn: zoomed) {
+                Label("Zoom", systemImage: "plus.magnifyingglass")
+            }
+            .toggleStyle(.button)
+            .help("Zoom to 100%, or back to fitting the window (Z)")
+        }
+        ToolbarItem {
+            Toggle(isOn: $showsFilmstrip) {
+                Label("Filmstrip", systemImage: "film")
+            }
+            .toggleStyle(.button)
+            .help(showsFilmstrip ? "Hide the photos either side" : "Show the photos either side")
+        }
+        ToolbarItem {
+            Button {
+                guard let files = model.selected.flatMap({ model.viewerEntry($0) })?.tile.files else { return }
+                NSWorkspace.shared.activateFileViewerSelecting(files.map(\.url))
+            } label: {
+                Label("Show in Finder", systemImage: "folder")
+            }
+            .help("Show this photo in the Finder")
+        }
+    }
+
+    private var zoomed: Binding<Bool> {
+        Binding(get: { model.isZoomed }, set: { if $0 != model.isZoomed { model.toggleZoom() } })
+    }
+
+    @ToolbarContentBuilder private func gridToolbar(_ visible: LocationModel.Visible) -> some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button {
                 model.goUp()
@@ -350,13 +480,18 @@ private struct SectionPictures: View {
             item: item,
             isHighlighted: item.id == highlighted,
             exports: exports(of: item, in: family),
-            onAspect: { [layout = section.layout] in model.learnAspect($0, of: item, at: index, in: layout) }
+            onAspect: { [layout = section.layout] in model.learnAspect($0, of: item, at: index, in: layout) },
+            preview: .viewer
         ) {
-            model.previewURL = item.previewFile.url
+            model.view(item.id)
         }
+        .overlay { ViewerSelectionRing(model: model, id: item.id, space: LocationView.space) }
         .id(item.id)
-        .onTapGesture(count: 2) { model.previewURL = item.previewFile.url }
+        .onTapGesture { model.click(item.id) }
+        // A double click picks it as its first click does, then shows it.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(item.id) })
         .contextMenu {
+            Button("View") { model.view(item.id) }
             Button("Quick Look") { model.previewURL = item.previewFile.url }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(item.files.map(\.url)) }
             // A scan: a still that isn't a RAW. The picture inside its border is turned into
