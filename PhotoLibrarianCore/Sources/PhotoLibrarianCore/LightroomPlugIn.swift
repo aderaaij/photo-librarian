@@ -60,16 +60,40 @@ public enum LightroomPlugIn {
 
     /// `Config.lua`: which `photolib` the installed plug-in asks, and through which socket
     /// (nil: the installed app's). Written at install, so a test instance's plug-in asks the
-    /// test instance.
-    public static func config(photolib: String, socket: String?) -> String {
+    /// test instance. And which install this is (`stamp`), which the plug-in says when it
+    /// asks: Lightroom reads a plug-in when it starts, so the copy that's asking can be one
+    /// from before.
+    public static func config(photolib: String, socket: String?, stamp: String? = nil, version: String? = nil) -> String {
         """
-        -- Written by Photo Librarian when it installed this plug-in: where to ask.
+        -- Written by Photo Librarian when it installed this plug-in: where to ask, and which
+        -- install this is.
         return {
             photolib = \(luaString(photolib)),
             socket = \(socket.map(luaString) ?? "nil"),
+            installed = \(stamp.map(luaString) ?? "nil"),
+            version = \(version.map(luaString) ?? "nil"),
         }
 
         """
+    }
+
+    /// What an install is known by: when it was made, in whole seconds since 1970.
+    public static func stamp(for date: Date) -> String {
+        String(Int(date.timeIntervalSince1970.rounded(.down)))
+    }
+
+    /// When the install a stamp names was made.
+    public static func date(ofStamp stamp: String) -> Date? {
+        Int(stamp).map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    /// Which install a plug-in folder is, from its `Config.lua`. Nil for one installed before
+    /// installs were stamped, and for the copy the app carries.
+    public static func stamp(of plugIn: URL) -> String? {
+        let config = plugIn.appending(path: "Config.lua", directoryHint: .notDirectory)
+        guard let text = try? String(contentsOf: config, encoding: .utf8),
+              let match = text.firstMatch(of: /\binstalled\s*=\s*"(\d+)"/) else { return nil }
+        return String(match.output.1)
     }
 
     static func luaString(_ text: String) -> String {
@@ -91,7 +115,9 @@ public enum LightroomPlugIn {
     /// returns where it is. An earlier copy of this plug-in is replaced; anything else by its
     /// name stops the install. Lightroom reads plug-ins when it starts.
     @discardableResult
-    public static func install(_ source: URL, into modules: URL, photolib: String, socket: String?) throws -> URL {
+    public static func install(
+        _ source: URL, into modules: URL, photolib: String, socket: String?, at date: Date = .now
+    ) throws -> URL {
         let files = FileManager.default
         guard isOurs(source) else { throw InstallError.noPlugIn(source.path(percentEncoded: false)) }
         let destination = modules.appending(path: folderName, directoryHint: .isDirectory)
@@ -107,7 +133,7 @@ public enum LightroomPlugIn {
         let staged = modules.appending(path: ".\(folderName).\(UUID().uuidString)", directoryHint: .isDirectory)
         do {
             try files.copyItem(at: source, to: staged)
-            try Data(config(photolib: photolib, socket: socket).utf8)
+            try Data(config(photolib: photolib, socket: socket, stamp: stamp(for: date), version: version(of: source)).utf8)
                 .write(to: staged.appending(path: "Config.lua", directoryHint: .notDirectory), options: .atomic)
             if exists {
                 _ = try files.replaceItemAt(destination, withItemAt: staged)

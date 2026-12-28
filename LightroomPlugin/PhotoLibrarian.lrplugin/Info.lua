@@ -24,5 +24,5 @@ return {
         { title = "Add Photo Librarian's Imports to This Catalog...", file = 'ThisCatalog.lua' },
     },
 
-    VERSION = { major = 1, minor = 0, revision = 0, build = 1 },
+    VERSION = { major = 1, minor = 0, revision = 1, build = 2 },
 }

@@ -10,6 +10,7 @@ run=loop          Lightroom starting: the init script, and the loop for "sleeps"
 run=addnow        Library > Plug-in Extras > Add Photo Librarian's Imports Now
 run=thiscatalog   ... > Add Photo Librarian's Imports to This Catalog...
 run=reload        Plug-in Manager's Reload Plug-in: the old loop has to end
+run=enable        Plug-in Manager's Enable, or Add: the init script and the enable script, back to back
 answers=ok,other  what each dialog is answered with, in turn: ok, cancel or other
 choice=true|false whether the catalog was said yes or no for already
 catalog=<path>    the catalog's path
@@ -284,6 +285,19 @@ elseif run == 'addnow' then
     script('AddNow.lua')
 elseif run == 'thiscatalog' then
     script('ThisCatalog.lua')
+elseif run == 'enable' then
+    -- Lightroom Classic 16.1 runs the init script and then the enable script before either's
+    -- loop has had a turn: two starts, of which the second goes on.
+    local Handoff = require 'Handoff'
+    Handoff.start()
+    local first = table.remove(tasks, 1)
+    Handoff.start()
+    local second = table.remove(tasks, 1)
+    local ok, problem = pcall(first)      -- must end at once, and say nothing
+    out('first loop', ok and 'ended' or problem, 'sleeps ' .. state.sleeps)
+    state.sleeps = 0
+    ok, problem = pcall(second)
+    out('second loop', ok and 'ended' or problem, 'sleeps ' .. state.sleeps)
 elseif run == 'reload' then
     -- Lightroom's "Reload Plug-in": the shutdown script, the modules forgotten, the init script again.
     local Handoff = require 'Handoff'
