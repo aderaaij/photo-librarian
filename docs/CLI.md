@@ -33,6 +33,10 @@ can change that:
 - `film straighten` writes a straightened copy beside a scan, `<name>-straight.jpg`:
   the one new file photolib makes in the archive, so the backup picks it up and
   Lightroom finds it. The scan isn't touched, and nothing is ever written over.
+- `lightroom` never writes a Lightroom catalog. It keeps the line of files that imports
+  placed, and Photo Librarian's plug-in inside Lightroom Classic adds them to the
+  catalog Lightroom has open, where they are. `lightroom install` writes only that
+  plug-in's own folder, where Lightroom loads plug-ins from.
 - `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
   date, location — never the photo. Photos syncs them to every device. It needs ids,
   dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.
@@ -77,6 +81,8 @@ can change that:
   of the installed app at `~/Library/Application Support/PhotoLibrarian/photolib.sock`.
 - `--quiet` drops progress. Progress goes to standard error: rewritten in place in a
   terminal, a line now and then otherwise.
+- `--no-launch` leaves Photo Librarian closed when it isn't running, and exits 3: for
+  what asks all day, as Lightroom's plug-in does.
 
 ## Exit status
 
@@ -191,6 +197,14 @@ photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
 photolib library scan                                  # look for what's new now
 ```
 
+Have Lightroom Classic add what's imported, without Synchronize Folder:
+
+```sh
+photolib settings set add-imports-to-lightroom true
+photolib lightroom install        # then restart Lightroom Classic
+photolib lightroom                # what waits, and what Lightroom wouldn't take
+```
+
 Look at a photo:
 
 ```sh
@@ -213,7 +227,7 @@ mirrors only compare without `-mirrorsFile`; `status` says so.
 
 ## Commands
 
-Every command also takes `--json`, `--quiet` and `--socket <path>` (see Conventions).
+Every command also takes `--json`, `--quiet`, `--socket <path>` and `--no-launch` (see Conventions).
 
 ### `photolib status`
 
@@ -225,7 +239,7 @@ owed, which cards and folders are open, what the mirrors are doing, and any jobs
 `app` says whether this is a development build, and whether it really writes to Photos
 (`writesToPhotos`) and really copies mirrors (`mirrorsCopy`).
 
-USAGE: photolib status [--json] [--quiet] [--socket <path>]
+USAGE: photolib status [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -233,6 +247,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -250,7 +266,7 @@ A file's path shows the folder it's in, with the file picked out — the origina
 iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
 it, selects that photo in iCloud Photos.
 
-USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <place>                 library, photos, backup, history, settings, a folder's or file's path, or
@@ -262,6 +278,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -274,7 +292,7 @@ OVERVIEW: Cards Photo Librarian sees, and folders open for import.
 A card is any local volume with a DCIM folder. For a card, `safety` says whether it's safe to
 format in the camera: everything on it on both drives.
 
-USAGE: photolib sources [--json] [--quiet] [--socket <path>]
+USAGE: photolib sources [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -282,6 +300,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -337,6 +357,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -394,6 +416,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -405,7 +429,7 @@ OVERVIEW: Eject a card. Nothing on it is deleted: formatting happens in the came
 
 Says whether it was safe to format: everything on it on both drives.
 
-USAGE: photolib eject <card> [--json] [--quiet] [--socket <path>]
+USAGE: photolib eject <card> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <card>                  The card's name or path.
@@ -416,6 +440,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -425,7 +451,7 @@ OPTIONS:
 ```
 OVERVIEW: Close a folder opened for import. The folder itself is untouched.
 
-USAGE: photolib close <folder> [--json] [--quiet] [--socket <path>]
+USAGE: photolib close <folder> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <folder>                The folder's name or path.
@@ -436,6 +462,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -483,7 +511,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Every roll the library has details for.
 
-USAGE: photolib film list [--json] [--quiet] [--socket <path>]
+USAGE: photolib film list [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -491,6 +519,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -506,7 +536,7 @@ Nothing is kept until `film set`.
 
     photolib film show "film/2026/Roll8264 G200 2343"
 
-USAGE: photolib film show <folder> [--json] [--quiet] [--socket <path>]
+USAGE: photolib film show <folder> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <folder>                The folder: a path, or where it is under the import folder.
@@ -517,6 +547,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -530,7 +562,7 @@ OVERVIEW: Keep details for a folder's roll. What isn't given stays as it was, or
         --stock G200 --developed 2026-08-31
     photolib film set ~/Pictures/film/Roll01 --push +1
 
-USAGE: photolib film set <folder> [--developed <yyyy-MM-dd>] [--camera <name>] [--stock <name>] [--push <stops>] [--lab-roll <number>] [--shot-from <yyyy-MM-dd>] [--shot-to <yyyy-MM-dd>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib film set <folder> [--developed <yyyy-MM-dd>] [--camera <name>] [--stock <name>] [--push <stops>] [--lab-roll <number>] [--shot-from <yyyy-MM-dd>] [--shot-to <yyyy-MM-dd>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <folder>                The folder: a path, or where it is under the import folder.
@@ -552,6 +584,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -561,7 +595,7 @@ OPTIONS:
 ```
 OVERVIEW: Forget a folder's roll details. Nothing on disk changes.
 
-USAGE: photolib film forget <folder> [--json] [--quiet] [--socket <path>]
+USAGE: photolib film forget <folder> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <folder>                The folder: a path, or where it is under the import folder.
@@ -572,6 +606,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -603,7 +639,7 @@ border, and --margins fixes sides by hand.
     photolib film straighten *.jpg --detect
     photolib film straighten 19_10_2026_0161.jpg --angle -0.5 --margins 160,auto,auto,auto
 
-USAGE: photolib film straighten <file> ... [--angle <degrees>] [--output <path>] [--aspect <aspect>] [--margins <L,T,R,B>] [--detect] [--json] [--quiet] [--socket <path>]
+USAGE: photolib film straighten <file> ... [--angle <degrees>] [--output <path>] [--aspect <aspect>] [--margins <L,T,R,B>] [--detect] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <file>                  The scans.
@@ -622,6 +658,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -652,7 +690,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Imports, newest first.
 
-USAGE: photolib history list [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib history list [--limit <limit>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --limit <limit>         How many; 0 lists all. (default: 20)
@@ -661,6 +699,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -670,7 +710,7 @@ OPTIONS:
 ```
 OVERVIEW: One import: its folders, film rolls and files.
 
-USAGE: photolib history show <session> [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib history show <session> [--limit <limit>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <session>               The import's id, or the start of it.
@@ -682,6 +722,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -713,7 +755,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Files whose backup copy is still owed.
 
-USAGE: photolib backups pending [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib backups pending [--limit <limit>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --limit <limit>         Files to list at most; 0 lists all. (default: 100)
@@ -722,6 +764,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -731,7 +775,7 @@ OPTIONS:
 ```
 OVERVIEW: Make the owed backup copies now. The app does it on its own when the drive connects.
 
-USAGE: photolib backups resume [--no-wait] [--json] [--quiet] [--socket <path>]
+USAGE: photolib backups resume [--no-wait] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --no-wait               Return the job at once instead of following it.
@@ -740,6 +784,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -788,7 +834,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Every mirror: where from and to, and how it stands.
 
-USAGE: photolib mirrors list [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors list [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -796,6 +842,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -805,7 +853,7 @@ OPTIONS:
 ```
 OVERVIEW: One mirror: its settings, its latest run, and its latest compare since the app started.
 
-USAGE: photolib mirrors show <mirror> [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors show <mirror> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror.
@@ -816,6 +864,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -829,7 +879,7 @@ Waits its turn behind a running mirror or an import. A mirror that waits for an 
 Classic for its catalog) is skipped while it's open. Exit status 2 if a run failed, was skipped, or
 found conflicts.
 
-USAGE: photolib mirrors run [<mirror>] [--no-wait] [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors run [<mirror>] [--no-wait] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror; every enabled one if left out.
@@ -841,6 +891,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -852,7 +904,7 @@ OVERVIEW: Compare only, copying nothing: what's missing at the destination, and 
 
 The health check: what's only on one drive.
 
-USAGE: photolib mirrors check [<mirror>] [--no-wait] [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors check [<mirror>] [--no-wait] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror; every enabled one if left out.
@@ -864,6 +916,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -873,7 +927,7 @@ OPTIONS:
 ```
 OVERVIEW: Stop a mirror, or the whole backup, after the file in flight. What's copied stays.
 
-USAGE: photolib mirrors cancel [<mirror>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors cancel [<mirror>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror; everything running or waiting if left out.
@@ -884,6 +938,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -893,7 +949,7 @@ OPTIONS:
 ```
 OVERVIEW: Past runs and compares, newest first.
 
-USAGE: photolib mirrors history [<mirror>] [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors history [<mirror>] [--limit <limit>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror; every one if left out.
@@ -905,6 +961,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -957,6 +1015,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -998,6 +1058,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1007,7 +1069,7 @@ OPTIONS:
 ```
 OVERVIEW: Switch a mirror on: it runs on the schedule again.
 
-USAGE: photolib mirrors enable <mirror> [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors enable <mirror> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror.
@@ -1018,6 +1080,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1027,7 +1091,7 @@ OPTIONS:
 ```
 OVERVIEW: Switch a mirror off: it runs only when asked.
 
-USAGE: photolib mirrors disable <mirror> [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors disable <mirror> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror.
@@ -1038,6 +1102,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1047,7 +1113,7 @@ OPTIONS:
 ```
 OVERVIEW: Take a mirror off the list. Nothing on either drive changes.
 
-USAGE: photolib mirrors remove <mirror> [--json] [--quiet] [--socket <path>]
+USAGE: photolib mirrors remove <mirror> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <mirror>                The mirror.
@@ -1058,6 +1124,214 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom`
+
+```
+OVERVIEW: Hand imports to Lightroom Classic: what's waiting for its plug-in, and the plug-in
+itself.
+
+Photo Librarian never writes a Lightroom catalog. With add-imports-to-lightroom on, the new files
+of each import are put in line, and Photo Librarian's plug-in in Lightroom Classic adds them to the
+catalog where they are, as Synchronize Folder would, while Lightroom is open. Only what an import
+placed is added, never whatever else is in a folder. While Lightroom is closed they wait.
+
+`install` puts the plug-in where Lightroom loads plug-ins from; restart Lightroom after. In
+Lightroom, Library › Plug-in Extras › Add Photo Librarian's Imports to This Catalog says which
+catalog takes them. `pending`, `added` and `refused` are what the plug-in itself calls.
+
+    photolib settings set add-imports-to-lightroom true
+    photolib lightroom install
+    photolib lightroom                   # how it stands
+    photolib lightroom queue latest      # hand over the last import too
+
+USAGE: photolib lightroom <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  status (default)        How many files wait for Lightroom, what it wouldn't take, and whether its
+                          plug-in is installed and asking.
+  install                 Put Photo Librarian's plug-in where Lightroom Classic loads plug-ins from.
+  queue                   Hand over an earlier import too: one made before add-imports-to-lightroom
+                          was on.
+  retry                   Offer Lightroom again what it wouldn't take.
+  pending                 What Lightroom is to be given now. Its plug-in asks this every few
+                          seconds.
+  added                   The plug-in's word that files are in the catalog: added, or found already
+                          there.
+  refused                 The plug-in's word that Lightroom wouldn't take files, and why.
+
+  See 'photolib help lightroom <subcommand>' for detailed help.
+```
+
+### `photolib lightroom status`
+
+```
+OVERVIEW: How many files wait for Lightroom, what it wouldn't take, and whether its plug-in is
+installed and asking.
+
+USAGE: photolib lightroom status [--json] [--quiet] [--socket <path>] [--no-launch]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom install`
+
+```
+OVERVIEW: Put Photo Librarian's plug-in where Lightroom Classic loads plug-ins from.
+
+~/Library/Application Support/Adobe/Lightroom/Modules. It writes only its own folder there,
+PhotoLibrarian.lrplugin, and replaces only an earlier copy of itself. Lightroom reads plug-ins when
+it starts: restart it after. A development build installs only into a folder given with --to, for
+Lightroom's Plug-in Manager to add from there.
+
+USAGE: photolib lightroom install [--to <folder>] [--json] [--quiet] [--socket <path>] [--no-launch]
+
+OPTIONS:
+  --to <folder>           Put it in this folder instead.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom queue`
+
+```
+OVERVIEW: Hand over an earlier import too: one made before add-imports-to-lightroom was on.
+
+Its files that Lightroom wasn't told about are put in line. One already in the catalog is found
+there, not added twice.
+
+USAGE: photolib lightroom queue <import> [--json] [--quiet] [--socket <path>] [--no-launch]
+
+ARGUMENTS:
+  <import>                The import's id or the start of it, as `photolib history` lists them, or
+                          latest.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom retry`
+
+```
+OVERVIEW: Offer Lightroom again what it wouldn't take.
+
+USAGE: photolib lightroom retry [--json] [--quiet] [--socket <path>] [--no-launch]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom pending`
+
+```
+OVERVIEW: What Lightroom is to be given now. Its plug-in asks this every few seconds.
+
+Only files that are where their import put them: one deleted or moved since is taken out of line,
+and one whose drive isn't connected waits for it. --plain prints what the plug-in reads: a first
+line "#waiting", a tab, and how many wait in all, then a line a file: its id, the import that
+placed it and its path, with tabs between.
+
+USAGE: photolib lightroom pending [--limit <limit>] [--plain] [--catalog <path>] [--json] [--quiet] [--socket <path>] [--no-launch]
+
+OPTIONS:
+  --limit <limit>         Files to hand over at most; 0 for all. (default: 25)
+  --plain                 A line a file: id, import, path, with tabs between.
+  --catalog <path>        The catalog asking, for `lightroom status` to show.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom added`
+
+```
+OVERVIEW: The plug-in's word that files are in the catalog: added, or found already there.
+
+USAGE: photolib lightroom added <ids> ... [--json] [--quiet] [--socket <path>] [--no-launch]
+
+ARGUMENTS:
+  <ids>                   The files' ids, as `lightroom pending` gives them.
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib lightroom refused`
+
+```
+OVERVIEW: The plug-in's word that Lightroom wouldn't take files, and why.
+
+They're kept with the reason and not offered again until `lightroom retry`.
+
+USAGE: photolib lightroom refused <ids> ... [--reason <reason>] [--json] [--quiet] [--socket <path>] [--no-launch]
+
+ARGUMENTS:
+  <ids>                   The files' ids, as `lightroom pending` gives them.
+
+OPTIONS:
+  --reason <reason>       Why, in Lightroom's words. (default: Lightroom gave no reason.)
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1116,7 +1390,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: How much is in the library, its locations, and the last scan.
 
-USAGE: photolib library status [--json] [--quiet] [--socket <path>]
+USAGE: photolib library status [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -1124,6 +1398,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1179,6 +1455,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1192,7 +1470,7 @@ Compared by how they look, not by name or date. There's always a nearest, howeve
 distance says how near, 0 being the same picture. A photo that hasn't been looked at yet is looked
 at now, if it has a thumbnail.
 
-USAGE: photolib library similar <photo> [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib library similar <photo> [--limit <limit>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <photo>                 A copy's path, or an id from library find --json.
@@ -1204,6 +1482,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1217,7 +1497,7 @@ Folders whose date hasn't changed aren't read again; --everything reads every fo
 that are as they were are never read again. A location whose drive isn't connected is skipped, and
 keeps what was found there.
 
-USAGE: photolib library scan [--everything] [--no-wait] [--json] [--quiet] [--socket <path>]
+USAGE: photolib library scan [--everything] [--no-wait] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --everything            Read every folder, whatever its date says.
@@ -1227,6 +1507,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1242,7 +1524,7 @@ in Low Power Mode. Stopping it keeps what's been done. Only photos with a thumbn
 be looked at. With the make-thumbnails setting on, the app makes the missing ones by itself, in the
 background; `photolib library` says how far that is.
 
-USAGE: photolib library analyse [--everything] [--no-wait] [--json] [--quiet] [--socket <path>]
+USAGE: photolib library analyse [--everything] [--no-wait] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --everything            Have Vision look at every photo again, also those that have been.
@@ -1252,6 +1534,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1282,7 +1566,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Every location, and whether its drive is there.
 
-USAGE: photolib locations list [--json] [--quiet] [--socket <path>]
+USAGE: photolib locations list [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -1290,6 +1574,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1299,7 +1585,7 @@ OPTIONS:
 ```
 OVERVIEW: Add a folder to Locations.
 
-USAGE: photolib locations add <path> [--json] [--quiet] [--socket <path>]
+USAGE: photolib locations add <path> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <path>                  The folder.
@@ -1310,6 +1596,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1319,7 +1607,7 @@ OPTIONS:
 ```
 OVERVIEW: Take a folder off Locations. The folder itself is untouched.
 
-USAGE: photolib locations remove <path> [--json] [--quiet] [--socket <path>]
+USAGE: photolib locations remove <path> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <path>                  The folder.
@@ -1330,6 +1618,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1343,7 +1633,7 @@ Skips what the app skips: hidden files, exFAT's ._ files, @eaDir, #recycle. Side
 files are counted, not listed. --recursive reads every folder beneath it too: over a network share
 that's a few hundred files a second.
 
-USAGE: photolib ls <path> [--recursive] [--limit <limit>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib ls <path> [--recursive] [--limit <limit>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <path>                  The folder.
@@ -1356,6 +1646,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1373,7 +1665,7 @@ file in the temporary folder.
     photolib thumbnail /Volumes/Extreme\ SSD/pictures/2026/09/25/DSCF1234.RAF
     photolib thumbnail 7C9D…/L0/001 --size 1600
 
-USAGE: photolib thumbnail <file-or-id> [--size <size>] [--output <path>] [--json] [--quiet] [--socket <path>]
+USAGE: photolib thumbnail <file-or-id> [--size <size>] [--output <path>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <file-or-id>            A photo or video's path, or an iCloud Photos asset id.
@@ -1386,6 +1678,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1447,7 +1741,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Access, how many photos and videos, how many are in the archive, and the import running.
 
-USAGE: photolib photos status [--json] [--quiet] [--socket <path>]
+USAGE: photolib photos status [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -1455,6 +1749,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1495,6 +1791,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1531,6 +1829,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1585,6 +1885,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1628,6 +1930,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1675,6 +1979,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1715,6 +2021,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1756,6 +2064,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1782,6 +2092,7 @@ Settings:
   notify-backup-problems        Notify when a backup fails or goes stale.
   open-at-login                 Start in the menu bar at login.
   lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
+  add-imports-to-lightroom      Put each import's new files in line for Lightroom's plug-in.
   locations, library-path       Read-only here.
 
 Template tokens: {yyyy} year · {yy} short year · {MM} month · {dd} day · {camera} camera model ·
@@ -1806,7 +2117,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Every setting, its value and what it does.
 
-USAGE: photolib settings list [--json] [--quiet] [--socket <path>]
+USAGE: photolib settings list [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -1814,6 +2125,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1823,7 +2136,7 @@ OPTIONS:
 ```
 OVERVIEW: One setting's value.
 
-USAGE: photolib settings get <key> [--json] [--quiet] [--socket <path>]
+USAGE: photolib settings get <key> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <key>                   The setting.
@@ -1834,6 +2147,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1846,7 +2161,7 @@ OVERVIEW: Change a setting, as Settings in the app does.
 Switches take true or false. A folder has to be there now. An empty value ("") unsets a folder, or
 puts a template back to its default.
 
-USAGE: photolib settings set <key> <value> [--json] [--quiet] [--socket <path>]
+USAGE: photolib settings set <key> <value> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <key>                   The setting.
@@ -1858,6 +2173,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1891,7 +2208,7 @@ SUBCOMMANDS:
 ```
 OVERVIEW: Jobs since the app started, newest last.
 
-USAGE: photolib jobs list [--json] [--quiet] [--socket <path>]
+USAGE: photolib jobs list [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -1899,6 +2216,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1911,7 +2230,7 @@ OVERVIEW: A job's state, progress and result.
 With --wait, follows it to the end first. A finished job's `result` is what the command that
 started it would have printed with --json.
 
-USAGE: photolib jobs show <job> [--wait] [--json] [--quiet] [--socket <path>]
+USAGE: photolib jobs show <job> [--wait] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <job>                   The job: j3, or 3.
@@ -1923,6 +2242,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1932,7 +2253,7 @@ OPTIONS:
 ```
 OVERVIEW: Stop a job after the file in flight. What's already copied stays, verified.
 
-USAGE: photolib jobs cancel <job> [--json] [--quiet] [--socket <path>]
+USAGE: photolib jobs cancel <job> [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <job>                   The job: j3, or 3.
@@ -1943,6 +2264,8 @@ OPTIONS:
   -q, --quiet             No progress on standard error.
   --socket <path>         Talk to the app listening here, instead of the installed one. Also
                           PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
   --version               Show the version.
   -h, --help              Show help information.
 ```
@@ -1998,6 +2321,12 @@ comment on each field.
   keywords, suggestedName, updatedAt?}`; `film` gives a list. `saved: false` is a guess.
 - `backups pending` → `{count, backupFolderOnline, files, truncated}`; `backups resume`
   → a report.
+- `lightroom` → `{enabled, waiting, added, refused, lastAddedAt?, refusedFiles: [File],
+  plugIn: {path, installed?, bundled?, upToDate}, lightroomRunning, lastAskedAt?, catalog?,
+  jpegsAreSeparatePhotos?}`; exit 2 when Lightroom has refused something. `lightroom
+  pending` → `{enabled, waiting, held, files: [File]}`, where a **File** is `{id, path,
+  queuedAt?, addedAt?, error?}` and `held` counts files whose drive isn't connected.
+  `lightroom install` → the `plugIn`.
 - **Mirror** (`mirrors`, `mirrors show`) → `{id, name, source, destination, include,
   exclude, changed: keep|replaceWithNewer, pausedWhileRunning, waitWhilePresent,
   enabled, sourceOnline, destinationOnline, state: idle|queued|checking|copying,

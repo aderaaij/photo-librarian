@@ -23,6 +23,11 @@ targets:
     platform: macOS
     sources:
       - path: PhotoLibrarian
+      # Lightroom Classic's plug-in, in Lua: carried in Resources as it is, and put where
+      # Lightroom loads plug-ins from when the user asks (LightroomPlugIn).
+      - path: LightroomPlugin/PhotoLibrarian.lrplugin
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: PhotoLibrarianCore
         product: PhotoLibrarianCore

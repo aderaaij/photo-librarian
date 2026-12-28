@@ -128,6 +128,9 @@ public struct PhotosImporter: Sendable {
     public var chunkSize = 8 << 20
     /// Where film scans are filed, for an export made from one.
     public var rolls: RollFolders?
+    /// Whether originals this import newly places are put in line for Lightroom Classic's
+    /// plug-in (`LightroomHandoff`), as a card's are.
+    public var addToLightroom = false
 
     public init(store: LibraryStore?) {
         self.store = store
@@ -354,7 +357,8 @@ public struct PhotosImporter: Sendable {
                     primaryVerifiedAt: .now,
                     backupPath: backupFolder?.appending(path: resource.filename, directoryHint: .notDirectory)
                         .path(percentEncoded: false),
-                    backupVerifiedAt: nil
+                    backupVerifiedAt: nil,
+                    lightroomQueuedAt: addToLightroom && outcome == .copied ? .now : nil
                 )
                 let link = PhotosLink(
                     assetID: asset.id, cloudID: asset.cloudID, creationDate: asset.creationDate,

@@ -11,6 +11,11 @@ the menu bar and can open at login, so a card is picked up even with the window 
 **Next:** one place to find every photo — on the SSD, the NAS and the phone — and where every
 export of it went.
 
+Lightroom Classic stays the editor. If you use it, Settings › General › "Add imports to
+Lightroom Classic" has Lightroom add each import's new photos to its catalog, where they are,
+through a small plug-in the app installs, and gather what came in last in a collection, Photo
+Librarian › Latest Import. Photo Librarian itself never writes a catalog.
+
 ## Finding photos by describing them
 
 "Red bike in the snow", in All Photos' search field (⌘Return) or with `photolib library find

@@ -125,6 +125,14 @@ public struct ImportedFile: Codable, Sendable, Hashable, Identifiable, Fetchable
     /// When the file was looked for where the import put it, its drive there, and wasn't:
     /// deleted or moved since. A backup it still owed then is owed no longer.
     public var primaryMissingAt: Date? = nil
+    /// When an import placed it with "Add imports to Lightroom Classic" on: it's to be handed
+    /// to Lightroom's plug-in (`LightroomHandoff`). Nil: Lightroom isn't told about it.
+    public var lightroomQueuedAt: Date? = nil
+    /// When the plug-in said it's in the catalog: added just then, or found already there.
+    public var lightroomAddedAt: Date? = nil
+    /// Why Lightroom wouldn't take it, in the plug-in's words. It isn't offered again until
+    /// asked (`LibraryStore.offerLightroomAgain`).
+    public var lightroomError: String? = nil
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
@@ -345,6 +353,24 @@ public struct PendingBackup: Sendable {
     public var primaryRoot: String
 }
 
+/// A file Lightroom is still to be given, with the import folder its import recorded.
+public struct LightroomWaitingFile: Sendable {
+    public var file: ImportedFile
+    public var primaryRoot: String
+}
+
+/// How handing imports to Lightroom stands.
+public struct LightroomCounts: Sendable, Hashable {
+    /// Queued, and neither added nor refused yet.
+    public var waiting = 0
+    public var added = 0
+    /// Lightroom wouldn't take them: kept with its reason until they're offered again.
+    public var refused = 0
+    public var lastAddedAt: Date?
+
+    public init() {}
+}
+
 /// The app's own records: what was imported, where to, and which backups are still owed.
 ///
 /// This is an index of the files, never the files themselves. Deleting it loses history,
@@ -548,6 +574,13 @@ public final class LibraryStore: Sendable {
                 t.add(column: "primaryMissingAt", .datetime)
             }
         }
+        migrator.registerMigration("v9 imports handed to Lightroom") { db in
+            try db.alter(table: "importedFile") { t in
+                t.add(column: "lightroomQueuedAt", .datetime)
+                t.add(column: "lightroomAddedAt", .datetime)
+                t.add(column: "lightroomError", .text)
+            }
+        }
         return migrator
     }
 
@@ -692,6 +725,117 @@ public final class LibraryStore: Sendable {
                 .filter(Column("sessionId") == id && Column("backupPath") != nil && Column("backupVerifiedAt") == nil
                     && Column("primaryMissingAt") != nil)
                 .fetchCount(db)
+        }
+    }
+
+    // MARK: Lightroom Classic
+
+    /// Queued for Lightroom, not in it yet, not refused, and not known to have gone.
+    private static let waitsForLightroom = """
+        lightroomQueuedAt IS NOT NULL AND lightroomAddedAt IS NULL AND lightroomError IS NULL \
+        AND primaryMissingAt IS NULL
+        """
+
+    /// Files imports placed for Lightroom's plug-in to add, and not added yet, in the order
+    /// they were imported.
+    public func lightroomWaiting() throws -> [LightroomWaitingFile] {
+        try dbQueue.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT importedFile.*, importSession.primaryRoot AS sessionPrimaryRoot
+                FROM importedFile
+                JOIN importSession ON importSession.id = importedFile.sessionId
+                WHERE \(Self.waitsForLightroom)
+                ORDER BY importedFile.id
+                """)
+            return try rows.map { row in
+                LightroomWaitingFile(file: try ImportedFile(row: row), primaryRoot: row["sessionPrimaryRoot"])
+            }
+        }
+    }
+
+    public func lightroomCounts() throws -> LightroomCounts {
+        try dbQueue.read { db in
+            var counts = LightroomCounts()
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT COALESCE(SUM(\(Self.waitsForLightroom)), 0) AS waiting,
+                       COALESCE(SUM(lightroomAddedAt IS NOT NULL), 0) AS added,
+                       COALESCE(SUM(lightroomError IS NOT NULL AND lightroomAddedAt IS NULL), 0) AS refused,
+                       MAX(lightroomAddedAt) AS lastAddedAt
+                FROM importedFile
+                WHERE lightroomQueuedAt IS NOT NULL
+                """) else { return counts }
+            counts.waiting = row["waiting"]
+            counts.added = row["added"]
+            counts.refused = row["refused"]
+            counts.lastAddedAt = row["lastAddedAt"]
+            return counts
+        }
+    }
+
+    /// The plug-in's word that files are in the catalog: added just now, or found there.
+    /// Only files that were queued and weren't in it yet; returns how many that was.
+    @discardableResult
+    public func markInLightroom(_ fileIDs: [Int64], at date: Date = .now) throws -> Int {
+        try dbQueue.write { db in
+            var changed = 0
+            for id in fileIDs {
+                try db.execute(sql: """
+                    UPDATE importedFile SET lightroomAddedAt = ?, lightroomError = NULL
+                    WHERE id = ? AND lightroomQueuedAt IS NOT NULL AND lightroomAddedAt IS NULL
+                    """, arguments: [date, id])
+                changed += db.changesCount
+            }
+            return changed
+        }
+    }
+
+    /// Lightroom wouldn't take these: kept with its reason, and not offered again until
+    /// `offerLightroomAgain`. Returns how many were waiting.
+    @discardableResult
+    public func markRefusedByLightroom(_ fileIDs: [Int64], reason: String) throws -> Int {
+        try dbQueue.write { db in
+            var changed = 0
+            for id in fileIDs {
+                try db.execute(sql: """
+                    UPDATE importedFile SET lightroomError = ?
+                    WHERE id = ? AND lightroomQueuedAt IS NOT NULL AND lightroomAddedAt IS NULL
+                    """, arguments: [reason, id])
+                changed += db.changesCount
+            }
+            return changed
+        }
+    }
+
+    /// What Lightroom wouldn't take, newest first.
+    public func refusedByLightroom(limit: Int) throws -> [ImportedFile] {
+        try dbQueue.read { db in
+            try ImportedFile
+                .filter(Column("lightroomError") != nil && Column("lightroomAddedAt") == nil)
+                .order(Column("id").desc)
+                .limit(limit)
+                .fetchAll(db)
+        }
+    }
+
+    /// Puts what Lightroom refused back in line. Returns how many.
+    @discardableResult
+    public func offerLightroomAgain() throws -> Int {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE importedFile SET lightroomError = NULL WHERE lightroomError IS NOT NULL AND lightroomAddedAt IS NULL")
+            return db.changesCount
+        }
+    }
+
+    /// Queues an earlier import's files for Lightroom: those it wasn't told about, and that
+    /// aren't known to have gone. Returns how many.
+    @discardableResult
+    public func queueForLightroom(session id: String, at date: Date = .now) throws -> Int {
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                UPDATE importedFile SET lightroomQueuedAt = ?
+                WHERE sessionId = ? AND lightroomQueuedAt IS NULL AND primaryMissingAt IS NULL
+                """, arguments: [date, id])
+            return db.changesCount
         }
     }
 

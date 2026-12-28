@@ -42,7 +42,9 @@ to the archive, and keep personal details there, never in this file or in code.
   once nothing has written to them for an hour (`VerifiedCopier.removeStalePartials`): an
   import's backup and a mirror can be copying into one folder at the same time. And its
   own thumbnail cache (`ThumbnailCache.evict`): only names it writes, in the folders it
-  writes them to, never following a link, in a folder it has marked as its own.
+  writes them to, never following a link, in a folder it has marked as its own. And its own
+  Lightroom plug-in, when the user installs it over an earlier copy (`LightroomPlugIn.install`):
+  only a folder that is the plug-in, by its identifier, where Lightroom loads plug-ins from.
 - **The one exception: removing a photo from iCloud Photos once it's archived.** Only on
   the user's action, only after `PhotosRemoval.check` has just found the photo or video
   itself (of a RAW pair, the RAW) and every copy made of the asset verified on both drives,
@@ -680,6 +682,104 @@ captions (`LightroomCatalog`, `LightroomPhoto`, `LibraryModel.syncLightroom`).
   Filter (`libraryFilterColumns`); with a catalog the default is Date, Keyword, Camera, Lens,
   Flag.
 
+### Handing imports to Lightroom Classic
+
+With "Add imports to Lightroom Classic" on (`addImportsToLightroom`, off unless switched on:
+Settings › General, `photolib settings set add-imports-to-lightroom`), what an import newly
+places gets into Lightroom's catalog without Synchronize Folder (`LightroomHandoff`,
+`LightroomPlugIn`, `LightroomHandoffModel`, `photolib lightroom`,
+`LightroomPlugin/PhotoLibrarian.lrplugin`).
+
+- **The app still never writes a catalog. Lightroom does**, through a plug-in the app carries:
+  Lua, in `LightroomPlugin/PhotoLibrarian.lrplugin`, a folder in the app's Resources as it is.
+  It calls the SDK's `catalog:addPhoto` for each file where it is, which is what "Add" does in
+  Lightroom's own import. It never moves, copies, renames or removes, and a plug-in can't take
+  a photo out of a catalog at all.
+- **Only what an import placed, never whatever is in a folder.** `Importer.addToLightroom`
+  (and `PhotosImporter`'s) sets `ImportedFile.lightroomQueuedAt` on a file the import copied.
+  One found already there isn't new, and isn't put in line. That's what this has over
+  Synchronize Folder and over a plug-in that watches folders: a leftover in a day's folder
+  never comes along. `photolib lightroom queue <import>` puts an earlier import in line.
+- **A file stays in line until the plug-in says it's in the catalog** (`lightroomAddedAt`).
+  So Lightroom being closed, or quitting halfway, loses nothing: the file is offered again,
+  and one that's in the catalog by then is found there (`catalog:findPhotoByPath`) and
+  counted, never added twice. What Lightroom won't take is kept with its reason
+  (`lightroomError`) and isn't offered again until `photolib lightroom retry` or Settings'
+  Offer Again: it would fail every ten seconds otherwise. The plug-in says which files, and
+  why, in a dialog (`Handoff.tell`), once, and Settings names the newest: a bezel is gone in
+  three seconds, and the first refusal in Lightroom went unseen.
+- `LightroomHandoff.offer` gives only files that are where their import put them. One deleted
+  or moved since goes out of line (`markGoneFromPrimary`, by `Importer.isGone`); one whose
+  drive is away waits (`held`). A RAW comes before the JPEG beside it.
+- **The plug-in asks, the app answers.** Every ten seconds while Lightroom is open it runs
+  `photolib --quiet --no-launch lightroom pending --plain` — a line a file: its id, the import
+  that placed it and its path, with tabs between, since Lua has no JSON — adds what it's given, and says so with `lightroom added <ids>` or
+  `lightroom refused --reason`. `--no-launch` is why Lightroom being open never starts Photo
+  Librarian. The app doesn't log `lightroom.pending`.
+- **Which catalog takes them is the user's say, a catalog at a time**, kept in the plug-in's
+  own preferences by the catalog's path. The first time something waits it asks, once;
+  Library › Plug-in Extras changes the answer. A catalog nobody said yes for is never added to.
+- **What came in last is in a collection, Photo Librarian › Latest Import** (`collect` in
+  `Handoff.lua`; the user's ask, 2026-12-28): `addPhoto` makes no import record, so Lightroom's
+  own Previous Import stays as it was and nothing said where the photos went. It's emptied, not
+  added to for ever: a photo of an import it doesn't hold empties it first when Photo
+  Librarian's line has run empty since the last photo went in, and joins what's there when it
+  hasn't. So an import that trickles in while it's copied is one lot, and so are several that
+  waited together with Lightroom closed. Which imports it holds, and whether the line has run
+  empty, are in the plug-in's preferences by the catalog's path. Photos only ever leave the
+  collection, never the catalog. It's found by name, so one renamed or removed is made again;
+  the set and the collection are each made in a write of their own and then looked for, since
+  what a write makes can't be read until the write has ended. A photo the catalog had already
+  goes in too. A collection that can't be made or written is logged and holds nothing up.
+- **Installing is the user's action** (Settings' button, `photolib lightroom install`). The
+  plug-in goes to `~/Library/Application Support/Adobe/Lightroom/Modules`, where Lightroom
+  loads plug-ins from on its own, at launch, with a `Config.lua` naming this app's `photolib`.
+  It writes only its own folder, and replaces only a folder that is this plug-in
+  (`LightroomPlugIn.isOurs`, by `LrToolkitIdentifier`). **A development build installs only
+  into a folder it's given** (`--to`), its test socket in `Config.lua`, for Plug-in Manager's
+  Add: its plug-in asks the test instance, never the installed app.
+- `Info.lua`'s `VERSION` is what `LightroomPlugIn.version` reads. Raise it when the plug-in
+  changes, or Settings won't offer the update.
+- Lightroom's own "Treat JPEG files next to raw files as separate photos" decides whether a
+  JPEG beside a RAW is a photo of its own. The app reads it
+  (`AgImport_treatJPEGSidecarsAsSeparatePhotos`, in Lightroom's defaults) only to warn. It
+  matters for Synchronize Folder too: with it off, one took every JPEG photo of a month out
+  of a catalog that had them as photos, and made them their RAFs' sidecars.
+- **Lightroom's Lua is 5.1 and has no undeclared globals**: every name in the plug-in is a
+  local. `LightroomPlugin/mock.lua` stands in for Lightroom, with mocked `Lr*` modules and a
+  real `photolib`, to run the plug-in against a test instance (see Verifying). What it can't
+  tell is how Lightroom itself behaves: try a change on a throwaway catalog.
+- What it leans on in the SDK, from Adobe's API reference: `addPhoto` only inside
+  `withWriteAccessDo`, which throws when the catalog is busy unless given a `timeout`, and
+  with one returns `"aborted"`; `findPhotoByPath` only inside an `LrTasks` task;
+  `LrTasks.execute` returns the shell's exit status and holds up only its own task; a
+  plug-in's scripts share nothing but its preferences for certain, which is why the loop
+  that goes on is named there (`prefs.loop`), and a reloaded plug-in's old loop ends.
+- **Seen in Lightroom Classic 16.1 (2026-12-28)**, with seven files waiting. Plug-in Manager's
+  Add starts it at once: the log has "Asking", "Stopped asking", "Asking" within 40 ms (init,
+  then enable), and one loop goes on, a question every ten seconds. `addPhoto` took 1.25 s a
+  file, so a card of 400 is eight minutes of adding. With "Treat JPEG files next to raw files
+  as separate photos" on, a JPEG added after its RAF is a photo of its own. A file that isn't a
+  photo is refused with `canReadFile: <AgErrorID>dng_error_bad_format</AgErrorID>`
+  (`Handoff.plain` puts that in words). A file outside the catalog's folders gets a root
+  folder of its own, named for the folder it's in. **`addPhoto` makes no import record**: the
+  photos aren't in Lightroom's "Previous Import", which is what the Latest Import collection is
+  for. The refusal's clause in the bezel went unseen, which is what the dialog is for.
+- **Lightroom starts the plug-in only once its window has come to the front** (16.1, macOS,
+  2026-12-28), whatever `LrForceInitPlugin` says. Reopened with the plug-in still added, it
+  listed it among its installed plug-ins (`lrc_console.log`, in Lightroom's settings folder)
+  and, behind other apps for over two hours, never ran `Start.lua`: nothing in the log, and a
+  test instance listening heard nothing. Three seconds after it was first clicked on, it ran.
+  Adobe's guide has `LrForceInitPlugin` run the init script at startup "as long as the plug-in
+  contributes at least a menu item", which this one does; another plug-in's notes (15.6, macOS)
+  say what was seen here. So a Lightroom someone's working in has started it, and one opened
+  hidden, or never turned to since, hasn't: what's imported waits until it is. Either menu item
+  starts it too. `photolib lightroom` says when the plug-in last asked, and what to look at
+  when it isn't asking.
+  **Not yet seen:** the collection and the refusal's dialog in Lightroom itself (the mock
+  only), and what `addPhoto` does with a JPEG beside a RAW when Lightroom is set to treat it
+  as a sidecar.
+
 ## The command line (`photolib`)
 
 Everything the window does can be done from `photolib`, for the user at a terminal and for
@@ -759,6 +859,9 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
 - The Xcode project is generated: edit `project.yml`, then run `xcodegen generate`.
   `PhotoLibrarian.xcodeproj`, `PhotoLibrarian/Info.plist` and
   `PhotoLibrarian/PhotoLibrarian.entitlements` are not committed.
+- `LightroomPlugin/PhotoLibrarian.lrplugin` is Lightroom Classic's plug-in: Lua, not
+  compiled, a folder resource of the app (`project.yml`). `LightroomPlugin/mock.lua` beside it
+  isn't part of the app.
 - The app's icon is a slide in its mount: ivory, and graphite when icons are dark
   (`PhotoLibrarian/AppIcon.icon`, an Icon Composer document; a macOS icon set can't hold a
   dark variant, `actool` drops it without a word). `swift Tools/AppIcon.swift
@@ -802,6 +905,23 @@ its launch and pass `--socket /tmp/pl/photolib.sock` (or `PHOTOLIB_SOCKET`). Wit
 mirrors a test should change go on the launch line too (`-locationPaths …`,
 `-mirrorsFile …`). After changing a command, regenerate the manual:
 `PhotoLibrarianCore/.build/debug/photolib reference > docs/CLI.md`.
+
+The Lightroom plug-in runs without Lightroom against a test instance launched with
+`-addImportsToLightroom YES`. It needs a Lua 5.1, which macOS doesn't have: lua.org's
+`lua-5.1.5` builds with one `cc` line over its `src/*.c`, less `luac.c` and `print.c`.
+
+```sh
+photolib --socket /tmp/pl/photolib.sock lightroom install --to /tmp/pl/plugins
+lua LightroomPlugin/mock.lua /tmp/pl/plugins/PhotoLibrarian.lrplugin run=loop answers=ok sleeps=15
+photolib --socket /tmp/pl/photolib.sock lightroom        # what the app makes of it
+```
+
+The mock's own header lists what it takes: a dialog's answers, a file Lightroom refuses, one
+the catalog has already, a catalog that's busy, Reload Plug-in, and `state=<file>` to keep the
+catalog, its collections and the plug-in's preferences from one run to the next (an import, then
+the import after). For Lightroom itself, add that
+folder in File › Plug-in Manager **with a throwaway catalog open**, and say yes for that catalog
+only: a plug-in's scripts run in whichever catalog is open.
 
 **The user's own instance is always running**, because it opens at login. A mounted fake
 card turns up in that instance too, so test inserting with `-debugInsertCard`. Mount a
@@ -937,6 +1057,8 @@ name. Delete scratch copies of real photos when done.
    `photolib photos add`, called from a Lightroom export action, putting an export
    straight into iCloud Photos with its lineage recorded as it's made — which needs a new
    exception to "nothing is ever created" in Photos, and so the user's say.
-5. **Lightroom Classic plugin.** `catalog:addPhoto` for new imports, and an export
-   post-process action for lineage. Until then: Library › Folders › right-click the month ›
-   Synchronize Folder.
+5. **Lightroom Classic plug-in.** Started: with "Add imports to Lightroom Classic" on, the
+   plug-in adds what's imported to the catalog Lightroom has open (`catalog:addPhoto`). Next:
+   an export post-process action for lineage; a film scan straightened into a new file handed
+   over too. Without it: Library › Folders › right-click the month › Synchronize Folder, with
+   Lightroom's "Treat JPEG files next to raw files as separate photos" as the catalog has them.

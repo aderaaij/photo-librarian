@@ -29,7 +29,7 @@ public struct Photolib: ParsableCommand {
         subcommands: [
             Status.self, Open.self,
             Sources.self, Plan.self, Import.self, Eject.self, Close.self, Film.self,
-            History.self, Backups.self, Mirrors.self,
+            History.self, Backups.self, Mirrors.self, Lightroom.self,
             Library.self, Locations.self, Ls.self, Thumbnail.self,
             Photos.self,
             Settings.self, Jobs.self, Reference.self,
@@ -48,7 +48,7 @@ public struct Photolib: ParsableCommand {
         var global: [String] = []
         var rest = Array(arguments)
         while let first = rest.first {
-            if ["--json", "--quiet", "-q"].contains(first) || first.hasPrefix("--socket=") {
+            if ["--json", "--quiet", "-q", "--no-launch"].contains(first) || first.hasPrefix("--socket=") {
                 global.append(rest.removeFirst())
             } else if first == "--socket", rest.count > 1 {
                 global += rest.prefix(2)

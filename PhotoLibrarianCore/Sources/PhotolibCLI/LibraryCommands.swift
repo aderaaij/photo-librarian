@@ -215,6 +215,7 @@ struct Settings: ParsableCommand {
               notify-backup-problems        Notify when a backup fails or goes stale.
               open-at-login                 Start in the menu bar at login.
               lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
+              add-imports-to-lightroom      Put each import's new files in line for Lightroom's plug-in.
               locations, library-path       Read-only here.
 
             Template tokens: \(FolderTemplate.tokens).

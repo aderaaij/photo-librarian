@@ -53,6 +53,8 @@ final class AppModel {
     let library: LibraryModel
     /// The film rolls the library has details for.
     let filmRolls: FilmRollsModel
+    /// What waits for Lightroom Classic's plug-in to add to its catalog.
+    let lightroom: LightroomHandoffModel
     let windows = WindowPresenter()
     let loginItem = LoginItem()
 
@@ -81,6 +83,7 @@ final class AppModel {
         photos = PhotosLibraryModel(settings: settings, store: store)
         backup = BackupModel(settings: settings, store: store)
         filmRolls = FilmRollsModel(store: store)
+        lightroom = LightroomHandoffModel(settings: settings, store: store)
         library = LibraryModel(settings: settings, filmRolls: filmRolls)
         filmRolls.onChange = { [weak self] in self?.library.rollsChanged() }
         filmRolls.refresh()
@@ -92,6 +95,7 @@ final class AppModel {
             self?.refreshDestinations()
             self?.backup.importFinished()
             self?.library.drivesChanged()
+            self?.lightroom.refresh()
         }
         backup.isImporting = { [weak self] in
             guard let self else { return false }
@@ -118,6 +122,7 @@ final class AppModel {
             }
         }
         refreshHistory()
+        lightroom.refresh()
         // What's linked to iCloud Photos, for Locations to show each original's exports.
         // Only the app's own records: Photos isn't asked for anything until its view opens.
         photos.importer.reloadArchive()
@@ -248,6 +253,7 @@ final class AppModel {
             self?.backup.importFinished()
             self?.library.drivesChanged()
             self?.filmRolls.refresh()
+            self?.lightroom.refresh()
         }
     }
 

@@ -129,6 +129,7 @@ struct GeneralSettings: View {
             .onChange(of: settings.makeThumbnails) { app.library.analysisSettingChanged() }
 
             LightroomSection()
+            LightroomHandoffSection()
         }
         .formStyle(.grouped)
         .frame(width: 580)
@@ -216,6 +217,81 @@ struct LightroomSection: View {
         case .read: return read
         case .failed(let message): return message
         }
+    }
+}
+
+/// Handing each import's new files to Lightroom Classic's catalog, through the plug-in the
+/// app carries. Off unless switched on.
+struct LightroomHandoffSection: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var settings = app.settings
+        let lightroom = app.lightroom
+        Section {
+            Toggle("Add imports to Lightroom Classic", isOn: $settings.addImportsToLightroom)
+            LabeledContent("Plug-in") {
+                HStack(spacing: 8) {
+                    Text(plugIn(lightroom.plugIn))
+                        .foregroundStyle(.secondary)
+                    Button(lightroom.plugIn.installed == nil ? "Install" : lightroom.plugIn.upToDate ? "Install Again" : "Update") {
+                        lightroom.installFromSettings()
+                    }
+                }
+            }
+            if let problem = lightroom.installError {
+                Text(problem)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
+            if lightroom.counts.refused > 0 {
+                LabeledContent {
+                    Button("Offer Again") { lightroom.offerAgain() }
+                        .help("Puts them back in line for Lightroom, which tries them once more.")
+                } label: {
+                    Text("Lightroom wouldn't take \(lightroom.counts.refused.formatted()) \(lightroom.counts.refused == 1 ? "file" : "files")")
+                    Text(refused(lightroom))
+                        .textSelection(.enabled)
+                }
+            }
+            if let status = status(lightroom) {
+                Text(status)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("The new photos of each import are added to the catalog Lightroom has open, where they are, by Photo Librarian's plug-in. Lightroom changes its own catalog; Photo Librarian never writes it. While Lightroom is closed they wait. What came in last is in the collection Photo Librarian › Latest Import. After installing the plug-in, restart Lightroom, then choose Library › Plug-in Extras › Add Photo Librarian's Imports to This Catalog.")
+        }
+        .onChange(of: settings.addImportsToLightroom) { lightroom.refresh() }
+        .task { lightroom.refresh() }
+    }
+
+    private func plugIn(_ plugIn: LightroomPlugInInfo) -> String {
+        switch (plugIn.installed, plugIn.bundled) {
+        case (nil, _): "Not installed"
+        case (let installed?, let bundled?) where installed != bundled: "\(installed) installed; this is \(bundled)"
+        case (let installed?, _): "Installed (\(installed))"
+        }
+    }
+
+    /// The newest few, a line each, with Lightroom's reason.
+    private func refused(_ lightroom: LightroomHandoffModel) -> String {
+        var lines = lightroom.newestRefused.map { "\($0.fileName): \($0.lightroomError ?? "no reason given")" }
+        let more = lightroom.counts.refused - lightroom.newestRefused.count
+        if more > 0 { lines.append("and \(more.formatted()) more: photolib lightroom lists them") }
+        return lines.joined(separator: "\n")
+    }
+
+    private func status(_ lightroom: LightroomHandoffModel) -> String? {
+        var parts: [String] = []
+        if lightroom.counts.waiting > 0 {
+            parts.append("\(lightroom.counts.waiting.formatted()) waiting for Lightroom\(lightroom.isLightroomRunning ? "" : ", which isn't open").")
+        }
+        if lightroom.isEnabled, lightroom.jpegsAreSeparatePhotos == false {
+            parts.append("Lightroom's “Treat JPEG files next to raw files as separate photos” is off, in its Settings › General: a JPEG beside a RAW may not become a photo of its own.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
 
