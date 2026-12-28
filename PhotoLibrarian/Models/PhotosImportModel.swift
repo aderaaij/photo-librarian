@@ -119,6 +119,7 @@ final class PhotosImportModel {
         let archive = archive
         var importer = PhotosImporter(store: store)
         importer.rolls = RollFolders([settings.primary(for: .film), settings.backup(for: .film)].compactMap { $0 })
+        importer.addToLightroom = settings.addImportsToLightroom
         phase = .preparing
         progress = nil
         report = nil

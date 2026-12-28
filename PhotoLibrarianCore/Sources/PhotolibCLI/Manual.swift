@@ -7,7 +7,7 @@ enum Manual {
     static func markdown() -> String {
         var out = [guide]
         out.append("## Commands\n")
-        out.append("Every command also takes `--json`, `--quiet` and `--socket <path>` (see Conventions).\n")
+        out.append("Every command also takes `--json`, `--quiet`, `--socket <path>` and `--no-launch` (see Conventions).\n")
         for (path, command) in commands(Photolib.self, path: ["photolib"]) where path.count > 1 {
             let help = Photolib.helpMessage(for: command, includeHidden: false, columns: 100)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,6 +62,10 @@ enum Manual {
         - `film straighten` writes a straightened copy beside a scan, `<name>-straight.jpg`:
           the one new file photolib makes in the archive, so the backup picks it up and
           Lightroom finds it. The scan isn't touched, and nothing is ever written over.
+        - `lightroom` never writes a Lightroom catalog. It keeps the line of files that imports
+          placed, and Photo Librarian's plug-in inside Lightroom Classic adds them to the
+          catalog Lightroom has open, where they are. `lightroom install` writes only that
+          plug-in's own folder, where Lightroom loads plug-ins from.
         - `photos edit` changes only a photo's details — caption, keywords, rating, favourite,
           date, location — never the photo. Photos syncs them to every device. It needs ids,
           dates, `--name` or `--limit`: a kind of asset alone would reach the whole library.
@@ -106,6 +110,8 @@ enum Manual {
           of the installed app at `~/Library/Application Support/PhotoLibrarian/photolib.sock`.
         - `--quiet` drops progress. Progress goes to standard error: rewritten in place in a
           terminal, a line now and then otherwise.
+        - `--no-launch` leaves Photo Librarian closed when it isn't running, and exits 3: for
+          what asks all day, as Lightroom's plug-in does.
 
         ## Exit status
 
@@ -220,6 +226,14 @@ enum Manual {
         photolib library scan                                  # look for what's new now
         ```
 
+        Have Lightroom Classic add what's imported, without Synchronize Folder:
+
+        ```sh
+        photolib settings set add-imports-to-lightroom true
+        photolib lightroom install        # then restart Lightroom Classic
+        photolib lightroom                # what waits, and what Lightroom wouldn't take
+        ```
+
         Look at a photo:
 
         ```sh
@@ -280,6 +294,12 @@ enum Manual {
           keywords, suggestedName, updatedAt?}`; `film` gives a list. `saved: false` is a guess.
         - `backups pending` → `{count, backupFolderOnline, files, truncated}`; `backups resume`
           → a report.
+        - `lightroom` → `{enabled, waiting, added, refused, lastAddedAt?, refusedFiles: [File],
+          plugIn: {path, installed?, bundled?, upToDate}, lightroomRunning, lastAskedAt?, catalog?,
+          jpegsAreSeparatePhotos?}`; exit 2 when Lightroom has refused something. `lightroom
+          pending` → `{enabled, waiting, held, files: [File]}`, where a **File** is `{id, path,
+          queuedAt?, addedAt?, error?}` and `held` counts files whose drive isn't connected.
+          `lightroom install` → the `plugIn`.
         - **Mirror** (`mirrors`, `mirrors show`) → `{id, name, source, destination, include,
           exclude, changed: keep|replaceWithNewer, pausedWhileRunning, waitWhilePresent,
           enabled, sourceOnline, destinationOnline, state: idle|queued|checking|copying,

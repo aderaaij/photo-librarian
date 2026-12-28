@@ -96,6 +96,10 @@ public enum ImportError: Error, LocalizedError {
 public struct Importer: Sendable {
     public let store: LibraryStore?
     public var copier = VerifiedCopier()
+    /// Whether files this import newly places are put in line for Lightroom Classic's
+    /// plug-in to add to its catalog (`LightroomHandoff`). One found already there isn't:
+    /// it's not new.
+    public var addToLightroom = false
 
     public init(store: LibraryStore?) {
         self.store = store
@@ -167,10 +171,12 @@ public struct Importer: Sendable {
             update(0)
             do {
                 let result = try await copier.copy(file.source.url, to: [file.primary], progress: update)
+                var isNew = false
                 switch result.outcomes[file.primary] {
                 case .copied?:
                     report.copied += 1
                     report.bytesCopied += result.size
+                    isNew = true
                 case .alreadyPresent?:
                     report.alreadyThere += 1
                 case nil:
@@ -188,7 +194,8 @@ public struct Importer: Sendable {
                     primaryPath: file.primary.path(percentEncoded: false),
                     primaryVerifiedAt: .now,
                     backupPath: file.backup?.path(percentEncoded: false),
-                    backupVerifiedAt: nil
+                    backupVerifiedAt: nil,
+                    lightroomQueuedAt: addToLightroom && isNew ? .now : nil
                 ))
                 placed.append((file.source.url, entry.item.folderPath, record))
             } catch is CancellationError {

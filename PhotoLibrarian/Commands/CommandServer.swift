@@ -89,7 +89,8 @@ final class CommandServer {
                     \(CommandProtocol.version). Use the photolib inside the running app.
                     """)
             }
-            Log.app.notice("photolib: \(head.method, privacy: .public)")
+            // Lightroom's plug-in asks every few seconds: that's not worth a line each time.
+            if head.method != "lightroom.pending" { Log.app.notice("photolib: \(head.method, privacy: .public)") }
             try await route(head, Request(data: data), reply)
         } catch let error as CommandError {
             reply.error(error)
@@ -161,6 +162,14 @@ final class CommandServer {
         case "film.set": reply.result(try await filmSet(request.params()))
         case "film.forget": reply.result(try await filmForget(request.params()))
         case "film.straighten": reply.result(try await filmStraighten(request.params()))
+
+        case "lightroom.status": reply.result(try await lightroomStatus())
+        case "lightroom.pending": reply.result(try await lightroomPending(request.params()))
+        case "lightroom.added": reply.result(try await lightroomAdded(request.params()))
+        case "lightroom.refused": reply.result(try await lightroomRefused(request.params()))
+        case "lightroom.retry": reply.result(try await lightroomRetry())
+        case "lightroom.queue": reply.result(try await lightroomQueue(request.params()))
+        case "lightroom.install": reply.result(try lightroomInstall(request.params()))
 
         case "settings.get": reply.result(try settingsGet(request.params()))
         case "settings.set": reply.result(try await settingsSet(request.params()))

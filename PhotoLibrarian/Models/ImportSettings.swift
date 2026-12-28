@@ -21,6 +21,7 @@ final class ImportSettings {
         static let libraryPath = "libraryPath"
         static let indexPath = "indexPath"
         static let lightroomCatalog = "lightroomCatalogPath"
+        static let addToLightroom = "addImportsToLightroom"
         static let locationPaths = "locationPaths"
         static let analysePhotos = "analysePhotos"
         static let makeThumbnails = "makeThumbnails"
@@ -89,6 +90,9 @@ final class ImportSettings {
     /// A Lightroom Classic catalog whose keywords, flags, ratings, labels and collections All
     /// Photos shows (`LightroomCatalog`). Empty: none, and All Photos goes by the files alone.
     var lightroomCatalogPath: String { didSet { save(lightroomCatalogPath, Key.lightroomCatalog) } }
+    /// Whether an import's new files are put in line for Lightroom Classic's plug-in to add to
+    /// its catalog (`LightroomHandoff`). Off unless switched on: the app needs no Lightroom.
+    var addImportsToLightroom: Bool { didSet { save(addImportsToLightroom, Key.addToLightroom) } }
     /// Whether photos are looked at in the background, on this Mac, for what's in them
     /// (`PhotoAnalysisModel`).
     var analysePhotos: Bool { didSet { save(analysePhotos, Key.analysePhotos) } }
@@ -142,6 +146,7 @@ final class ImportSettings {
         copyLiveMovies = defaults.bool(forKey: Key.copyLiveMovies)
         copyRawOnly = defaults.bool(forKey: Key.copyRawOnly)
         lightroomCatalogPath = defaults.string(forKey: Key.lightroomCatalog) ?? ""
+        addImportsToLightroom = defaults.bool(forKey: Key.addToLightroom)
         analysePhotos = defaults.bool(forKey: Key.analysePhotos)
         makeThumbnails = defaults.bool(forKey: Key.makeThumbnails)
         mirrors = Self.readMirrors(defaults)

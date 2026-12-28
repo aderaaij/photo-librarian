@@ -1642,6 +1642,135 @@ public struct LibraryStatusResult: Codable, Sendable, Hashable {
     }
 }
 
+// MARK: - Lightroom Classic: handing imports over
+
+/// A file an import placed, as Lightroom's plug-in is told about it.
+public struct LightroomFileInfo: Codable, Sendable, Hashable {
+    /// What `lightroom added` and `lightroom refused` name it by.
+    public var id: Int64
+    public var path: String
+    public var queuedAt: Date?
+    public var addedAt: Date?
+    /// Why Lightroom wouldn't take it, in the plug-in's words.
+    public var error: String?
+    /// The import that placed it: the plug-in's Latest Import collection goes by it.
+    public var session: String?
+
+    public init(_ file: ImportedFile) {
+        id = file.id ?? 0
+        path = file.primaryPath
+        session = file.sessionId
+        queuedAt = file.lightroomQueuedAt
+        addedAt = file.lightroomAddedAt
+        error = file.lightroomError
+    }
+}
+
+public struct LightroomPendingParams: Codable, Sendable, Hashable {
+    /// Files to hand over at most; 0 for all.
+    public var limit: Int?
+    /// The catalog Lightroom has open, when its plug-in asks: `lightroom status` shows it.
+    public var catalog: String?
+
+    public init(limit: Int?, catalog: String? = nil) {
+        self.limit = limit
+        self.catalog = catalog
+    }
+}
+
+public struct LightroomPendingResult: Codable, Sendable, Hashable {
+    /// Whether imports are handed to Lightroom at all (`add-imports-to-lightroom`).
+    public var enabled: Bool
+    /// Everything still to hand over.
+    public var waiting: Int
+    /// Of those, files whose drive isn't connected: they wait for it.
+    public var held: Int
+    /// To add now, a RAW before the JPEG beside it.
+    public var files: [LightroomFileInfo]
+
+    public init(enabled: Bool, waiting: Int, held: Int, files: [LightroomFileInfo]) {
+        self.enabled = enabled
+        self.waiting = waiting
+        self.held = held
+        self.files = files
+    }
+}
+
+public struct LightroomReportParams: Codable, Sendable, Hashable {
+    public var ids: [Int64]
+    /// For `lightroom refused`: why Lightroom wouldn't take them.
+    public var reason: String?
+
+    public init(ids: [Int64], reason: String? = nil) {
+        self.ids = ids
+        self.reason = reason
+    }
+}
+
+public struct LightroomPlugInInfo: Codable, Sendable, Hashable {
+    /// Where the plug-in is, or would be: the folder Lightroom loads plug-ins from on its own.
+    public var path: String
+    /// The version there; nil when it isn't installed.
+    public var installed: String?
+    /// The version this app carries.
+    public var bundled: String?
+    /// Installed, and the version the app carries.
+    public var upToDate: Bool
+
+    public init(path: String, installed: String?, bundled: String?) {
+        self.path = path
+        self.installed = installed
+        self.bundled = bundled
+        upToDate = installed != nil && installed == bundled
+    }
+}
+
+public struct LightroomInstallParams: Codable, Sendable, Hashable {
+    /// A folder to put the plug-in in, instead of the one Lightroom loads from on its own.
+    public var to: String?
+
+    public init(to: String?) {
+        self.to = to
+    }
+}
+
+public struct LightroomStatusResult: Codable, Sendable, Hashable {
+    /// Whether imports are handed to Lightroom at all (`add-imports-to-lightroom`).
+    public var enabled: Bool
+    public var waiting: Int
+    public var added: Int
+    public var refused: Int
+    public var lastAddedAt: Date?
+    /// The newest of what Lightroom wouldn't take, with its reasons.
+    public var refusedFiles: [LightroomFileInfo]
+    public var plugIn: LightroomPlugInInfo
+    public var lightroomRunning: Bool
+    /// When the plug-in last asked what's new, since the app started; nil if it hasn't.
+    public var lastAskedAt: Date?
+    /// The catalog it asked for.
+    public var catalog: String?
+    /// Lightroom's own "Treat JPEG files next to raw files as separate photos". Off, a JPEG
+    /// beside a RAW may not become a photo of its own. Nil when it can't be read.
+    public var jpegsAreSeparatePhotos: Bool?
+
+    public init(
+        enabled: Bool, counts: LightroomCounts, refusedFiles: [LightroomFileInfo], plugIn: LightroomPlugInInfo,
+        lightroomRunning: Bool, lastAskedAt: Date?, catalog: String?, jpegsAreSeparatePhotos: Bool?
+    ) {
+        self.enabled = enabled
+        waiting = counts.waiting
+        added = counts.added
+        refused = counts.refused
+        lastAddedAt = counts.lastAddedAt
+        self.refusedFiles = refusedFiles
+        self.plugIn = plugIn
+        self.lightroomRunning = lightroomRunning
+        self.lastAskedAt = lastAskedAt
+        self.catalog = catalog
+        self.jpegsAreSeparatePhotos = jpegsAreSeparatePhotos
+    }
+}
+
 // MARK: - Settings
 
 public struct SettingInfo: Codable, Sendable, Hashable {

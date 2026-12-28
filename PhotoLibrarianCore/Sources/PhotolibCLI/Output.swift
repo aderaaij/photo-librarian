@@ -16,6 +16,9 @@ struct GlobalOptions: ParsableArguments {
     ))
     var socket: String?
 
+    @Flag(help: "Leave Photo Librarian closed if it isn't running, and exit 3. For what asks all day, like the Lightroom plug-in.")
+    var noLaunch = false
+
     var client: Client { Client(options: self) }
 
     /// Asks the app, prints the answer, and exits with the status `status` gives it.

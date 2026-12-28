@@ -79,7 +79,9 @@ struct Client {
         do {
             return try CommandClientConnection(path: socketPath)
         } catch CommandSocketError.notListening {
-            guard isDefaultSocket, let app = Self.appToLaunch() else { throw Unreachable(path: socketPath, launched: false) }
+            guard isDefaultSocket, !options.noLaunch, let app = Self.appToLaunch() else {
+                throw Unreachable(path: socketPath, launched: false)
+            }
             try launch(app)
             let deadline = Date.now.addingTimeInterval(30)
             while Date.now < deadline {

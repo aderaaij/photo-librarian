@@ -382,7 +382,8 @@ final class ImportModel: Identifiable {
         let chosen = selectedItems
         guard !chosen.isEmpty else { return }
         let backup = settings.backup(for: profile)
-        let importer = Importer(store: store)
+        var importer = Importer(store: store)
+        importer.addToLightroom = settings.addImportsToLightroom
         let name = source.name
         let origin: ImportOrigin = source.isCard ? .card : .folder
         let profile = profile

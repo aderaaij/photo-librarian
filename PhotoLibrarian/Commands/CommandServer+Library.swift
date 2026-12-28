@@ -348,6 +348,9 @@ extension CommandServer {
             get: { .string($0.settings.lightroomCatalogPath) },
             set: { server, value in try await server.setLightroomCatalog(value) }
         ),
+        .bool("add-imports-to-lightroom", ImportSettings.Key.addToLightroom,
+              "Put each import's new files in line for Photo Librarian's plug-in in Lightroom Classic, which adds them to its catalog where they are. `photolib lightroom` shows how it stands.",
+              \.addImportsToLightroom),
         Setting(
             key: "locations", defaultsKey: nil, type: "paths", choices: nil,
             description: "Folders added to Locations. `photolib locations add|remove` changes them.",
@@ -407,6 +410,8 @@ extension CommandServer {
             if settings.notifyBackupProblems { app.backup.prepareNotifications() }
         case "lightroom-catalog":
             app.library.lightroomChanged()
+        case "add-imports-to-lightroom":
+            app.lightroom.refresh()
         case "analyse-photos", "make-thumbnails":
             app.library.analysisSettingChanged()
         default:
