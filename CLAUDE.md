@@ -759,6 +759,15 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
 - The Xcode project is generated: edit `project.yml`, then run `xcodegen generate`.
   `PhotoLibrarian.xcodeproj`, `PhotoLibrarian/Info.plist` and
   `PhotoLibrarian/PhotoLibrarian.entitlements` are not committed.
+- The app's icon is a slide in its mount: ivory, and graphite when icons are dark
+  (`PhotoLibrarian/AppIcon.icon`, an Icon Composer document; a macOS icon set can't hold a
+  dark variant, `actool` drops it without a word). `swift Tools/AppIcon.swift
+  PhotoLibrarian/AppIcon.icon` draws it: the mount is the document's fill, the window and
+  what's printed on the mount are flat pictures over it, a set for each appearance, and
+  macOS makes the clear and tinted styles from those. Change the drawing and run it again,
+  never the PNGs. `icon.json` has no published format: the keys in it are ones `ictool`
+  was seen to honour, and the script's header says how to render each style with it. macOS
+  keeps a built app's icon by its path, so judge a change from a fresh copy of the build.
 - No App Sandbox. This is a personal tool that reads cards and writes to arbitrary drives.
   macOS asks once for removable-volume and network-volume access, and for Photos when
   that view is first opened (the usage strings are in `project.yml`).
