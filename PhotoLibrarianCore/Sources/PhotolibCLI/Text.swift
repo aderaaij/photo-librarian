@@ -193,6 +193,7 @@ enum Text {
         var lines = ["Copied \(report.copied) (\(Format.bytes(report.bytesCopied))), \(report.alreadyThere) already there and verified."]
         let backups = "Backed up \(report.backedUp), \(report.alreadyBackedUp) already there"
         lines.append(report.backupPending > 0 ? "\(backups); \(report.backupPending) waiting for the backup drive." : backups + ".")
+        if let gone = goneLine(report) { lines.append(gone) }
         if !report.folders.isEmpty { lines.append("Into \(report.folders.joined(separator: ", "))") }
         if report.exports > 0 {
             lines.append("\(Format.count(report.exports, "export")) of photos in the archive linked to them, not copied.")
@@ -204,6 +205,12 @@ enum Text {
         }
         if let session = report.session { lines.append("Import \(session)") }
         return lines.joined(separator: "\n")
+    }
+
+    /// Backups that waited for a drive and found their file gone.
+    static func goneLine(_ report: ImportReportInfo) -> String? {
+        guard report.goneBeforeBackup > 0 else { return nil }
+        return "\(Format.count(report.goneBeforeBackup, "file")) had gone from the import folder before the backup was made: owed no longer."
     }
 
     // MARK: History and backups
@@ -227,7 +234,7 @@ enum Text {
             "\(session.source), \(Format.date(session.startedAt)) — \(Format.count(session.files, "file")), \(Format.bytes(session.bytes))",
             "Import folder: \(session.importFolder)",
             "Backup folder: \(session.backupFolder ?? "none")",
-            "Backups owed: \(session.pendingBackups)",
+            "Backups owed: \(session.pendingBackups)" + (session.goneBeforeBackup > 0 ? " (\(session.goneBeforeBackup) more had gone from the import folder before the backup was made)" : ""),
             "Id: \(session.id)",
         ]
         if !detail.rolls.isEmpty {
@@ -240,13 +247,13 @@ enum Text {
         out.append(contentsOf: detail.folders.map { "  " + $0 })
         out.append(detail.truncated ? "Files (first \(detail.files.count); --limit 0 lists all):" : "Files:")
         out.append(Format.table(detail.files.map { file in
-            [file.name, Format.bytes(file.size), file.backupVerifiedAt == nil ? (file.backupPath == nil ? "no backup" : "backup owed") : "backed up", file.primaryPath]
+            [file.name, Format.bytes(file.size), file.backupVerifiedAt == nil ? (file.backupPath == nil ? "no backup" : file.primaryMissingAt == nil ? "backup owed" : "gone before backup") : "backed up", file.primaryPath]
         }, indent: "  "))
         return out.joined(separator: "\n")
     }
 
     static func pending(_ result: PendingBackupsResult) -> String {
-        guard result.count > 0 else { return "No backups owed: every import is on both drives." }
+        guard result.count > 0 else { return "No backups owed." }
         var out = ["\(Format.count(result.count, "file")) waiting for the backup drive, which is \(result.backupFolderOnline ? "connected: they'll run shortly, or `photolib backups resume`" : "not connected")."]
         out.append(Format.table(result.files.map { [$0.name, Format.bytes($0.size), $0.backupPath ?? ""] }, indent: "  "))
         if result.truncated { out.append("  …--limit 0 lists all") }
@@ -254,8 +261,10 @@ enum Text {
     }
 
     static func backupReport(_ report: ImportReportInfo) -> String {
-        if report.backedUp + report.alreadyBackedUp + report.failures.count == 0 { return "No backups owed." }
+        let gone = goneLine(report)
+        if report.backedUp + report.alreadyBackedUp + report.failures.count == 0 { return gone ?? "No backups owed." }
         var out = ["Backed up \(report.backedUp), \(report.alreadyBackedUp) already there."]
+        if let gone { out.append(gone) }
         if !report.failures.isEmpty {
             out.append("\(Format.count(report.failures.count, "file")) failed:")
             out.append(contentsOf: report.failures.prefix(20).map { "  \($0.file): \($0.message)" })

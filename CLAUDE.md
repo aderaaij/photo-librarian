@@ -77,6 +77,15 @@ NAS kept in step by a one-way sync that never deletes:
   like any backup — so a copy a mirror already made there is verified, not copied again —
   and the history is told where they went. `ImporterTests` pins both, and that a different
   file under the name is left alone and the backup stays owed.
+- **And only while its file is still where the import put it.** The copy is made from the
+  import folder, so a backup waits for that drive too. A file deleted or moved since leaves
+  nothing to copy: its backup would fail at every launch, for good, with the menu bar's
+  warning up (751 culled shots once did). `Importer.isGone` says so only when the
+  path is under the import folder, the file system answers that nothing has that name, and
+  the folder's drive is there before and after the look (an unplugged drive's files read as
+  missing too). Such a file is owed no longer (`ImportedFile.primaryMissingAt`,
+  `LibraryStore.markGoneFromPrimary`). Nothing says it was backed up: Import History shows
+  "gone before backup" for the import, never "Backed up".
 - **A shot that's only on the backup is `archived`, not new** — years get retired off the
   working drive, and a card still holding them shouldn't import them again.
 - **Under a sync that never deletes, a rename on the working drive becomes a duplicate on

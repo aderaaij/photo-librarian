@@ -60,6 +60,8 @@ public struct ImportReport: Sendable {
     public var alreadyBackedUp = 0
     /// Backups waiting because the backup drive isn't connected.
     public var backupPending = 0
+    /// Backups that waited and are owed no longer: the file had gone from the import folder.
+    public var goneBeforeBackup = 0
     public var bytesCopied: Int64 = 0
     public var failures: [FileFailure] = []
     public var cancelled = false
@@ -260,6 +262,10 @@ public struct Importer: Sendable {
     /// recorded is there, its copies go where they were planned. When it isn't, they go to the
     /// same place under `backup`, the backup folder as it's set now, checked against the
     /// hash from the card like any other, and the history is told where they went.
+    ///
+    /// The copy is made from the import folder, so a backup waits for that drive too. A file
+    /// that's no longer there, deleted or moved since, leaves nothing to copy: its backup is
+    /// owed no longer, and the history says so (`LibraryStore.markGoneFromPrimary`).
     @concurrent
     public func resumePendingBackups(
         into backup: Destination? = nil,
@@ -274,6 +280,38 @@ public struct Importer: Sendable {
             Log.store.error("Couldn't read pending backups: \(error.localizedDescription, privacy: .public)")
             return report
         }
+        let waited = Self.sort(pending, backup: backup)
+        report.backupPending = waited.waiting
+        if !waited.gone.isEmpty {
+            do {
+                try store.markGoneFromPrimary(waited.gone)
+                report.goneBeforeBackup = waited.gone.count
+                Log.importer.notice("\(waited.gone.count) backups owed no longer: their files have gone from the import folder")
+            } catch {
+                Log.store.error("Couldn't record the files gone from the import folder: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard !waited.ready.isEmpty else { return report }
+        Log.importer.notice("Resuming \(waited.ready.count) backups, \(waited.moved) of them where the backup folder is now")
+        _ = await backUp(waited.ready, into: &report, progress: progress)
+        return report
+    }
+
+    /// What's to be done about the backups that waited.
+    struct Waited {
+        /// To copy now, each with the path its copy goes to.
+        var ready: [ImportedFile] = []
+        /// How many of those go to the backup folder as it's set now, not where they were planned.
+        var moved = 0
+        /// Gone from the import folder: nothing to copy.
+        var gone: [Int64] = []
+        /// Still waiting for a drive.
+        var waiting = 0
+    }
+
+    /// Looks at the drives, and for each file that might have gone; copies nothing.
+    static func sort(_ pending: [PendingBackup], backup: Destination?) -> Waited {
+        var waited = Waited()
         var reachable: [String: Bool] = [:]
         func isThere(_ root: URL) -> Bool {
             let key = root.path(percentEncoded: false)
@@ -281,26 +319,47 @@ public struct Importer: Sendable {
             reachable[key] = available
             return available
         }
-        var ready: [ImportedFile] = []
-        var moved = 0
         for entry in pending {
             guard let root = entry.backupRoot else { continue }
-            if isThere(URL(filePath: root, directoryHint: .isDirectory)) {
-                ready.append(entry.file)
-            } else if let backup, isThere(backup.root),
-                      let path = entry.file.backupPath, let there = Self.path(path, under: root, movedTo: backup.root) {
-                var file = entry.file
+            var file = entry.file
+            var isMoved = false
+            if !isThere(URL(filePath: root, directoryHint: .isDirectory)) {
+                guard let backup, isThere(backup.root),
+                      let path = file.backupPath, let there = Self.path(path, under: root, movedTo: backup.root)
+                else {
+                    waited.waiting += 1
+                    continue
+                }
                 file.backupPath = there
-                ready.append(file)
-                moved += 1
-            } else {
-                report.backupPending += 1
+                isMoved = true
             }
+            // The copy comes from the import folder. Without its drive there's nothing to copy
+            // from, and no telling whether the file is still there.
+            let primary = URL(filePath: entry.primaryRoot, directoryHint: .isDirectory)
+            guard isThere(primary) else {
+                waited.waiting += 1
+                continue
+            }
+            if let id = file.id, isGone(file.primaryPath, under: primary) {
+                waited.gone.append(id)
+                continue
+            }
+            waited.ready.append(file)
+            if isMoved { waited.moved += 1 }
         }
-        guard !ready.isEmpty else { return report }
-        Log.importer.notice("Resuming \(ready.count) backups, \(moved) of them where the backup folder is now")
-        _ = await backUp(ready, into: &report, progress: progress)
-        return report
+        return waited
+    }
+
+    /// Whether a file an import placed is no longer there, as surely as can be told: its path
+    /// is under the import folder, the file system says there's nothing by that name (not
+    /// that it couldn't look), and the folder's drive is still there after the look. Every
+    /// path on a drive that has just gone reads as missing too.
+    static func isGone(_ path: String, under root: URL) -> Bool {
+        let folder = root.path(percentEncoded: false)
+        guard path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/") else { return false }
+        var info = stat()
+        guard lstat(path, &info) != 0, errno == ENOENT else { return false }
+        return Destination(root: root).isAvailable
     }
 
     /// Copies imported files from the primary to their backup path, each checked against

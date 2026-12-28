@@ -184,6 +184,84 @@ struct ImporterTests {
         #expect(try Fixture.names(in: scratch.url) == ["card", "ssd"])
     }
 
+    /// Culled before the backup drive came back: the import folder no longer has the file,
+    /// so there's nothing to copy, and the backup would otherwise fail at every launch.
+    @Test func aBackupIsOwedNoLongerForAFileDeletedSince() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, primary, session) = try await importOwingBackups(in: scratch, to: planned)
+        let deleted = Self.cardPaths[0]
+        try FileManager.default.removeItem(at: primary.root.appending(path: deleted))
+
+        let mounted = Destination(root: try scratch.folder("mounts/nas/photos"))
+        let resumed = await importer.resumePendingBackups(into: mounted) { _ in }
+
+        #expect(resumed.backedUp == 2)
+        #expect(resumed.goneBeforeBackup == 1)
+        #expect(resumed.backupPending == 0)
+        #expect(resumed.failures.isEmpty)
+        #expect(try store.pendingBackupCount() == 0)
+        #expect(try store.pendingBackupCount(inSession: session) == 0)
+        #expect(try store.goneBeforeBackupCount(inSession: session) == 1)
+        // Nothing was made up at the backup for it, and nothing says it was backed up.
+        #expect(!FileManager.default.fileExists(atPath: mounted.root.appending(path: deleted).path(percentEncoded: false)))
+        let files = try store.files(inSession: session, limit: 10).files
+        let gone = try #require(files.first { $0.primaryPath.hasSuffix(deleted) })
+        #expect(gone.primaryMissingAt != nil)
+        #expect(gone.backupVerifiedAt == nil)
+        #expect(files.filter { $0.primaryMissingAt == nil }.allSatisfy { $0.backupVerifiedAt != nil })
+        let summary = try #require(try store.sessions().first)
+        #expect(summary.pendingBackups == 0)
+        #expect(summary.goneBeforeBackup == 1)
+
+        // Asked again, there's nothing left to do or to say.
+        let again = await importer.resumePendingBackups(into: mounted) { _ in }
+        #expect(again.backedUp + again.alreadyBackedUp + again.goneBeforeBackup + again.backupPending == 0)
+    }
+
+    /// An unplugged drive's files read as missing too. Nothing is given up on while the
+    /// import folder isn't there: the backups wait for it, and run when it's back.
+    @Test func aBackupWaitsWhileTheImportFolderIsntThere() async throws {
+        let scratch = try Scratch()
+        let planned = Destination(root: scratch.path("volumes/nas/photos"))   // unplugged
+        let (importer, store, primary, _) = try await importOwingBackups(in: scratch, to: planned)
+        let mounted = Destination(root: try scratch.folder("mounts/nas/photos"))
+        let away = scratch.path("ssd-away")
+        try FileManager.default.moveItem(at: primary.root, to: away)
+
+        let resumed = await importer.resumePendingBackups(into: mounted) { _ in }
+        #expect(resumed.backupPending == 3)
+        #expect(resumed.goneBeforeBackup == 0)
+        #expect(resumed.backedUp == 0)
+        #expect(resumed.failures.isEmpty)
+        #expect(try store.pendingBackupCount() == 3)
+        #expect(try Fixture.names(in: mounted.root).isEmpty)
+
+        try FileManager.default.moveItem(at: away, to: primary.root)
+        let back = await importer.resumePendingBackups(into: mounted) { _ in }
+        #expect(back.backedUp == 3)
+        #expect(back.goneBeforeBackup == 0)
+        #expect(try store.pendingBackupCount() == 0)
+    }
+
+    @Test func aFileIsGoneOnlyWhenItsFolderCanSay() throws {
+        let scratch = try Scratch()
+        let root = try scratch.folder("ssd")
+        let there = root.appending(path: "2026/09/25/DSCF0001.RAF")
+        try FileManager.default.createDirectory(at: there.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("raw".utf8).write(to: there)
+        func isGone(_ url: URL, under root: URL) -> Bool { Importer.isGone(url.path(percentEncoded: false), under: root) }
+
+        #expect(!isGone(there, under: root))
+        #expect(isGone(root.appending(path: "2026/09/25/DSCF0002.RAF"), under: root))
+        // Its whole day folder deleted.
+        #expect(isGone(root.appending(path: "2026/09/24/DSCF0003.JPG"), under: root))
+        // Not under the import folder: no drive to ask about.
+        #expect(!isGone(scratch.path("elsewhere/DSCF0001.RAF"), under: root))
+        // The import folder itself isn't there: unplugged, as far as anyone can tell.
+        #expect(!isGone(scratch.path("unplugged/2026/09/25/DSCF0001.RAF"), under: scratch.path("unplugged")))
+    }
+
     @Test func anImportStoppedHalfwayIsClosedWithWhatItPlaced() throws {
         let store = try LibraryStore()
         let started = Date(timeIntervalSince1970: 1_800_000_000)

@@ -253,6 +253,11 @@ struct ImportReportSummary<Extra: View>: View {
             return "\(backup.driveName) isn't connected. The \(report.backupPending) backups run as soon as it is."
         }
         let backedUp = report.backedUp + report.alreadyBackedUp
+        if report.goneBeforeBackup > 0 {
+            return backedUp > 0
+                ? "Backed up to \(backup.driveName) and verified, except \(report.goneBeforeBackup) that had gone from the import folder by then."
+                : "Nothing was backed up: what waited had gone from the import folder by then."
+        }
         guard backedUp > 0 else { return nil }
         return "Backed up to \(backup.driveName) and verified."
     }

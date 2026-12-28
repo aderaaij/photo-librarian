@@ -653,6 +653,8 @@ public struct ImportReportInfo: Codable, Sendable, Hashable {
     public var alreadyBackedUp: Int
     /// Backups waiting for the backup drive.
     public var backupPending: Int
+    /// Backups that waited and are owed no longer: the file had gone from the import folder.
+    public var goneBeforeBackup: Int
     public var bytesCopied: Int64
     public var failures: [FailureInfo]
     public var cancelled: Bool
@@ -668,6 +670,7 @@ public struct ImportReportInfo: Codable, Sendable, Hashable {
         backedUp = report.backedUp
         alreadyBackedUp = report.alreadyBackedUp
         backupPending = report.backupPending
+        goneBeforeBackup = report.goneBeforeBackup
         bytesCopied = report.bytesCopied
         failures = report.failures.map(FailureInfo.init)
         cancelled = report.cancelled
@@ -730,6 +733,9 @@ public struct SessionInfo: Codable, Sendable, Hashable {
     public var files: Int
     public var bytes: Int64
     public var pendingBackups: Int
+    /// Files deleted or moved out of the import folder before their backup was made: never
+    /// backed up by the import, and owed no longer.
+    public var goneBeforeBackup: Int
     public var rolls: [String]
 
     public init(_ summary: SessionSummary) {
@@ -744,6 +750,7 @@ public struct SessionInfo: Codable, Sendable, Hashable {
         files = summary.fileCount
         bytes = summary.byteCount
         pendingBackups = summary.pendingBackups
+        goneBeforeBackup = summary.goneBeforeBackup
         rolls = summary.rollNames
     }
 }
@@ -757,9 +764,12 @@ public struct ImportedFileInfo: Codable, Sendable, Hashable {
     public var camera: String?
     public var primaryPath: String
     public var primaryVerifiedAt: Date
-    /// Set with no `backupVerifiedAt`: the backup is still owed.
+    /// Set with no `backupVerifiedAt`: the backup is still owed, unless `primaryMissingAt` is set.
     public var backupPath: String?
     public var backupVerifiedAt: Date?
+    /// When the file was found gone from the import folder, deleted or moved: a backup it
+    /// still owed is owed no longer.
+    public var primaryMissingAt: Date?
     public var session: String
 
     public init(_ file: ImportedFile) {
@@ -772,6 +782,7 @@ public struct ImportedFileInfo: Codable, Sendable, Hashable {
         primaryVerifiedAt = file.primaryVerifiedAt
         backupPath = file.backupPath
         backupVerifiedAt = file.backupVerifiedAt
+        primaryMissingAt = file.primaryMissingAt
         session = file.sessionId
     }
 }

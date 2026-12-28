@@ -83,6 +83,11 @@ struct HistoryRow: View {
         } else if summary.pendingBackups > 0 {
             Label("^[\(summary.pendingBackups) file](inflect: true) waiting for backup", systemImage: "clock.badge.exclamationmark")
                 .foregroundStyle(.orange)
+        } else if summary.goneBeforeBackup > 0 {
+            // Not "Backed up": these never were, and there's nothing left to copy.
+            Label("^[\(summary.goneBeforeBackup) file](inflect: true) gone before backup", systemImage: "shield.lefthalf.filled")
+                .foregroundStyle(.secondary)
+                .help("Deleted or moved out of the import folder before the backup was made, so the import no longer owes it. The rest is backed up.")
         } else {
             Label("Backed up", systemImage: "checkmark.shield.fill")
                 .foregroundStyle(.green)
