@@ -118,9 +118,13 @@ public struct ImportedFile: Codable, Sendable, Hashable, Identifiable, Fetchable
     public var cameraModel: String?
     public var primaryPath: String
     public var primaryVerifiedAt: Date
-    /// Where the backup copy goes. Set with no `backupVerifiedAt` means it is still waiting.
+    /// Where the backup copy goes. Set with no `backupVerifiedAt` means it is still waiting,
+    /// unless the file has gone since (`primaryMissingAt`).
     public var backupPath: String?
     public var backupVerifiedAt: Date?
+    /// When the file was looked for where the import put it, its drive there, and wasn't:
+    /// deleted or moved since. A backup it still owed then is owed no longer.
+    public var primaryMissingAt: Date? = nil
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
@@ -323,6 +327,9 @@ public struct SessionSummary: Sendable, Hashable, Identifiable {
     public var fileCount: Int
     public var byteCount: Int64
     public var pendingBackups: Int
+    /// Files that had gone from the import folder before their backup was made: the import
+    /// never backed them up, and no longer owes it.
+    public var goneBeforeBackup: Int
     /// For film imports, the rolls, in import order.
     public var rollNames: [String]
 
@@ -334,6 +341,8 @@ public struct PendingBackup: Sendable {
     /// The backup root the import used. A backup waits until this is back, or goes to the
     /// backup folder as it's set now (`Importer.resumePendingBackups`).
     public var backupRoot: String?
+    /// The import folder the import used: where the copy is made from.
+    public var primaryRoot: String
 }
 
 /// The app's own records: what was imported, where to, and which backups are still owed.
@@ -534,6 +543,11 @@ public final class LibraryStore: Sendable {
             }
             for var record in byFolder.values { try record.insert(db) }
         }
+        migrator.registerMigration("v8 files gone before their backup") { db in
+            try db.alter(table: "importedFile") { t in
+                t.add(column: "primaryMissingAt", .datetime)
+            }
+        }
         return migrator
     }
 
@@ -596,7 +610,11 @@ public final class LibraryStore: Sendable {
                        COUNT(importedFile.id) AS files,
                        COALESCE(SUM(importedFile.size), 0) AS bytes,
                        COALESCE(SUM(importedFile.backupPath IS NOT NULL
-                                    AND importedFile.backupVerifiedAt IS NULL), 0) AS pending
+                                    AND importedFile.backupVerifiedAt IS NULL
+                                    AND importedFile.primaryMissingAt IS NULL), 0) AS pending,
+                       COALESCE(SUM(importedFile.backupPath IS NOT NULL
+                                    AND importedFile.backupVerifiedAt IS NULL
+                                    AND importedFile.primaryMissingAt IS NOT NULL), 0) AS gone
                 FROM importSession
                 LEFT JOIN importedFile ON importedFile.sessionId = importSession.id
                 GROUP BY importSession.id
@@ -613,6 +631,7 @@ public final class LibraryStore: Sendable {
                     fileCount: row["files"],
                     byteCount: row["bytes"],
                     pendingBackups: row["pending"],
+                    goneBeforeBackup: row["gone"],
                     rollNames: rolls[session.id] ?? []
                 )
             }
@@ -622,14 +641,18 @@ public final class LibraryStore: Sendable {
     public func pendingBackups() throws -> [PendingBackup] {
         try dbQueue.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT importedFile.*, importSession.backupRoot AS sessionBackupRoot
+                SELECT importedFile.*, importSession.backupRoot AS sessionBackupRoot,
+                       importSession.primaryRoot AS sessionPrimaryRoot
                 FROM importedFile
                 JOIN importSession ON importSession.id = importedFile.sessionId
                 WHERE importedFile.backupPath IS NOT NULL AND importedFile.backupVerifiedAt IS NULL
+                      AND importedFile.primaryMissingAt IS NULL
                 ORDER BY importedFile.id
                 """)
             return try rows.map { row in
-                PendingBackup(file: try ImportedFile(row: row), backupRoot: row["sessionBackupRoot"])
+                PendingBackup(
+                    file: try ImportedFile(row: row), backupRoot: row["sessionBackupRoot"], primaryRoot: row["sessionPrimaryRoot"]
+                )
             }
         }
     }
@@ -637,7 +660,7 @@ public final class LibraryStore: Sendable {
     public func pendingBackupCount() throws -> Int {
         try dbQueue.read { db in
             try ImportedFile
-                .filter(Column("backupPath") != nil && Column("backupVerifiedAt") == nil)
+                .filter(Column("backupPath") != nil && Column("backupVerifiedAt") == nil && Column("primaryMissingAt") == nil)
                 .fetchCount(db)
         }
     }
@@ -645,7 +668,29 @@ public final class LibraryStore: Sendable {
     public func pendingBackupCount(inSession id: String) throws -> Int {
         try dbQueue.read { db in
             try ImportedFile
-                .filter(Column("sessionId") == id && Column("backupPath") != nil && Column("backupVerifiedAt") == nil)
+                .filter(Column("sessionId") == id && Column("backupPath") != nil && Column("backupVerifiedAt") == nil
+                    && Column("primaryMissingAt") == nil)
+                .fetchCount(db)
+        }
+    }
+
+    /// Files looked for where an import put them, their drive there, and not found: deleted
+    /// or moved since. A backup they still owed is owed no longer, there being nothing to
+    /// copy. Nothing says they were backed up: the record keeps its empty `backupVerifiedAt`.
+    public func markGoneFromPrimary(_ fileIDs: [Int64], at date: Date = .now) throws {
+        try dbQueue.write { db in
+            for id in fileIDs {
+                try db.execute(sql: "UPDATE importedFile SET primaryMissingAt = ? WHERE id = ?", arguments: [date, id])
+            }
+        }
+    }
+
+    /// How many of an import's files had gone before their backup was made.
+    public func goneBeforeBackupCount(inSession id: String) throws -> Int {
+        try dbQueue.read { db in
+            try ImportedFile
+                .filter(Column("sessionId") == id && Column("backupPath") != nil && Column("backupVerifiedAt") == nil
+                    && Column("primaryMissingAt") != nil)
                 .fetchCount(db)
         }
     }
@@ -741,6 +786,7 @@ public final class LibraryStore: Sendable {
                        importedFile.fileName AS fileName,
                        importedFile.backupPath AS backupPath,
                        importedFile.backupVerifiedAt AS backupVerifiedAt,
+                       importedFile.primaryMissingAt AS primaryMissingAt,
                        photosAsset.originals AS originals,
                        photosAsset.removedAt AS removedAt
                 FROM photosResource
@@ -758,7 +804,7 @@ public final class LibraryStore: Sendable {
                 }
                 if (row["backupVerifiedAt"] as Date?) != nil {
                     state.backedUp.insert(kind)
-                } else if (row["backupPath"] as String?) != nil {
+                } else if (row["backupPath"] as String?) != nil, (row["primaryMissingAt"] as Date?) == nil {
                     state.waiting.insert(kind)
                 }
                 state.originals = Set(((row["originals"] as String?) ?? "").split(separator: ",").compactMap {

@@ -264,12 +264,14 @@ enum Manual {
           `absent`, `sameSize` or `different`.
         - `import` → `{source, dryRun, items, files, bytes, folders, planned? (dry run),
           report?, safety?}`. A **report** is `{session, copied, alreadyThere, backedUp,
-          alreadyBackedUp, backupPending, bytesCopied, failures: [{file, id, message}],
-          cancelled, folders, exports}`.
+          alreadyBackedUp, backupPending, goneBeforeBackup, bytesCopied, failures: [{file, id,
+          message}], cancelled, folders, exports}`. `goneBeforeBackup` counts backups that
+          waited for a drive and are owed no longer: the file had been deleted or moved out of
+          the import folder by then.
         - `history` → `[{id, startedAt, finishedAt, source, origin, profile, importFolder,
-          backupFolder, files, bytes, pendingBackups, rolls}]`; `history show` adds `folders`,
-          `rolls` and `files: [{name, size, sha256, captured, camera, primaryPath,
-          primaryVerifiedAt, backupPath, backupVerifiedAt}]`.
+          backupFolder, files, bytes, pendingBackups, goneBeforeBackup, rolls}]`; `history
+          show` adds `folders`, `rolls` and `files: [{name, size, sha256, captured, camera,
+          primaryPath, primaryVerifiedAt, backupPath, backupVerifiedAt, primaryMissingAt?}]`.
         - **Roll** (inside a source) → `{id (its source folder), name, suggestedName, source,
           developed, developedInFuture?, camera?, stock?, push?, labRoll?, exposureIndex?,
           shotFrom?, shotTo?, keywords, frames, folder?}`.

@@ -477,7 +477,11 @@ final class ImportModel: Identifiable {
         guard phase == .finished, var report, let sessionID = report.sessionID, let store else { return }
         let stillWaiting = (try? store.pendingBackupCount(inSession: sessionID)) ?? report.backupPending
         guard stillWaiting < report.backupPending else { return }
-        report.backedUp += report.backupPending - stillWaiting
+        // Not all that stopped waiting was backed up: a file that had gone from the import
+        // folder by then is owed no backup, and never got one.
+        let gone = (try? store.goneBeforeBackupCount(inSession: sessionID)) ?? report.goneBeforeBackup
+        report.backedUp += max(0, report.backupPending - stillWaiting - max(0, gone - report.goneBeforeBackup))
+        report.goneBeforeBackup = gone
         report.backupPending = stillWaiting
         self.report = report
         Task {
