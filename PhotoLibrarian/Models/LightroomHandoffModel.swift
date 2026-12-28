@@ -27,6 +27,23 @@ final class LightroomHandoffModel {
     @ObservationIgnored private(set) var lastAsked: Date?
     @ObservationIgnored private(set) var catalog: String?
 
+    /// How the plug-in stands with Lightroom, for Settings to say: an install shows nothing
+    /// in Lightroom, which has to be quit and reopened, and lists a new plug-in switched off.
+    /// Set only when it changes, so nothing redraws every time the plug-in asks.
+    private(set) var connection = LightroomConnection.notInstalled
+    /// Whether Lightroom's plug-in has ever asked this app, so whether it has been switched on
+    /// there: Lightroom lists a new plug-in switched off. Kept between launches.
+    private(set) var plugInHasAsked = LightroomHandoffModel.readHasAsked()
+    /// The catalog the plug-in last asked for: `catalog`, for Settings.
+    private(set) var connectedCatalog: String?
+    @ObservationIgnored private let listeningSince = Date.now
+    /// When the plug-in last asked or reported, and which install it said it was.
+    @ObservationIgnored private var lastHeard: Date?
+    @ObservationIgnored private var heardWith: String?
+    /// Where this instance put the plug-in when it was given a folder (`install(to:)`): the
+    /// copy a test instance's plug-in asks with.
+    @ObservationIgnored private var installedIn: URL?
+
     init(settings: ImportSettings, store: LibraryStore?) {
         self.settings = settings
         self.store = store
@@ -38,9 +55,28 @@ final class LightroomHandoffModel {
         Task { await refreshNow() }
     }
 
+    /// What the connection comes to, in words; nil without a plug-in.
+    var connectionNote: String? {
+connection.note(hasAsked: plugInHasAsked, catalog: connectedCatalog, ownFolder: installedIn != nil)
+    }
+
+    /// Works out how the plug-in stands. Cheap enough for Settings to ask every couple of
+    /// seconds while it's open: nothing is read from a drive.
+    func refreshConnection() {
+        let lightroom = NSRunningApplication.runningApplications(withBundleIdentifier: Mirror.lightroomBundleID)
+        let state = LightroomConnection.state(.init(
+            installed: plugIn.installed != nil, stamp: plugIn.stamp,
+            lightroomRunning: !lightroom.isEmpty, lightroomLaunchedAt: lightroom.compactMap(\.launchDate).min(),
+            listeningSince: listeningSince, lastHeard: lastHeard, heardWith: heardWith
+        ))
+        if state != connection { connection = state }
+        if isLightroomRunning == lightroom.isEmpty { isLightroomRunning = !lightroom.isEmpty }
+        if connectedCatalog != catalog { connectedCatalog = catalog }
+    }
+
     func refreshNow() async {
-        plugIn = Self.readPlugIn()
-        isLightroomRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Mirror.lightroomBundleID).isEmpty
+        plugIn = Self.readPlugIn(in: installedIn ?? LightroomPlugIn.modulesFolder)
+        refreshConnection()
         jpegsAreSeparatePhotos = Self.readJPEGSetting()
         guard let store else { return }
         do {
@@ -54,9 +90,16 @@ final class LightroomHandoffModel {
     // MARK: What the plug-in asks and says
 
     /// What Lightroom is to be given now: nothing while the setting is off.
-    func offer(limit: Int, catalog: String?) async throws -> LightroomPendingResult {
+    func offer(limit: Int, catalog: String?, plugIn stamp: String? = nil) async throws -> LightroomPendingResult {
         lastAsked = .now
+        lastHeard = .now
+        heardWith = stamp
         if let catalog, !catalog.isEmpty { self.catalog = catalog }
+        if !plugInHasAsked {
+            plugInHasAsked = true
+            Self.keepHasAsked()
+        }
+        refreshConnection()
         guard isEnabled, let store else {
             return LightroomPendingResult(enabled: isEnabled, waiting: 0, held: 0, files: [])
         }
@@ -68,6 +111,7 @@ final class LightroomHandoffModel {
     }
 
     func added(_ ids: [Int64]) async throws -> Int {
+        lastHeard = .now
         guard let store else { return 0 }
         let count = try await Self.perform { try store.markInLightroom(ids) }
         if count > 0 { Log.store.notice("Lightroom has \(count) more files") }
@@ -76,6 +120,7 @@ final class LightroomHandoffModel {
     }
 
     func refused(_ ids: [Int64], reason: String) async throws -> Int {
+        lastHeard = .now
         guard let store else { return 0 }
         let count = try await Self.perform { try store.markRefusedByLightroom(ids, reason: reason) }
         if count > 0 { Log.store.notice("Lightroom wouldn't take \(count) files: \(reason, privacy: .public)") }
@@ -122,8 +167,27 @@ final class LightroomHandoffModel {
         return LightroomPlugInInfo(
             path: path,
             installed: LightroomPlugIn.isOurs(installed) ? LightroomPlugIn.version(of: installed) : nil,
-            bundled: bundled.flatMap(LightroomPlugIn.version)
+            bundled: bundled.flatMap(LightroomPlugIn.version),
+            stamp: LightroomPlugIn.isOurs(installed) ? LightroomPlugIn.stamp(of: installed) : nil
         )
+    }
+
+    /// That Lightroom's plug-in has asked, once: the installed app's to keep. A development
+    /// build's plug-in is another copy, added by hand, and says nothing about the installed one.
+    private static let hasAskedKey = "lightroomPlugInHasAsked"
+
+    private static func readHasAsked() -> Bool {
+        #if DEBUG
+        false
+        #else
+        UserDefaults.standard.bool(forKey: hasAskedKey)
+        #endif
+    }
+
+    private static func keepHasAsked() {
+        #if !DEBUG
+        UserDefaults.standard.set(true, forKey: hasAskedKey)
+        #endif
     }
 
     private static func readJPEGSetting() -> Bool? {
@@ -171,8 +235,13 @@ final class LightroomHandoffModel {
         }
         try LightroomPlugIn.install(source, into: modules, photolib: photolib, socket: socket)
         Log.app.notice("Installed the Lightroom plug-in in \(modules.path(percentEncoded: false), privacy: .public)")
-        plugIn = Self.readPlugIn()
-        return Self.readPlugIn(in: modules)
+        installedIn = folder
+        plugIn = Self.readPlugIn(in: modules)
+        // What's left to do in Lightroom, which says nothing about an install itself.
+        refreshConnection()
+        var made = plugIn
+        made.note = connectionNote
+        return made
     }
 
     /// Settings' "Offer Again": what Lightroom wouldn't take goes back in line.

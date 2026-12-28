@@ -1671,10 +1671,14 @@ public struct LightroomPendingParams: Codable, Sendable, Hashable {
     public var limit: Int?
     /// The catalog Lightroom has open, when its plug-in asks: `lightroom status` shows it.
     public var catalog: String?
+    /// Which install the asking plug-in is, as its `Config.lua` has it: Lightroom may still
+    /// be running the copy from before.
+    public var plugIn: String?
 
-    public init(limit: Int?, catalog: String? = nil) {
+    public init(limit: Int?, catalog: String? = nil, plugIn: String? = nil) {
         self.limit = limit
         self.catalog = catalog
+        self.plugIn = plugIn
     }
 }
 
@@ -1716,12 +1720,19 @@ public struct LightroomPlugInInfo: Codable, Sendable, Hashable {
     public var bundled: String?
     /// Installed, and the version the app carries.
     public var upToDate: Bool
+    /// Which install the copy there is: when it was made, in seconds since 1970. Nil for one
+    /// made before installs were stamped.
+    public var stamp: String?
+    /// How it stands with Lightroom, in words: what's left to do there, or that it's asking.
+    public var note: String?
 
-    public init(path: String, installed: String?, bundled: String?) {
+    public init(path: String, installed: String?, bundled: String?, stamp: String? = nil, note: String? = nil) {
         self.path = path
         self.installed = installed
         self.bundled = bundled
         upToDate = installed != nil && installed == bundled
+        self.stamp = stamp
+        self.note = note
     }
 }
 
@@ -1752,10 +1763,13 @@ public struct LightroomStatusResult: Codable, Sendable, Hashable {
     /// Lightroom's own "Treat JPEG files next to raw files as separate photos". Off, a JPEG
     /// beside a RAW may not become a photo of its own. Nil when it can't be read.
     public var jpegsAreSeparatePhotos: Bool?
+    /// How the plug-in stands with Lightroom: `connected` when the installed copy is asking.
+    public var connection: LightroomConnection?
 
     public init(
         enabled: Bool, counts: LightroomCounts, refusedFiles: [LightroomFileInfo], plugIn: LightroomPlugInInfo,
-        lightroomRunning: Bool, lastAskedAt: Date?, catalog: String?, jpegsAreSeparatePhotos: Bool?
+        lightroomRunning: Bool, lastAskedAt: Date?, catalog: String?, jpegsAreSeparatePhotos: Bool?,
+        connection: LightroomConnection? = nil
     ) {
         self.enabled = enabled
         waiting = counts.waiting
@@ -1768,6 +1782,7 @@ public struct LightroomStatusResult: Codable, Sendable, Hashable {
         self.lastAskedAt = lastAskedAt
         self.catalog = catalog
         self.jpegsAreSeparatePhotos = jpegsAreSeparatePhotos
+        self.connection = connection
     }
 }
 

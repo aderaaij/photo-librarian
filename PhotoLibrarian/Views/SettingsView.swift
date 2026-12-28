@@ -245,6 +245,18 @@ struct LightroomHandoffSection: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
             }
+            // Lightroom says nothing about an install: what's left to do there is said here,
+            // and that its plug-in is asking, once it is.
+            if let note = lightroom.connectionNote {
+                Label {
+                    Text(note)
+                        .foregroundStyle(lightroom.connection.needsAction ? .primary : .secondary)
+                        .textSelection(.enabled)
+                } icon: {
+                    connectionIcon(lightroom.connection)
+                }
+                .font(.callout)
+            }
             if lightroom.counts.refused > 0 {
                 LabeledContent {
                     Button("Offer Again") { lightroom.offerAgain() }
@@ -261,10 +273,31 @@ struct LightroomHandoffSection: View {
                     .foregroundStyle(.secondary)
             }
         } footer: {
-            Text("The new photos of each import are added to the catalog Lightroom has open, where they are, by Photo Librarian's plug-in. Lightroom changes its own catalog; Photo Librarian never writes it. While Lightroom is closed they wait. What came in last is in the collection Photo Librarian › Latest Import. After installing the plug-in, restart Lightroom, then choose Library › Plug-in Extras › Add Photo Librarian's Imports to This Catalog.")
+            Text("The new photos of each import are added to the catalog Lightroom has open, where they are, by Photo Librarian's plug-in. Lightroom changes its own catalog; Photo Librarian never writes it. While Lightroom is closed they wait. What came in last is in the collection Photo Librarian › Latest Import. Lightroom reads plug-ins when it starts and lists a new one switched off: after installing, quit and reopen Lightroom, then choose File › Plug-in Manager › Photo Librarian › Enable.")
         }
         .onChange(of: settings.addImportsToLightroom) { lightroom.refresh() }
-        .task { lightroom.refresh() }
+        .task {
+            lightroom.refresh()
+            // While Settings is open: Lightroom being quit, opened, and its plug-in starting to ask.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                lightroom.refreshConnection()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func connectionIcon(_ connection: LightroomConnection) -> some View {
+        switch connection {
+        case .connected:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .needsRestart, .notAsking:
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        case .waiting:
+            Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+        case .lightroomClosed, .notInstalled:
+            Image(systemName: "moon.circle").foregroundStyle(.secondary)
+        }
     }
 
     private func plugIn(_ plugIn: LightroomPlugInInfo) -> String {

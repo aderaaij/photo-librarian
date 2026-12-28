@@ -12,10 +12,12 @@ struct Lightroom: ParsableCommand {
             would, while Lightroom is open. Only what an import placed is added, never whatever \
             else is in a folder. While Lightroom is closed they wait.
 
-            `install` puts the plug-in where Lightroom loads plug-ins from; restart Lightroom \
-            after. In Lightroom, Library › Plug-in Extras › Add Photo Librarian's Imports to \
-            This Catalog says which catalog takes them. `pending`, `added` and `refused` are \
-            what the plug-in itself calls.
+            `install` puts the plug-in where Lightroom loads plug-ins from. Lightroom reads \
+            plug-ins when it starts, and lists a new one switched off: quit and reopen it, \
+            then choose File › Plug-in Manager › Photo Librarian › Enable, once. `photolib \
+            lightroom` says how far that is. The plug-in asks which catalog takes the imports \
+            the first time some wait; Library › Plug-in Extras changes the answer. `pending`, \
+            `added` and `refused` are what the plug-in itself calls.
 
                 photolib settings set add-imports-to-lightroom true
                 photolib lightroom install
@@ -46,9 +48,11 @@ struct Lightroom: ParsableCommand {
             discussion: """
                 ~/Library/Application Support/Adobe/Lightroom/Modules. It writes only its own \
                 folder there, PhotoLibrarian.lrplugin, and replaces only an earlier copy of \
-                itself. Lightroom reads plug-ins when it starts: restart it after. A development \
-                build installs only into a folder given with --to, for Lightroom's Plug-in \
-                Manager to add from there.
+                itself. Lightroom reads plug-ins when it starts, so quit and reopen it after, \
+                and it lists a new one switched off: File › Plug-in Manager › Photo Librarian › \
+                Enable, the first time. The plug-in then says in Lightroom that it's running. \
+                A development build installs only into a folder given with --to, for \
+                Lightroom's Plug-in Manager to add from there.
                 """
         )
 
@@ -59,7 +63,7 @@ struct Lightroom: ParsableCommand {
 
         func run() throws {
             try options.run("lightroom.install", LightroomInstallParams(to: to.map(Parse.path)), as: LightroomPlugInInfo.self) { plugIn in
-                "Installed version \(plugIn.installed ?? "?") at \(plugIn.path). Restart Lightroom Classic to load it."
+                Text.lightroomInstalled(plugIn)
             }
         }
     }
@@ -113,11 +117,14 @@ struct Lightroom: ParsableCommand {
         @Option(help: ArgumentHelp("The catalog asking, for `lightroom status` to show.", valueName: "path"))
         var catalog: String?
 
+        @Option(name: .customLong("plug-in"), help: ArgumentHelp("Which install the asking plug-in is, as its Config.lua has it.", valueName: "install"))
+        var plugIn: String?
+
         @OptionGroup var options: GlobalOptions
 
         func run() throws {
             try options.run(
-                "lightroom.pending", LightroomPendingParams(limit: limit, catalog: catalog), as: LightroomPendingResult.self,
+                "lightroom.pending", LightroomPendingParams(limit: limit, catalog: catalog, plugIn: plugIn), as: LightroomPendingResult.self,
                 text: plain ? Text.lightroomPlain : Text.lightroomPending
             )
         }
@@ -186,15 +193,8 @@ extension Text {
         }
         lines.append(["Lightroom", lightroom])
         var out = [Format.table(lines)]
-        let asking = status.lastAskedAt.map { Date.now.timeIntervalSince($0) < 60 } ?? false
-        if status.lightroomRunning, status.plugIn.installed != nil, !asking {
-            out.append("""
-                Lightroom is open, but its plug-in isn't asking. Lightroom starts it only once its window has been \
-                in front, and has to be restarted after an install; \
-                File › Plug-in Manager says whether Photo Librarian is enabled; and Library › Plug-in Extras \
-                says whether this catalog takes the imports.
-                """)
-        }
+        // What's left to do in Lightroom before the installed plug-in is the one asking.
+        if status.connection?.needsAction == true, let note = status.plugIn.note { out.append(note) }
         if status.jpegsAreSeparatePhotos == false {
             out.append("""
                 Lightroom's “Treat JPEG files next to raw files as separate photos” is off (its Settings › General): \
@@ -206,6 +206,13 @@ extension Text {
             out.append(Format.table(status.refusedFiles.map { [($0.path as NSString).lastPathComponent, $0.error ?? ""] }, indent: "  "))
         }
         return out.joined(separator: "\n")
+    }
+
+    /// An install says what Lightroom itself won't: what's left to do there.
+    static func lightroomInstalled(_ plugIn: LightroomPlugInInfo) -> String {
+        var out = "Installed version \(plugIn.installed ?? "?") at \(plugIn.path)."
+        if let note = plugIn.note { out += "\n\(note)" }
+        return out
     }
 
     /// "just now" for what a relative date would call "now" or "in 0 seconds".

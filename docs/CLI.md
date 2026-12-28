@@ -1141,9 +1141,11 @@ of each import are put in line, and Photo Librarian's plug-in in Lightroom Class
 catalog where they are, as Synchronize Folder would, while Lightroom is open. Only what an import
 placed is added, never whatever else is in a folder. While Lightroom is closed they wait.
 
-`install` puts the plug-in where Lightroom loads plug-ins from; restart Lightroom after. In
-Lightroom, Library › Plug-in Extras › Add Photo Librarian's Imports to This Catalog says which
-catalog takes them. `pending`, `added` and `refused` are what the plug-in itself calls.
+`install` puts the plug-in where Lightroom loads plug-ins from. Lightroom reads plug-ins when it
+starts, and lists a new one switched off: quit and reopen it, then choose File › Plug-in Manager ›
+Photo Librarian › Enable, once. `photolib lightroom` says how far that is. The plug-in asks which
+catalog takes the imports the first time some wait; Library › Plug-in Extras changes the answer.
+`pending`, `added` and `refused` are what the plug-in itself calls.
 
     photolib settings set add-imports-to-lightroom true
     photolib lightroom install
@@ -1199,8 +1201,10 @@ OVERVIEW: Put Photo Librarian's plug-in where Lightroom Classic loads plug-ins f
 
 ~/Library/Application Support/Adobe/Lightroom/Modules. It writes only its own folder there,
 PhotoLibrarian.lrplugin, and replaces only an earlier copy of itself. Lightroom reads plug-ins when
-it starts: restart it after. A development build installs only into a folder given with --to, for
-Lightroom's Plug-in Manager to add from there.
+it starts, so quit and reopen it after, and it lists a new one switched off: File › Plug-in Manager
+› Photo Librarian › Enable, the first time. The plug-in then says in Lightroom that it's running. A
+development build installs only into a folder given with --to, for Lightroom's Plug-in Manager to
+add from there.
 
 USAGE: photolib lightroom install [--to <folder>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
@@ -1272,12 +1276,13 @@ and one whose drive isn't connected waits for it. --plain prints what the plug-i
 line "#waiting", a tab, and how many wait in all, then a line a file: its id, the import that
 placed it and its path, with tabs between.
 
-USAGE: photolib lightroom pending [--limit <limit>] [--plain] [--catalog <path>] [--json] [--quiet] [--socket <path>] [--no-launch]
+USAGE: photolib lightroom pending [--limit <limit>] [--plain] [--catalog <path>] [--plug-in <install>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 OPTIONS:
   --limit <limit>         Files to hand over at most; 0 for all. (default: 25)
   --plain                 A line a file: id, import, path, with tabs between.
   --catalog <path>        The catalog asking, for `lightroom status` to show.
+  --plug-in <install>     Which install the asking plug-in is, as its Config.lua has it.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
   -q, --quiet             No progress on standard error.

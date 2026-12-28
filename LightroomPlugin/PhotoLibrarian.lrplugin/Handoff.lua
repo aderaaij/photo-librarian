@@ -14,6 +14,10 @@ catalog:addPhoto makes no import record, so nothing is in Lightroom's own Previo
 What came in last is in a collection instead, Photo Librarian > Latest Import, emptied when
 the next import's photos start to arrive.
 
+Lightroom says nothing when it finds a plug-in, and lists a new one switched off until it's
+enabled in File > Plug-in Manager. So the first time a newly installed copy starts, it says
+that it's running, and whether it has reached Photo Librarian.
+
 The log is ~/Library/Logs/Adobe/Lightroom/LrClassicLogs/PhotoLibrarian.log.
 
 Lightroom's Lua has no undeclared globals: every name here is a local.
@@ -151,11 +155,18 @@ end
 -- What Photo Librarian has for Lightroom now: a list of { id, session, path }, the session
 -- being the import that placed the file, and how many wait in all. Nil when it can't be asked: not running, or not installed.
 function Handoff.pending(catalog)
-    local status, text = run({
+    local arguments = {
         'lightroom', 'pending', '--plain',
         '--limit', tostring(Handoff.batch),
         '--catalog', quote(catalog:getPath()),
-    })
+    }
+    -- Which install this copy is: Lightroom reads a plug-in when it starts, so Photo Librarian
+    -- can't otherwise tell whether the one asking is the one it last installed.
+    if config.installed then
+        arguments[#arguments + 1] = '--plug-in'
+        arguments[#arguments + 1] = quote(config.installed)
+    end
+    local status, text = run(arguments)
     if status ~= 0 then
         if not unreachable then logger:info('Photo Librarian is not answering (' .. tostring(status) .. ')') end
         unreachable = true
@@ -436,6 +447,42 @@ function Handoff.drain(catalog)
     return total
 end
 
+-- Says that the plug-in is running, once an install. Lightroom says nothing when it finds a
+-- plug-in, and lists a new one switched off until it's enabled in Plug-in Manager: this is the
+-- first sign in Lightroom that it's on. The first time in a dialog, with how this catalog
+-- stands; after an update in a bezel.
+local function greet()
+    local stamp = config.installed
+    if not stamp or prefs.greeted == stamp then return end
+    local first = prefs.greeted == nil
+    prefs.greeted = stamp
+    local title = "Photo Librarian's plug-in" .. (config.version and (' ' .. config.version) or '') .. ' is running'
+    logger:info(title)
+    if not first then
+        LrDialogs.showBezel(title, 3)
+        return
+    end
+    local catalog = LrApplication.activeCatalog()
+    local lines = {}
+    if Handoff.pending(catalog) then
+        lines[#lines + 1] = 'It has reached Photo Librarian, and asks it every ten seconds for what it has imported.'
+    else
+        lines[#lines + 1] = "Photo Librarian isn't answering yet. Is it open? It's asked again every ten seconds, "
+            .. 'and what it imports meanwhile waits.'
+    end
+    local choice = Handoff.choice(catalog)
+    local name = '"' .. Handoff.name(catalog) .. '"'
+    if choice == true then
+        lines[#lines + 1] = 'New photos are added to this catalog, ' .. name .. ', where they are. What came in last is in the collection '
+            .. Handoff.setName .. ' > ' .. Handoff.collectionName .. '. Library > Plug-in Extras changes that.'
+    elseif choice == false then
+        lines[#lines + 1] = 'This catalog, ' .. name .. ", doesn't take Photo Librarian's imports. Library > Plug-in Extras changes that."
+    else
+        lines[#lines + 1] = "The first time it has new photos, you're asked whether this catalog, " .. name .. ', takes them.'
+    end
+    LrDialogs.message(title, table.concat(lines, '\n\n'), 'info')
+end
+
 -- What the loop does every few seconds.
 local function tick()
     local catalog = LrApplication.activeCatalog()
@@ -459,6 +506,12 @@ function Handoff.start()
         -- Let Lightroom finish opening its catalog.
         LrTasks.sleep(3)
         logger:info('Asking Photo Librarian every ' .. tostring(Handoff.interval) .. ' seconds')
+        -- Only the loop that goes on greets: switching the plug-in on starts two, and a
+        -- greeting under a question of the other's would be two dialogs at once.
+        if prefs.loop == mine then
+            local greeted, trouble = LrTasks.pcall(greet)
+            if not greeted then logger:error('Could not say the plug-in is running: ' .. tostring(trouble)) end
+        end
         while prefs.loop == mine do
             local ok, problem = LrTasks.pcall(tick)
             if not ok then logger:error('A round failed: ' .. tostring(problem)) end

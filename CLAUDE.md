@@ -738,6 +738,24 @@ places gets into Lightroom's catalog without Synchronize Folder (`LightroomHando
   (`LightroomPlugIn.isOurs`, by `LrToolkitIdentifier`). **A development build installs only
   into a folder it's given** (`--to`), its test socket in `Config.lua`, for Plug-in Manager's
   Add: its plug-in asks the test instance, never the installed app.
+- **An install shows nothing in Lightroom, so the app and the plug-in say how far it is.**
+  Lightroom reads plug-ins only when it starts, and lists one it finds in its plug-in folder
+  switched off until it's enabled once in File › Plug-in Manager (16.1, 2026-12-28: the user
+  installed, saw nothing, installed again, reopened Lightroom and had to enable it by hand.
+  Adobe's forum has the same from a test in 8.4.1, and one reply that says otherwise).
+  `LightroomConnection` works out where things stand — not installed, Lightroom closed, needs
+  a restart, not asking, connected — and its `note` says what's left to do: under the Plug-in
+  row in Settings, live while Settings is open, after `photolib lightroom install`, and in
+  `photolib lightroom`. Each install is stamped in `Config.lua` (`installed`, seconds since
+  1970), and the plug-in says its stamp when it asks (`pending --plug-in`), so a Lightroom
+  still running the copy from before an update is told from one running this copy. Whether
+  the plug-in was ever switched on is whether it has ever asked (`lightroomPlugInHasAsked`,
+  the installed app's default): that a plug-in has run in a Lightroom doesn't say so, a copy
+  in the plug-in folder was listed switched off in one that had run another copy that
+  afternoon. In Lightroom, the first time a newly installed copy starts, it says that it's
+  running and whether it reached Photo Librarian (`greet` in `Handoff.lua`: a dialog the
+  first time, a bezel after an update), from the loop that goes on only, since Enable starts
+  two. `LightroomConnectionTests` pins the states and what's said.
 - `Info.lua`'s `VERSION` is what `LightroomPlugIn.version` reads. Raise it when the plug-in
   changes, or Settings won't offer the update.
 - Lightroom's own "Treat JPEG files next to raw files as separate photos" decides whether a
@@ -769,15 +787,16 @@ places gets into Lightroom's catalog without Synchronize Folder (`LightroomHando
   2026-12-28), whatever `LrForceInitPlugin` says. Reopened with the plug-in still added, it
   listed it among its installed plug-ins (`lrc_console.log`, in Lightroom's settings folder)
   and, behind other apps for over two hours, never ran `Start.lua`: nothing in the log, and a
-  test instance listening heard nothing. Three seconds after it was first clicked on, it ran.
+  test instance listening heard nothing. The log's first line came three seconds after it
+  was first clicked on, which is how long `start` waits before its first question.
   Adobe's guide has `LrForceInitPlugin` run the init script at startup "as long as the plug-in
   contributes at least a menu item", which this one does; another plug-in's notes (15.6, macOS)
   say what was seen here. So a Lightroom someone's working in has started it, and one opened
   hidden, or never turned to since, hasn't: what's imported waits until it is. Either menu item
   starts it too. `photolib lightroom` says when the plug-in last asked, and what to look at
   when it isn't asking.
-  **Not yet seen:** the collection and the refusal's dialog in Lightroom itself (the mock
-  only), and what `addPhoto` does with a JPEG beside a RAW when Lightroom is set to treat it
+  **Not yet seen:** the collection, the refusal's dialog and the greeting in Lightroom itself
+  (the mock only), and what `addPhoto` does with a JPEG beside a RAW when Lightroom is set to treat it
   as a sidecar.
 
 ## The command line (`photolib`)
@@ -917,7 +936,7 @@ photolib --socket /tmp/pl/photolib.sock lightroom        # what the app makes of
 ```
 
 The mock's own header lists what it takes: a dialog's answers, a file Lightroom refuses, one
-the catalog has already, a catalog that's busy, Reload Plug-in, and `state=<file>` to keep the
+the catalog has already, a catalog that's busy, Reload Plug-in, Plug-in Manager's Enable, and `state=<file>` to keep the
 catalog, its collections and the plug-in's preferences from one run to the next (an import, then
 the import after). For Lightroom itself, add that
 folder in File › Plug-in Manager **with a throwaway catalog open**, and say yes for that catalog

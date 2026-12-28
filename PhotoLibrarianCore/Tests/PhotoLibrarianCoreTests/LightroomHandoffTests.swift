@@ -171,6 +171,12 @@ struct LightroomHandoffTests {
         let added = try #require(try Photolib.parseAsRoot(["lightroom", "added", "12", "13", "--no-launch"]) as? Lightroom.Added)
         #expect(added.ids == [12, 13])
         #expect(added.options.noLaunch)
+        // The plug-in says which install it is.
+        let pending = try #require(
+            try Photolib.parseAsRoot(["lightroom", "pending", "--plain", "--catalog", "/c.lrcat", "--plug-in", "1798490000"]) as? Lightroom.Pending
+        )
+        #expect(pending.plugIn == "1798490000")
+        #expect(pending.catalog == "/c.lrcat")
         let refused = try #require(
             try Photolib.parseAsRoot(["lightroom", "refused", "--reason", "It's not a photo.", "14"]) as? Lightroom.Refused
         )
@@ -205,7 +211,8 @@ struct LightroomPlugInTests {
         let modules = scratch.path("Lightroom/Modules")
 
         let installed = try LightroomPlugIn.install(
-            source, into: modules, photolib: "/Applications/Photo Librarian.app/Contents/Helpers/photolib", socket: nil
+            source, into: modules, photolib: "/Applications/Photo Librarian.app/Contents/Helpers/photolib", socket: nil,
+            at: Date(timeIntervalSince1970: 1_798_490_000.7)
         )
 
         #expect(installed.lastPathComponent == "PhotoLibrarian.lrplugin")
@@ -214,6 +221,13 @@ struct LightroomPlugInTests {
         let config = try String(contentsOf: installed.appending(path: "Config.lua"), encoding: .utf8)
         #expect(config.contains(#"photolib = "/Applications/Photo Librarian.app/Contents/Helpers/photolib","#))
         #expect(config.contains("socket = nil,"))
+        // Which install it is, for the plug-in to say when it asks: Lightroom may be running
+        // the copy from before.
+        #expect(config.contains(#"installed = "1798490000","#))
+        #expect(config.contains(#"version = "1.0.0","#))
+        #expect(LightroomPlugIn.stamp(of: installed) == "1798490000")
+        #expect(LightroomPlugIn.date(ofStamp: "1798490000") == Date(timeIntervalSince1970: 1_798_490_000))
+        #expect(LightroomPlugIn.stamp(of: source) == nil)
         // Nothing but the plug-in is left behind.
         #expect(try Fixture.names(in: modules) == ["PhotoLibrarian.lrplugin"])
         // The one the app carries is untouched: it has no Config of this install's.
@@ -275,5 +289,78 @@ struct LightroomPlugInTests {
         let config = try String(contentsOf: plugIn.appending(path: "Config.lua"), encoding: .utf8)
         #expect(config.contains("photolib = nil"))
         #expect(config.contains("socket = nil"))
+        // And is nobody's install.
+        #expect(config.contains("installed = nil"))
+        #expect(LightroomPlugIn.stamp(of: plugIn) == nil)
+    }
+}
+
+/// What's said after an install, which Lightroom itself says nothing about: it reads plug-ins
+/// when it starts, and lists a new one switched off.
+struct LightroomConnectionTests {
+    /// Ten minutes after the plug-in was installed.
+    let now = Date(timeIntervalSince1970: 1_798_490_600)
+    let stamp = LightroomPlugIn.stamp(for: Date(timeIntervalSince1970: 1_798_490_000))
+
+    /// Times are seconds before `now`.
+    func state(
+        installed: Bool = true, stamped: Bool = true, lightroomLaunched: TimeInterval? = nil, listeningFor: TimeInterval = 3600,
+        heard: TimeInterval? = nil, with heardWith: String? = nil
+    ) -> LightroomConnection {
+        LightroomConnection.state(.init(
+            installed: installed, stamp: stamped ? stamp : nil,
+            lightroomRunning: lightroomLaunched != nil, lightroomLaunchedAt: lightroomLaunched.map { now.addingTimeInterval(-$0) },
+            listeningSince: now.addingTimeInterval(-listeningFor),
+            lastHeard: heard.map { now.addingTimeInterval(-$0) }, heardWith: heardWith
+        ), now: now)
+    }
+
+    @Test func installedIsNotYetAsking() {
+        #expect(state(installed: false) == .notInstalled)
+        #expect(state() == .lightroomClosed)
+        // Lightroom reads plug-ins when it starts: one open since before the install hasn't.
+        #expect(state(lightroomLaunched: 3600) == .needsRestart)
+        // Started since, and silent: switched off there, as Lightroom lists a new plug-in.
+        #expect(state(lightroomLaunched: 300) == .notAsking)
+        // Unless it, or this app, has only just started.
+        #expect(state(lightroomLaunched: 10) == .waiting)
+        #expect(state(lightroomLaunched: 300, listeningFor: 10) == .waiting)
+        #expect(state(lightroomLaunched: 300, heard: 120, with: stamp) == .notAsking)
+    }
+
+    @Test func theCopyThatAsksIsTheOneInstalled() {
+        #expect(state(lightroomLaunched: 300, heard: 5, with: stamp) == .connected)
+        // A long round of adding reports, and doesn't ask, for half a minute.
+        #expect(state(lightroomLaunched: 300, heard: 40, with: stamp) == .connected)
+        // Asking with an earlier copy, or one from before installs were stamped.
+        #expect(state(lightroomLaunched: 3600, heard: 5, with: "1798480000") == .needsRestart)
+        #expect(state(lightroomLaunched: 3600, heard: 5, with: nil) == .needsRestart)
+        // An install from before stamps can't be told from the copy that asks.
+        #expect(state(stamped: false, lightroomLaunched: 3600, heard: 5, with: nil) == .connected)
+        #expect(state(stamped: false, lightroomLaunched: 3600) == .notAsking)
+        // Whatever asks with this install's stamp is connected: a stand-in for Lightroom too.
+        #expect(state(heard: 5, with: stamp) == .connected)
+    }
+
+    @Test func whatIsLeftToDoIsSaid() throws {
+        #expect(LightroomConnection.allCases.filter(\.needsAction) == [.needsRestart, .notAsking])
+        #expect(LightroomConnection.notInstalled.note(hasAsked: false, catalog: nil) == nil)
+        let enable = "File › Plug-in Manager › Photo Librarian › Enable"
+        // A plug-in that has never asked is still switched off in Lightroom, as it lists a new one.
+        for state in [LightroomConnection.lightroomClosed, .needsRestart, .notAsking] {
+            #expect(try #require(state.note(hasAsked: false, catalog: nil)).contains(enable), "\(state)")
+        }
+        #expect(try #require(LightroomConnection.needsRestart.note(hasAsked: true, catalog: nil)).contains(enable) == false)
+        #expect(try #require(LightroomConnection.needsRestart.note(hasAsked: true, catalog: nil)).hasPrefix("Quit Lightroom and open it again"))
+        #expect(
+            LightroomConnection.connected.note(hasAsked: true, catalog: "/Volumes/Photo SSD/Lightroom/My Catalog-v13.lrcat")
+                == "Connected: Lightroom's plug-in is asking, for My Catalog-v13."
+        )
+        #expect(LightroomConnection.connected.note(hasAsked: true, catalog: nil) == "Connected: Lightroom's plug-in is asking.")
+        // A copy in a folder it was given isn't where Lightroom looks: it has to be added there.
+        for state in [LightroomConnection.lightroomClosed, .needsRestart, .notAsking] {
+            #expect(try #require(state.note(hasAsked: true, catalog: nil, ownFolder: true)).contains("Plug-in Manager › Add"), "\(state)")
+        }
+        #expect(LightroomConnection.connected.note(hasAsked: true, catalog: nil, ownFolder: true) == "Connected: Lightroom's plug-in is asking.")
     }
 }

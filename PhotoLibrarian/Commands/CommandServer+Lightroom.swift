@@ -7,20 +7,23 @@ extension CommandServer {
     func lightroomStatus() async throws -> LightroomStatusResult {
         let lightroom = app.lightroom
         await lightroom.refreshNow()
+        var plugIn = lightroom.plugIn
+        plugIn.note = lightroom.connectionNote
         return LightroomStatusResult(
             enabled: lightroom.isEnabled,
             counts: lightroom.counts,
             refusedFiles: try await lightroom.refusedFiles(limit: 20).map(LightroomFileInfo.init),
-            plugIn: lightroom.plugIn,
+            plugIn: plugIn,
             lightroomRunning: lightroom.isLightroomRunning,
             lastAskedAt: lightroom.lastAsked,
             catalog: lightroom.catalog,
-            jpegsAreSeparatePhotos: lightroom.jpegsAreSeparatePhotos
+            jpegsAreSeparatePhotos: lightroom.jpegsAreSeparatePhotos,
+            connection: lightroom.connection
         )
     }
 
     func lightroomPending(_ params: LightroomPendingParams) async throws -> LightroomPendingResult {
-        try await app.lightroom.offer(limit: params.limit ?? 25, catalog: params.catalog)
+        try await app.lightroom.offer(limit: params.limit ?? 25, catalog: params.catalog, plugIn: params.plugIn)
     }
 
     func lightroomAdded(_ params: LightroomReportParams) async throws -> MessageResult {
