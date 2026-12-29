@@ -69,4 +69,10 @@ The core logic is a Swift package with its own tests:
 cd PhotoLibrarianCore && swift test
 ```
 
+## Release
+
+`Tools/release.sh` builds the copy other people can open: signed with a Developer ID
+certificate, notarised by Apple, and zipped into `build/Release`. Its header says what has to
+be set up once; `--no-notarize` stops short of Apple.
+
 See `CLAUDE.md` for how it works and the rules it keeps.
