@@ -1044,6 +1044,32 @@ name. Delete scratch copies of real photos when done.
 /usr/bin/log stream --predicate 'subsystem == "com.ardennl.PhotoLibrarian"' --level debug
 ```
 
+## Releasing
+
+`Tools/release.sh` builds the copy other people can open: a Release archive signed with a
+Developer ID certificate, checked, notarised by Apple, stapled and zipped
+(`build/Release/PhotoLibrarian-<version>.zip`; its header says what has to be set up once).
+The daily copy in `/Applications` is still a development-signed Release build.
+
+- **It only builds, and never opens what it built.** A Release build is the real app: a
+  second copy running beside the installed one would work on the real archive. It does run
+  the signed `photolib --version`, which asks nothing of any app, because a signature can
+  verify and still be refused at launch. It builds in `build/Release` and
+  `build/ReleaseDerivedData`, never the folders a development run uses.
+- What the notary service refuses is checked before anything is sent: every binary signed
+  with the one certificate, the hardened runtime, a timestamp, and no `get-task-allow`, which
+  Xcode adds for debugging (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` leaves it out).
+- Settings given on `xcodebuild`'s command line reach the packages' targets too. GRDB's
+  resource bundle is signed like the rest, and the archive fails without `DEVELOPMENT_TEAM`
+  beside the certificate.
+- `SIGN_IDENTITY="Apple Development" Tools/release.sh --no-notarize` rehearses every step but
+  Apple's. Without Apple's part Gatekeeper calls the build "Unnotarized Developer ID".
+- The first whole run (2026-12-29) took under two minutes, the notary service's answer
+  included, and Gatekeeper then called the app "Notarized Developer ID". **Not yet seen:** the
+  zip opened on a Mac other than the one that built it.
+- The app calls itself `1.0 (1)` whatever `project.yml`'s `MARKETING_VERSION` says: XcodeGen
+  writes the Info.plist's own numbers, and nothing ties the two together yet.
+
 ## Roadmap
 
 1. **Import from cards and film deliveries.** Done: preview/pick, camera by day and film
