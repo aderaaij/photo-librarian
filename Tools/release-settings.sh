@@ -12,6 +12,8 @@ FEED_URL="$SITE/appcast.xml"
 
 # The public half of the key updates are signed with. Sparkle's generate_keys made the pair,
 # and prints this half again with -p. The private half is in the login keychain of the Mac
-# that makes releases, and nowhere in this repository. A copy installs only what's signed
-# with it, so the key outlives every release: lose it and no copy that's out can be updated.
+# that makes releases, and nowhere in this repository. A copy installs what's signed with it,
+# or what carries the Developer ID signature the copy has itself, so a lost key is replaced
+# by a release that brings a new one. Keep it safe all the same: whoever has it, and the
+# address above, can give every copy an update.
 FEED_PUBLIC_KEY="7hI57fSp4SBM/9+sf+MmSK0rg0g9bF+qyZ5ZTW3w388="
