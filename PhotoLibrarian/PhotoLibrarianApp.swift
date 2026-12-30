@@ -21,6 +21,12 @@ struct PhotoLibrarianApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commands {
+            CommandGroup(after: .appInfo) {
+                if model.updates.isAvailable {
+                    Button("Check for Updates…") { model.updates.check() }
+                        .disabled(!model.updates.canCheck)
+                }
+            }
             CommandGroup(after: .toolbar) {
                 Toggle("Stack Pairs", isOn: Binding(
                     get: { model.settings.stackPairs },

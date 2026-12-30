@@ -57,6 +57,8 @@ final class AppModel {
     let lightroom: LightroomHandoffModel
     let windows = WindowPresenter()
     let loginItem = LoginItem()
+    /// Looks for a newer version, in a copy made to be given out.
+    let updates = Updates()
 
     @ObservationIgnored private var monitor: VolumeMonitor?
     @ObservationIgnored private var isResumingBackups = false

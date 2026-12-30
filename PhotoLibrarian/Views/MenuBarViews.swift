@@ -91,6 +91,15 @@ struct MenuBarMenu: View {
         }
         Button("Settings…") { app.windows.showSettings() }
             .keyboardShortcut(",")
+        if app.updates.isAvailable {
+            // What a daily check found while there was no window to show it in.
+            if let version = app.updates.waitingVersion {
+                Button("Update to \(version)…") { app.updates.check() }
+            } else {
+                Button("Check for Updates…") { app.updates.check() }
+                    .disabled(!app.updates.canCheck)
+            }
+        }
         Divider()
         Button("Quit Photo Librarian") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

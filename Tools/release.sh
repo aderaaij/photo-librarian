@@ -6,19 +6,21 @@
 #     Tools/release.sh --no-notarize   # the same, without sending anything to Apple
 #
 # It needs, once on the Mac that makes releases:
-#   - a "Developer ID Application" certificate in the keychain (Xcode > Settings > Accounts >
-#     the team > Manage Certificates > +; only the account holder can make one), and
+#   - a "Developer ID Application" certificate in the keychain (made on developer.apple.com >
+#     Certificates, from a request Keychain Access writes; only the account holder can), and
 #   - the notary service's credentials under a keychain profile:
 #         xcrun notarytool store-credentials photo-librarian-notary \
 #             --apple-id <the account's Apple ID> --team-id <the team's id>
 #     which asks for an app-specific password (account.apple.com > Sign-In and Security).
 #
 # Environment:
-#   SIGN_IDENTITY   the certificate's name, or the start of it (default "Developer ID
-#                   Application"). "Apple Development" with --no-notarize rehearses every
-#                   step but Apple's on a Mac without the certificate.
-#   NOTARY_PROFILE  the keychain profile (default "photo-librarian-notary").
-#   RELEASE_DIR     where it all goes (default build/Release).
+#   SIGN_IDENTITY      the certificate's name, or the start of it (default "Developer ID
+#                      Application").
+#   NOTARY_PROFILE     the keychain profile (default "photo-librarian-notary").
+#   RELEASE_DIR        where it all goes (default build/Release).
+#   BUILD_NUMBER       the build number (default: the number of commits it's built from).
+#   UPDATE_FEED_URL    where this copy looks for updates, with UPDATE_PUBLIC_KEY, the key
+#                      their signatures are checked with. Without them it never looks.
 #
 # What comes out is PhotoLibrarian-<version>.zip in RELEASE_DIR, beside the archive, which
 # keeps the debug symbols for that build. It builds in folders of its own, and never touches
@@ -30,6 +32,8 @@ cd "$(dirname "$0")/.."
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 PROFILE="${NOTARY_PROFILE:-photo-librarian-notary}"
 OUT="${RELEASE_DIR:-build/Release}"
+FEED="${UPDATE_FEED_URL:-}"
+PUBLIC_KEY="${UPDATE_PUBLIC_KEY:-}"
 NOTARIZE=yes
 
 for argument in "$@"; do
@@ -45,21 +49,30 @@ fail() { echo "release: $*" >&2; exit 1; }
 
 # What can stop a release is asked before anything is built.
 
+case "$IDENTITY" in
+    "Developer ID Application"*) ;;
+    *) fail "a copy for other Macs is signed with a Developer ID Application certificate, and
+SIGN_IDENTITY is \"$IDENTITY\"." ;;
+esac
+
 identities=$(security find-identity -v -p codesigning)
 case "$identities" in
     *"\"$IDENTITY"*) ;;
-    *) fail "no \"$IDENTITY\" certificate in the keychain. Make one in Xcode > Settings >
-Accounts > the team > Manage Certificates > +, or name another with SIGN_IDENTITY." ;;
+    *) fail "no \"$IDENTITY\" certificate in the keychain. Make one on developer.apple.com >
+Certificates, Identifiers & Profiles > Certificates > +, from a request Keychain Access writes
+(Certificate Assistant > Request a Certificate From a Certificate Authority), and add it to
+the login keychain." ;;
 esac
 
+if [ -n "$FEED" ] && [ -z "$PUBLIC_KEY" ]; then
+    fail "UPDATE_FEED_URL is given without UPDATE_PUBLIC_KEY: a copy that looks for updates
+has to be able to check who signed them."
+fi
+
 if [ "$NOTARIZE" = yes ]; then
-    case "$IDENTITY" in
-        "Developer ID Application"*) ;;
-        *) fail "Apple notarises only what a Developer ID certificate signed, and
-SIGN_IDENTITY is \"$IDENTITY\". Add --no-notarize to rehearse without Apple." ;;
-    esac
     xcrun notarytool history --keychain-profile "$PROFILE" > /dev/null 2>&1 \
-        || fail "the notary service didn't take the keychain profile \"$PROFILE\". Store it with:
+        || fail "the notary service didn't take the keychain profile \"$PROFILE\". A locked screen
+closes the keychain it's kept in: unlock the Mac and run this again. If there's none yet, store it with:
     xcrun notarytool store-credentials $PROFILE --apple-id <Apple ID> --team-id <team id>"
 fi
 
@@ -68,7 +81,12 @@ command -v xcodegen > /dev/null || fail "xcodegen isn't installed (see the READM
 TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
 [ -n "$TEAM" ] || fail "project.yml names no DEVELOPMENT_TEAM"
 
-step "Building $(git rev-parse --short HEAD)"
+# The build number is how many commits the build stands on, so it only ever goes up: it's
+# what tells an updater which of two builds is the newer. The version people read is
+# MARKETING_VERSION in project.yml.
+BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD)}"
+
+step "Building $(git rev-parse --short HEAD) as build $BUILD_NUMBER"
 if [ -n "$(git status --porcelain)" ]; then
     echo "   with changes that aren't committed: not a build to give anyone"
 fi
@@ -81,28 +99,43 @@ mkdir -p "$OUT" "$STAGING"
 
 xcodegen generate --quiet
 
-# Signed as it's built, every binary with the same certificate: the hardened runtime is the
-# project's own setting, a timestamp is what the notary service asks for, and
-# get-task-allow, which Xcode adds for debugging, is what it refuses. Settings given here
-# reach the packages' targets too, which is why the team is: a package's resource bundle is
-# signed like the rest, and has no team of its own.
+# Archived as any build is, signed for development. The packages come without asking the
+# keychain for a password: they're public, and the question waits for someone to answer it.
 xcodebuild archive \
     -project PhotoLibrarian.xcodeproj -scheme PhotoLibrarian -configuration Release \
     -destination 'generic/platform=macOS' \
     -derivedDataPath build/ReleaseDerivedData \
+    -packageAuthorizationProvider netrc \
     -archivePath "$ARCHIVE" \
-    CODE_SIGN_STYLE=Manual \
-    CODE_SIGN_IDENTITY="$IDENTITY" \
-    DEVELOPMENT_TEAM="$TEAM" \
-    OTHER_CODE_SIGN_FLAGS=--timestamp \
-    CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+    UPDATE_FEED_URL="$FEED" \
+    UPDATE_PUBLIC_KEY="$PUBLIC_KEY" \
     > "$LOG" 2>&1 \
     || { tail -40 "$LOG" >&2; fail "the build failed. The whole log is $LOG"; }
 
-BUILT="$ARCHIVE/Products/Applications/Photo Librarian.app"
-[ -d "$BUILT" ] || fail "the archive has no app in it: $ARCHIVE"
+# Exported for other Macs: Xcode signs the app again with the Developer ID certificate, and
+# with it everything inside, photolib and the helpers Sparkle brings. It keeps the hardened
+# runtime, adds the timestamp the notary service asks for, and takes out get-task-allow,
+# which is there for debugging and which the notary service refuses.
+OPTIONS="$OUT/ExportOptions.plist"
+cat > "$OPTIONS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>method</key><string>developer-id</string>
+    <key>signingStyle</key><string>manual</string>
+    <key>signingCertificate</key><string>$IDENTITY</string>
+    <key>teamID</key><string>$TEAM</string>
+</dict>
+</plist>
+PLIST
+xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$STAGING" \
+    -exportOptionsPlist "$OPTIONS" >> "$LOG" 2>&1 \
+    || { tail -40 "$LOG" >&2; fail "the export failed. The whole log is $LOG"; }
+
 APP="$STAGING/Photo Librarian.app"
-ditto "$BUILT" "$APP"
+[ -d "$APP" ] || fail "the export has no app in it: $STAGING"
 
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Contents/Info.plist")
@@ -130,11 +163,14 @@ done < <(find "$APP/Contents" -type f -perm -u+x)
 # second copy would work on the real archive beside the one that's installed.
 "$APP/Contents/Helpers/photolib" --version > /dev/null || fail "the signed photolib doesn't run"
 
+# Zipped the way Sparkle asks, which is also what the notary service takes.
+zip_app() { ditto -c -k --sequesterRsrc --keepParent "$APP" "$1"; }
+
 if [ "$NOTARIZE" = yes ]; then
     step "Sending it to Apple's notary service (a few minutes, usually)"
     UPLOAD="$STAGING/upload.zip"
     RESULT="$OUT/notary.json"
-    ditto -c -k --keepParent "$APP" "$UPLOAD"
+    zip_app "$UPLOAD"
     xcrun notarytool submit "$UPLOAD" --keychain-profile "$PROFILE" --wait \
         --output-format json > "$RESULT" || fail "the notary service couldn't be asked. See $RESULT"
     rm -f "$UPLOAD"
@@ -155,12 +191,17 @@ else
 fi
 
 rm -f "$ZIP"
-ditto -c -k --keepParent "$APP" "$ZIP"
+zip_app "$ZIP"
 rm -rf "$STAGING"
 
 step "Done"
 echo "   $ZIP"
 echo "   $(du -h "$ZIP" | cut -f1 | tr -d ' '), sha256 $(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
+if [ -n "$FEED" ]; then
+    echo "   Looks for updates at $FEED"
+else
+    echo "   No UPDATE_FEED_URL: this copy never looks for updates."
+fi
 if [ "$NOTARIZE" = no ]; then
     echo "   Not notarised: another Mac will refuse to open it."
 fi

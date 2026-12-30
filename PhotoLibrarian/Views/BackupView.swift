@@ -83,7 +83,7 @@ struct BackupView: View {
                 .buttonStyle(.borderedProminent)
                 Button("Add a Mirror Yourself…") { openBackupSettings() }
             } else {
-                Button("Use Suggested Mirrors") {
+                Button("Use Suggested Mirror") {
                     app.settings.mirrors = suggested
                     app.backup.mirrorsChanged()
                 }

@@ -130,6 +130,9 @@ struct GeneralSettings: View {
 
             LightroomSection()
             LightroomHandoffSection()
+            if app.updates.isAvailable {
+                UpdatesSection(updates: app.updates)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 580)
@@ -234,7 +237,7 @@ struct LightroomHandoffSection: View {
                 HStack(spacing: 8) {
                     Text(plugIn(lightroom.plugIn))
                         .foregroundStyle(.secondary)
-                    Button(lightroom.plugIn.installed == nil ? "Install" : lightroom.plugIn.upToDate ? "Install Again" : "Update") {
+                    Button(installTitle(lightroom.plugIn)) {
                         lightroom.installFromSettings()
                     }
                 }
@@ -301,11 +304,15 @@ struct LightroomHandoffSection: View {
     }
 
     private func plugIn(_ plugIn: LightroomPlugInInfo) -> String {
-        switch (plugIn.installed, plugIn.bundled) {
-        case (nil, _): "Not installed"
-        case (let installed?, let bundled?) where installed != bundled: "\(installed) installed; this is \(bundled)"
-        case (let installed?, _): "Installed (\(installed))"
-        }
+        plugIn.installed.map { "Installed (\($0))" } ?? "Not installed"
+    }
+
+    /// The version it would become is on the button: beside the installed one, the row's text
+    /// was cut short.
+    private func installTitle(_ plugIn: LightroomPlugInInfo) -> String {
+        if plugIn.installed == nil { return "Install" }
+        if plugIn.upToDate { return "Install Again" }
+        return plugIn.bundled.map { "Update to \($0)" } ?? "Update"
     }
 
     /// The newest few, a line each, with Lightroom's reason.
@@ -325,6 +332,26 @@ struct LightroomHandoffSection: View {
             parts.append("Lightroom's “Treat JPEG files next to raw files as separate photos” is off, in its Settings › General: a JPEG beside a RAW may not become a photo of its own.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+}
+
+/// Looking for a newer version, in a copy that does (`Updates`).
+struct UpdatesSection: View {
+    let updates: Updates
+
+    var body: some View {
+        @Bindable var updates = updates
+        Section {
+            Toggle("Check for updates automatically", isOn: $updates.checksAutomatically)
+            LabeledContent("Version \(Updates.version)") {
+                Button("Check Now") { updates.check() }
+                    .disabled(!updates.canCheck)
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text("Once a day Photo Librarian asks whether there's a newer version, and offers it. That question is the only thing it sends anywhere: nothing about you, your Mac or your photos goes with it.")
+        }
     }
 }
 

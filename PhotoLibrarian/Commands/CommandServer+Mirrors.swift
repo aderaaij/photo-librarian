@@ -92,7 +92,7 @@ extension CommandServer {
             guard !new.isEmpty else {
                 throw CommandError(.invalidArgument, settings.suggestedMirrors.isEmpty
                     ? "There's nothing to suggest until the import folder and the backup folder are set."
-                    : "The suggested mirrors are on the list already.")
+                    : "The suggested mirror is on the list already.")
             }
             settings.mirrors.append(contentsOf: new)
             app.backup.mirrorsChanged()
@@ -182,7 +182,7 @@ extension CommandServer {
         let chosen = try params.mirror.map { [try mirror($0)] } ?? app.backup.mirrors.filter(\.isEnabled)
         guard !chosen.isEmpty else {
             throw CommandError(.notFound, app.backup.mirrors.isEmpty
-                ? "There are no mirrors yet. `photolib mirrors add --suggested` adds the app's suggestions."
+                ? "There are no mirrors yet. `photolib mirrors add --suggested` adds the one the app suggests."
                 : "Every mirror is switched off. Name one to run it anyway.")
         }
         let backup = app.backup

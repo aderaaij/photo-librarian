@@ -820,7 +820,7 @@ SUBCOMMANDS:
   cancel                  Stop a mirror, or the whole backup, after the file in flight. What's
                           copied stays.
   history                 Past runs and compares, newest first.
-  add                     Add a mirror, from a preset or from scratch, or the app's suggestions.
+  add                     Add a mirror, from a preset or from scratch, or the one the app suggests.
   edit                    Change a mirror. Only what's given changes.
   enable                  Switch a mirror on: it runs on the schedule again.
   disable                 Switch a mirror off: it runs only when asked.
@@ -970,7 +970,7 @@ OPTIONS:
 ### `photolib mirrors add`
 
 ```
-OVERVIEW: Add a mirror, from a preset or from scratch, or the app's suggestions.
+OVERVIEW: Add a mirror, from a preset or from scratch, or the one the app suggests.
 
 Both folders have to exist; nothing creates them. Presets:
   photos              Every photo, never replaced.
@@ -985,8 +985,7 @@ Both folders have to exist; nothing creates them. Presets:
 USAGE: photolib mirrors add <options>
 
 OPTIONS:
-  --suggested             Add the app's suggestions: the import folder into its backup, and
-                          ~/Pictures' year folders.
+  --suggested             Add the mirror the app suggests: the import folder into its backup.
   --preset <preset>       photos, year-folders or lightroom-catalog.
   --name <name>           Its name.
   --source <path>         The folder copied from.
