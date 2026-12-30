@@ -17,6 +17,9 @@ final class WindowPresenter {
 
     @ObservationIgnored private var isMainOpen = false
     @ObservationIgnored private var isSettingsOpen = false
+    /// Sparkle is showing an update: its window isn't one of SwiftUI's, and needs the Dock
+    /// icon as much as they do.
+    @ObservationIgnored private var isUpdateOpen = false
 
     /// Opens the main window, or brings it forward.
     func showMain() {
@@ -33,6 +36,8 @@ final class WindowPresenter {
     func mainClosed() { isMainOpen = false; updateDock() }
     func settingsOpened() { isSettingsOpen = true; updateDock() }
     func settingsClosed() { isSettingsOpen = false; updateDock() }
+    func updateOpened() { isUpdateOpen = true; updateDock() }
+    func updateClosed() { isUpdateOpen = false; updateDock() }
 
     /// Puts a window that's opening in front of other apps' windows.
     ///
@@ -57,7 +62,7 @@ final class WindowPresenter {
     }
 
     private func updateDock() {
-        let policy: NSApplication.ActivationPolicy = isMainOpen || isSettingsOpen ? .regular : .accessory
+        let policy: NSApplication.ActivationPolicy = isMainOpen || isSettingsOpen || isUpdateOpen ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 }

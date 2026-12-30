@@ -852,7 +852,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
 - `PhotoLibrarianCore/` must not import SwiftUI or AppKit. It holds everything that
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
-  `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`,
+  `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`, `Updates`,
   `LocationModel`, `LibraryModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
   permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
@@ -902,7 +902,8 @@ PL_SAMPLE_CARD=<folder with real camera files> swift test   # also runs RealSamp
 PL_PHOTO_MODEL=<the model's folder> swift test              # also runs RealPhotoModelTests
 xcodegen generate
 xcodebuild -project PhotoLibrarian.xcodeproj -scheme PhotoLibrarian \
-  -derivedDataPath build/DerivedData -destination 'platform=macOS' build
+  -derivedDataPath build/DerivedData -destination 'platform=macOS' \
+  -packageAuthorizationProvider netrc build   # or it asks the keychain: see Releasing
 ```
 
 **Never point a development run at the real archive.** Every setting is a user default,
@@ -1010,6 +1011,8 @@ Debug builds also take these flags (`DebugSupport.swift`):
   triangle.
 - `-debugCloseWindowAfter <s>` and `-debugOpenSettingsAfter <s>` close the window and open
   Settings, the way the close button and the menu do.
+- `-debugShowUpdates YES` shows what a released copy has about updates, in the menus and at
+  the end of Settings › General, with nothing behind it: a development build never looks.
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus
   `NN-sheet.png` while a sheet is open. They don't capture the sidebar's material; where
   the terminal may record the screen, `screencapture -o -l<window id>` does.
@@ -1046,8 +1049,8 @@ name. Delete scratch copies of real photos when done.
 
 ## Releasing
 
-`Tools/release.sh` builds the copy other people can open: a Release archive signed with a
-Developer ID certificate, checked, notarised by Apple, stapled and zipped
+`Tools/release.sh` builds the copy other people can open: a Release archive, exported signed
+with a Developer ID certificate, checked, notarised by Apple, stapled and zipped
 (`build/Release/PhotoLibrarian-<version>.zip`; its header says what has to be set up once).
 The daily copy in `/Applications` is still a development-signed Release build.
 
@@ -1056,19 +1059,57 @@ The daily copy in `/Applications` is still a development-signed Release build.
   the signed `photolib --version`, which asks nothing of any app, because a signature can
   verify and still be refused at launch. It builds in `build/Release` and
   `build/ReleaseDerivedData`, never the folders a development run uses.
-- What the notary service refuses is checked before anything is sent: every binary signed
-  with the one certificate, the hardened runtime, a timestamp, and no `get-task-allow`, which
-  Xcode adds for debugging (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` leaves it out).
-- Settings given on `xcodebuild`'s command line reach the packages' targets too. GRDB's
-  resource bundle is signed like the rest, and the archive fails without `DEVELOPMENT_TEAM`
-  beside the certificate.
-- `SIGN_IDENTITY="Apple Development" Tools/release.sh --no-notarize` rehearses every step but
-  Apple's. Without Apple's part Gatekeeper calls the build "Unnotarized Developer ID".
-- The first whole run (2026-12-29) took under two minutes, the notary service's answer
-  included, and Gatekeeper then called the app "Notarized Developer ID". **Not yet seen:** the
-  zip opened on a Mac other than the one that built it.
-- The app calls itself `1.0 (1)` whatever `project.yml`'s `MARKETING_VERSION` says: XcodeGen
-  writes the Info.plist's own numbers, and nothing ties the two together yet.
+- **Xcode's export does the signing** (`xcodebuild -exportArchive`, `developer-id`): the app
+  again, and everything in it, `photolib` and Sparkle with the helpers inside it, with the
+  hardened runtime and a timestamp, and without `get-task-allow`, which Xcode adds for
+  debugging. Signing as the archive is built reached only what Xcode builds itself, and
+  would have left Sparkle's helpers as they came. The script still checks every binary
+  before anything is sent: that's what the notary service reads.
+- **Builds from a script fetch packages with `-packageAuthorizationProvider netrc`.** Sparkle
+  comes as a download, and for that `xcodebuild` asks the keychain for a GitHub password: a
+  prompt on the user's screen, behind which a build waited ten minutes, twice. The packages
+  are public, and there's no `.netrc`.
+- **The version is `MARKETING_VERSION` in `project.yml`.** XcodeGen writes `1.0` and `1` into
+  the Info.plist unless told, which the app called itself until 2026-12-29. A release's build
+  number is the number of commits it's built from, so it only ever goes up; a build from
+  Xcode is build 1.
+- `PhotoLibrarian/Credits.rtf` is the About panel's credits: the licences of the packages the
+  app is built with, word for word (`textutil -convert rtf` made it from a text file of
+  them). A package added brings its licence there.
+- The first whole runs (2026-12-29) took under two minutes each, the notary service's answer
+  included, and Gatekeeper then called the app "Notarized Developer ID". So it did the first
+  build with Sparkle inside (0.1.0, 2026-12-30, under three minutes), and the app unzipped
+  from what the script made. **Not yet seen:** the zip opened on a Mac other than the one
+  that built it.
+- **The notary profile is read from the keychain, which a locked screen closes.** The script
+  then stops before it builds, saying the notary service didn't take the profile, as it does
+  when there is none. Run it with the Mac unlocked; signing works either way.
+
+### Updates
+
+- **Only a copy `release.sh` made looks for updates** (`Updates`, Sparkle 2). The script
+  gives the build its feed (`UPDATE_FEED_URL`, the Info.plist's `SUFeedURL`) and the key
+  updates are checked with (`UPDATE_PUBLIC_KEY`, `SUPublicEDKey`); a build that names no feed
+  shows nothing about updates and starts nothing. A development build never looks, whatever
+  its Info.plist says. Neither does the Release build installed from a checkout: it's
+  build 1, and every release would look newer.
+- **It's the one thing the app itself asks the network**: the feed, once a day, and nothing
+  about the user or the Mac goes with it. On unless switched off in Settings › General
+  (`SUEnableAutomaticChecks`): left unset, Sparkle asks at the second launch, which for this
+  app is often a login with no window open.
+- **From the menu bar alone, the menu offers the update** ("Update to 0.2.0…"): Sparkle's
+  window would open behind everything, and nobody asked
+  (`standardUserDriverShouldHandleShowingScheduledUpdate`). With a window open Sparkle shows
+  it as in any app, and the Dock icon stays while it does (`WindowPresenter.updateOpened`).
+- Sparkle's version is exact in `project.yml`, and raised there on purpose. An Xcode build
+  adds its pin to `PhotoLibrarianCore/Package.resolved` and `swift test` takes it out again:
+  it's committed without, as the package has it.
+- **Not yet decided:** where the feed and the downloads live. So no feed is given, no key is
+  made (`generate_keys`, in the package's `artifacts/sparkle/Sparkle/bin`, keeps the private
+  key in the login keychain), and nothing makes the feed (`generate_appcast`).
+  **Not yet seen:** any of it running, a check, the menu's offer or an update installing. That
+  takes two released builds and a feed, and a Release build is the real app: not something
+  to try beside the installed one.
 
 ## Roadmap
 

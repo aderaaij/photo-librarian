@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         commands = CommandServer(app: model)
         commands?.start()
+        model.updates.windows = model.windows
+        model.updates.start()
         // The open-application event is only current while launching finishes.
         var atLogin = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
         #if DEBUG

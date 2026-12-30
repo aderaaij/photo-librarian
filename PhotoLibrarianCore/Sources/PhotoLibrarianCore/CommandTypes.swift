@@ -987,8 +987,8 @@ public struct MirrorSpec: Codable, Sendable, Hashable {
 
 public struct MirrorAddParams: Codable, Sendable, Hashable {
     public var spec: MirrorSpec
-    /// Add the app's suggestions instead — the import folder's backup and `~/Pictures`' year
-    /// folders — those not on the list already.
+    /// Add what the app suggests instead, the import folder's backup, when it isn't on the
+    /// list already.
     public var suggested: Bool
 
     public init(spec: MirrorSpec, suggested: Bool) {

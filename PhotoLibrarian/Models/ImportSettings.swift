@@ -214,16 +214,13 @@ final class ImportSettings {
         defaults.set(String(decoding: data, as: UTF8.self), forKey: Key.mirrors)
     }
 
-    /// Mirrors to start from, made of the import folder and its backup: the photos
-    /// themselves, and `~/Pictures`' year folders. A Lightroom catalog's folder isn't known
-    /// here; Settings adds it from a folder the user picks.
+    /// The mirror to start from: the import folder into its backup. Nothing else is suggested.
+    /// `~/Pictures`' year folders once were, from the sync this app replaced, and one click
+    /// would have had a stranger's Pictures folder copied into their photo backup. That preset
+    /// and a Lightroom catalog's are in Settings' Add Mirror, for folders the user picks.
     var suggestedMirrors: [Mirror] {
         guard !primaryRootPath.isEmpty, !backupRootPath.isEmpty else { return [] }
-        let pictures = URL.homeDirectory.appending(path: "Pictures").path(percentEncoded: false)
-        return [
-            .photoArchive(source: primaryRootPath, destination: backupRootPath),
-            .yearFolders(source: pictures, destination: backupRootPath),
-        ]
+        return [.photoArchive(source: primaryRootPath, destination: backupRootPath)]
     }
 
     /// The layout for a kind of import. An empty field means the default.

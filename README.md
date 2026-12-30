@@ -73,6 +73,7 @@ cd PhotoLibrarianCore && swift test
 
 `Tools/release.sh` builds the copy other people can open: signed with a Developer ID
 certificate, notarised by Apple, and zipped into `build/Release`. Its header says what has to
-be set up once; `--no-notarize` stops short of Apple.
+be set up once; `--no-notarize` stops short of Apple. Only a copy it made looks for updates
+(Sparkle), and only once it's given a feed.
 
 See `CLAUDE.md` for how it works and the rules it keeps.

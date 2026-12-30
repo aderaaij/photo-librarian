@@ -275,7 +275,7 @@ enum Text {
     // MARK: Mirrors
 
     static func mirrors(_ mirrors: [MirrorInfo]) -> String {
-        guard !mirrors.isEmpty else { return "No mirrors. `photolib mirrors add --suggested` adds the app's suggestions." }
+        guard !mirrors.isEmpty else { return "No mirrors. `photolib mirrors add --suggested` adds the one the app suggests." }
         return mirrors.map(mirrorSummary).joined(separator: "\n\n")
     }
 

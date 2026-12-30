@@ -7,6 +7,11 @@ options:
 packages:
   PhotoLibrarianCore:
     path: PhotoLibrarianCore
+  # Updates, in a copy made to be given out (Tools/release.sh). See Updates.swift.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    # Exactly, since nothing else pins it: PhotoLibrarianCore/Package.resolved is the package's.
+    exactVersion: "2.11.1"
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -15,6 +20,10 @@ settings:
     CODE_SIGN_IDENTITY: Apple Development
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+    # Where a released copy looks for updates, and the key their signatures are checked with.
+    # Empty here: Tools/release.sh gives them, so only a build it made looks for updates.
+    UPDATE_FEED_URL: ""
+    UPDATE_PUBLIC_KEY: ""
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
 targets:
@@ -31,6 +40,7 @@ targets:
     dependencies:
       - package: PhotoLibrarianCore
         product: PhotoLibrarianCore
+      - package: Sparkle
       # The command line, in Contents/Helpers: it talks to the app it ships in.
       - target: photolib
         embed: true
@@ -42,6 +52,15 @@ targets:
       path: PhotoLibrarian/Info.plist
       properties:
         CFBundleDisplayName: Photo Librarian
+        # XcodeGen writes 1.0 and 1 unless told: the version is MARKETING_VERSION above, and
+        # the build number is Tools/release.sh's to give.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Sparkle's. Checks are on unless switched off in Settings: left unset, Sparkle asks at
+        # the second launch, which for this app is often a login with no window open.
+        SUFeedURL: $(UPDATE_FEED_URL)
+        SUPublicEDKey: $(UPDATE_PUBLIC_KEY)
+        SUEnableAutomaticChecks: true
         LSApplicationCategoryType: public.app-category.photography
         NSRemovableVolumesUsageDescription: Photo Librarian reads camera cards to import your photos, and copies them to your drives.
         NSNetworkVolumesUsageDescription: Photo Librarian copies imported photos to your network drive as their backup.

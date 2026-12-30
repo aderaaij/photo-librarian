@@ -114,7 +114,7 @@ struct Mirrors: ParsableCommand {
 
     struct Add: ParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Add a mirror, from a preset or from scratch, or the app's suggestions.",
+            abstract: "Add a mirror, from a preset or from scratch, or the one the app suggests.",
             discussion: """
                 Both folders have to exist; nothing creates them. Presets:
                   photos              Every photo, never replaced.
@@ -128,7 +128,7 @@ struct Mirrors: ParsableCommand {
                 """
         )
 
-        @Flag(help: "Add the app's suggestions: the import folder into its backup, and ~/Pictures' year folders.")
+        @Flag(help: "Add the mirror the app suggests: the import folder into its backup.")
         var suggested = false
 
         @Option(help: ArgumentHelp("photos, year-folders or lightroom-catalog.", valueName: "preset"))
