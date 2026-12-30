@@ -9,6 +9,10 @@ PhotoLibrarian.xcodeproj/
 PhotoLibrarian/Info.plist
 PhotoLibrarian/PhotoLibrarian.entitlements
 
+# Wrangler's local state, when the site is tried with `wrangler dev`
+Site/.wrangler/
+Site/node_modules/
+
 # Agents' git worktrees
 .claude/worktrees/
 

@@ -1,0 +1,7 @@
+# Every released copy asks /appcast.xml for updates, for as long as it's on anyone's Mac, so
+# these addresses never change. Where they lead can: today, the newest GitHub release, which
+# Tools/publish.sh makes.
+/appcast.xml https://github.com/aderaaij/photo-librarian/releases/latest/download/appcast.xml 302
+/download https://github.com/aderaaij/photo-librarian/releases/latest/download/PhotoLibrarian.zip 302
+/source https://github.com/aderaaij/photo-librarian 302
+/manual https://github.com/aderaaij/photo-librarian/blob/main/docs/CLI.md 302

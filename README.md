@@ -2,6 +2,9 @@
 
 A Mac app for managing and finding photos without handing that job to Lightroom.
 
+**[Download](https://photolab.ardenlab.dev/download)** the newest build (macOS 26 or later), or
+see [photolab.ardenlab.dev](https://photolab.ardenlab.dev). It keeps itself up to date.
+
 **Now:** put a camera card in and pick what to import. Photos are filed by the day they
 were taken (`2026/09/25`), every copy is read back and checked before it counts, and a
 second copy goes to the backup drive — or waits for it, if it isn't connected. When
@@ -73,7 +76,11 @@ cd PhotoLibrarianCore && swift test
 
 `Tools/release.sh` builds the copy other people can open: signed with a Developer ID
 certificate, notarised by Apple, and zipped into `build/Release`. Its header says what has to
-be set up once; `--no-notarize` stops short of Apple. Only a copy it made looks for updates
-(Sparkle), and only once it's given a feed.
+be set up once; `--no-notarize` stops short of Apple. `Tools/publish.sh` makes that zip a
+GitHub release, with the feed that offers it to the copies already out (Sparkle); what's new
+goes in `docs/releases/<version>.md` first. Only a copy `release.sh` made looks for updates.
+
+`Site/` is the page at [photolab.ardenlab.dev](https://photolab.ardenlab.dev), whose
+`/download` and `/appcast.xml` lead to the newest release.
 
 See `CLAUDE.md` for how it works and the rules it keeps.

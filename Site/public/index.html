@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Librarian: your photos filed, backed up and found</title>
+<meta name="description" content="A Mac app that imports from camera cards and film scans into dated folders, keeps a checked backup copy, and finds any photo on any drive. Lightroom Classic stays the editor.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Photo Librarian">
+<meta property="og:description" content="A Mac app that files your photos, backs them up and finds them again.">
+<meta property="og:image" content="https://photolab.ardenlab.dev/icon.png">
+<link rel="icon" type="image/png" href="/icon.png">
+<style>
+  :root {
+    --paper: #f4f2eb; --card: #fbfaf6; --ink: #2b2b2d; --muted: #6d6b66;
+    --rule: #d8d5ca; --dot: #e9654a; --button: #2b2b2d; --button-ink: #f8f6f0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #1e1e20; --card: #262628; --ink: #eceae4; --muted: #a3a19b;
+      --rule: #3b3b3e; --dot: #ef7256; --button: #eceae4; --button-ink: #1e1e20;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: 4.5rem 1.5rem 3rem; }
+  header { text-align: center; }
+  header img { width: 128px; height: 128px; display: block; margin: 0 auto 1.5rem; }
+  h1 {
+    font: 600 2.75rem/1.1 ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+    letter-spacing: -0.01em; margin: 0 0 1rem;
+  }
+  .lead { font-size: 1.25rem; line-height: 1.45; max-width: 32rem; margin: 0 auto 2rem; text-wrap: balance; }
+  .download {
+    display: inline-block; background: var(--button); color: var(--button-ink);
+    font-weight: 600; text-decoration: none; padding: 0.8rem 1.6rem; border-radius: 0.7rem;
+  }
+  .download:hover { opacity: 0.88; }
+  a:focus-visible { outline: 3px solid var(--dot); outline-offset: 3px; }
+  .small { color: var(--muted); font-size: 0.9rem; margin: 0.9rem 0 0; }
+  /* What's printed on a slide's mount: a dot, and two lines to write on. */
+  .mount { display: flex; align-items: center; gap: 1.25rem; margin: 3.5rem 0 3rem; }
+  .mount i { flex: none; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--dot); }
+  .mount span { flex: 1; height: 0.55rem; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+  section { display: grid; grid-template-columns: 1fr; gap: 2rem 2.5rem; }
+  @media (min-width: 40rem) { section { grid-template-columns: 1fr 1fr; } }
+  h2 { font: 600 1.15rem/1.3 ui-serif, "New York", "Iowan Old Style", Georgia, serif; margin: 0 0 0.35rem; }
+  section p { margin: 0; color: var(--muted); font-size: 1rem; }
+  code { font: 0.9em ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
+  .rule {
+    margin: 3.5rem 0 0; padding: 1.4rem 1.6rem; background: var(--card);
+    border: 1px solid var(--rule); border-radius: 0.9rem;
+    font: 1.1rem/1.5 ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+  }
+  footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9rem; text-align: center; }
+  footer a { color: inherit; margin: 0 0.6rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <picture>
+      <source srcset="/icon-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="/icon.png" width="128" height="128" alt="Photo Librarian's icon: a slide in its mount">
+    </picture>
+    <h1>Photo Librarian</h1>
+    <p class="lead">A Mac app that files your photos, backs them up and finds them again, without handing that job to Lightroom.</p>
+    <a class="download" href="/download">Download for Mac</a>
+    <p class="small">An early version. Needs macOS 26 or later.</p>
+  </header>
+
+  <div class="mount" aria-hidden="true"><i></i><span></span></div>
+
+  <section>
+    <div>
+      <h2>From the card to two drives</h2>
+      <p>Put a camera card in and pick what to import. Photos are filed by the day they were taken, every copy is read back and checked before it counts, and a second copy goes to your backup drive, or waits until it's connected.</p>
+    </div>
+    <div>
+      <h2>Safe to format</h2>
+      <p>When everything on a card is on both drives, the app says so. It never deletes from a card itself. It lives in the menu bar, so a card is picked up with the window closed.</p>
+    </div>
+    <div>
+      <h2>Every photo, on every drive</h2>
+      <p>One timeline of everything on your working drive, your backup and any folder you add, however many copies there are. Narrow it by date, camera or lens, see what's only on one drive, and find photos by what's in them.</p>
+    </div>
+    <div>
+      <h2>Film, by the roll</h2>
+      <p>A lab's scans are filed by roll, named for the film and the day it was developed. A crooked scan is straightened into a new file beside it.</p>
+    </div>
+    <div>
+      <h2>iCloud Photos</h2>
+      <p>Browse the whole library and bring originals into the same dated folders. Once both drives hold a photo, you can have it removed from iCloud, and only then.</p>
+    </div>
+    <div>
+      <h2>Lightroom Classic, if you use it</h2>
+      <p>It stays the editor. New imports are added to its catalog by a small plug-in, and its keywords, flags and stars narrow your library here. Photo Librarian never writes a catalog itself.</p>
+    </div>
+    <div>
+      <h2>Backups that never delete</h2>
+      <p>A mirror keeps one folder copied into another, one way. It compares both sides, copies what's missing, and says what's only on one drive.</p>
+    </div>
+    <div>
+      <h2>A command line</h2>
+      <p>Everything the window does, <code>photolib</code> does too, for scripts and for agents working for you. It ships inside the app.</p>
+    </div>
+  </section>
+
+  <p class="rule">It copies and it reads. Your originals are never modified, moved or overwritten, and your photos are looked at on your Mac, not on a server.</p>
+
+  <footer>
+    <a href="/source">Source on GitHub</a>
+    <a href="/manual">Command-line manual</a>
+  </footer>
+</main>
+</body>
+</html>

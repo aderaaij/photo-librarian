@@ -881,6 +881,8 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
 - `LightroomPlugin/PhotoLibrarian.lrplugin` is Lightroom Classic's plug-in: Lua, not
   compiled, a folder resource of the app (`project.yml`). `LightroomPlugin/mock.lua` beside it
   isn't part of the app.
+- `Site/` is the app's public page and the addresses a released copy depends on (see
+  Updates). Not part of the app: static files, no build step, no JavaScript.
 - The app's icon is a slide in its mount: ivory, and graphite when icons are dark
   (`PhotoLibrarian/AppIcon.icon`, an Icon Composer document; a macOS icon set can't hold a
   dark variant, `actool` drops it without a word). `swift Tools/AppIcon.swift
@@ -1052,7 +1054,8 @@ name. Delete scratch copies of real photos when done.
 `Tools/release.sh` builds the copy other people can open: a Release archive, exported signed
 with a Developer ID certificate, checked, notarised by Apple, stapled and zipped
 (`build/Release/PhotoLibrarian-<version>.zip`; its header says what has to be set up once).
-The daily copy in `/Applications` is still a development-signed Release build.
+`Tools/publish.sh` gives it out (see Updates). The daily copy in `/Applications` is still a
+development-signed Release build.
 
 - **It only builds, and never opens what it built.** A Release build is the real app: a
   second copy running beside the installed one would work on the real archive. It does run
@@ -1088,13 +1091,14 @@ The daily copy in `/Applications` is still a development-signed Release build.
 ### Updates
 
 - **Only a copy `release.sh` made looks for updates** (`Updates`, Sparkle 2). The script
-  gives the build its feed (`UPDATE_FEED_URL`, the Info.plist's `SUFeedURL`) and the key
-  updates are checked with (`UPDATE_PUBLIC_KEY`, `SUPublicEDKey`); a build that names no feed
+  gives the build its feed (the Info.plist's `SUFeedURL`) and the key updates are checked
+  with (`SUPublicEDKey`), both from `Tools/release-settings.sh`; a build that names no feed
   shows nothing about updates and starts nothing. A development build never looks, whatever
   its Info.plist says. Neither does the Release build installed from a checkout: it's
   build 1, and every release would look newer.
-- **It's the one thing the app itself asks the network**: the feed, once a day, and nothing
-  about the user or the Mac goes with it. On unless switched off in Settings › General
+- **It's the one thing the app asks the network on its own**: the feed, once a day, and
+  nothing about the user or the Mac goes with it. (The inspector's place search asks Apple
+  when the user searches, and Photos fetches from iCloud.) On unless switched off in Settings › General
   (`SUEnableAutomaticChecks`): left unset, Sparkle asks at the second launch, which for this
   app is often a login with no window open.
 - **From the menu bar alone, the menu offers the update** ("Update to 0.2.0…"): Sparkle's
@@ -1104,12 +1108,34 @@ The daily copy in `/Applications` is still a development-signed Release build.
 - Sparkle's version is exact in `project.yml`, and raised there on purpose. An Xcode build
   adds its pin to `PhotoLibrarianCore/Package.resolved` and `swift test` takes it out again:
   it's committed without, as the package has it.
-- **Not yet decided:** where the feed and the downloads live. So no feed is given, no key is
-  made (`generate_keys`, in the package's `artifacts/sparkle/Sparkle/bin`, keeps the private
-  key in the login keychain), and nothing makes the feed (`generate_appcast`).
-  **Not yet seen:** any of it running, a check, the menu's offer or an update installing. That
-  takes two released builds and a feed, and a Release build is the real app: not something
-  to try beside the installed one.
+- **The app's address is `photolab.ardenlab.dev`, and it's only a front** (`Site/`: a
+  Cloudflare Worker of static files, the page and `_redirects`). `/appcast.xml` and
+  `/download` lead to the newest GitHub release of this repository, which holds the zip and
+  the feed. Every released copy asks that address for as long as it's on anyone's Mac, so it
+  never changes; where it leads can. Sparkle follows the redirects: its downloader is a plain
+  `NSURLSession` (`Downloader/SPUDownloader.m`, read at 2.11.1). The site is deployed again
+  only when the page changes: `cd Site && npx wrangler@4 deploy`.
+- **`Tools/publish.sh` gives a release out, and checks the zip itself first**: its version,
+  its feed and key, Apple's ticket, and that it's a build of the commit main is at.
+  `release.sh` writes that commit beside the zip (`.commit`), read before it builds, since a
+  build changes the checkout (`Package.resolved`). Then the feed so far comes from the newest
+  release, Sparkle's `generate_appcast` adds the entry, and the release is made as a draft
+  with the zip and the feed, then made public. `--dry-run` stops before anything is
+  published.
+- The zip is `PhotoLibrarian.zip` in every release: `/download` needs one name, and the
+  feed tells entries apart by build number and keeps each one's address (tried with two
+  builds). What's new is `docs/releases/<version>.md`, written for people: it's embedded in
+  the feed as Markdown, which Sparkle shows in the update's window, and it's the release's
+  page. An entry is only signed when the app's `SUPublicEDKey` is the keychain's key;
+  `generate_appcast` otherwise warns and writes it unsigned, which `publish.sh` refuses.
+- **The key updates are signed with outlives every release.** Its public half is in
+  `Tools/release-settings.sh`; the private half is in the login keychain of the Mac that
+  makes releases (`generate_keys`, in the package's `artifacts/sparkle/Sparkle/bin`, made it;
+  `-x <file>` writes a copy to keep somewhere safe), and never in the repository. A copy
+  installs only what's signed with it.
+- **Not yet seen:** any of it running: a check, the menu's offer, an update installing. That
+  takes two released builds, and a Release build is the real app: not something to try
+  beside the installed one.
 
 ## Roadmap
 
