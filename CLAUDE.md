@@ -1131,8 +1131,15 @@ development-signed Release build.
 - **The key updates are signed with outlives every release.** Its public half is in
   `Tools/release-settings.sh`; the private half is in the login keychain of the Mac that
   makes releases (`generate_keys`, in the package's `artifacts/sparkle/Sparkle/bin`, made it;
-  `-x <file>` writes a copy to keep somewhere safe), and never in the repository. A copy
-  installs only what's signed with it.
+  `-x <file>` writes a copy to keep somewhere safe, `-f <file>` reads one back), and never
+  in the repository.
+- **A copy installs what's signed with that key, or what carries the Developer ID signature
+  it has itself** (Sparkle's `SUUpdateValidator.m`, read at 2.11.1: either one passes, and an
+  update that brings a new key has to be signed with it). So a lost key is replaced by a
+  release that brings a new one, and a changed certificate by a release signed with the old
+  key: never both in one release. Whoever has the key and the address can give every copy an
+  update, so the key is nowhere in plain text. Neither `SUVerifyUpdateBeforeExtraction` nor a
+  signed feed is on; either would narrow this.
 - **Not yet seen:** any of it running: a check, the menu's offer, an update installing. That
   takes two released builds, and a Release build is the real app: not something to try
   beside the installed one.
