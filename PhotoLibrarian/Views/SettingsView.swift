@@ -350,7 +350,7 @@ struct UpdatesSection: View {
         } header: {
             Text("Updates")
         } footer: {
-            Text("Once a day Photo Librarian asks whether there's a newer version, and offers it. That question is the only thing it sends anywhere: nothing about you, your Mac or your photos goes with it.")
+            Text("Once a day Photo Librarian asks whether there's a newer version, and offers it. Nothing about you, your Mac or your photos goes with the question.")
         }
     }
 }

@@ -20,20 +20,23 @@
 #   RELEASE_DIR        where it all goes (default build/Release).
 #   BUILD_NUMBER       the build number (default: the number of commits it's built from).
 #   UPDATE_FEED_URL    where this copy looks for updates, with UPDATE_PUBLIC_KEY, the key
-#                      their signatures are checked with. Without them it never looks.
+#                      their signatures are checked with (default: both as in
+#                      Tools/release-settings.sh). Set to nothing, the copy never looks.
 #
 # What comes out is PhotoLibrarian-<version>.zip in RELEASE_DIR, beside the archive, which
-# keeps the debug symbols for that build. It builds in folders of its own, and never touches
-# the installed app, its data, or the build a development run uses.
+# keeps the debug symbols for that build, and a .commit file that says what it was built
+# from. Tools/publish.sh gives it out. It builds in folders of its own, and never touches the
+# installed app, its data, or the build a development run uses.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. Tools/release-settings.sh
 
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 PROFILE="${NOTARY_PROFILE:-photo-librarian-notary}"
 OUT="${RELEASE_DIR:-build/Release}"
-FEED="${UPDATE_FEED_URL:-}"
-PUBLIC_KEY="${UPDATE_PUBLIC_KEY:-}"
+FEED="${UPDATE_FEED_URL-$FEED_URL}"
+PUBLIC_KEY="${UPDATE_PUBLIC_KEY-$FEED_PUBLIC_KEY}"
 NOTARIZE=yes
 
 for argument in "$@"; do
@@ -86,8 +89,12 @@ TEAM=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -1)
 # MARKETING_VERSION in project.yml.
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD)}"
 
+# What it's built from is written beside the zip, read now: a build changes files in the
+# checkout itself (Package.resolved). publish.sh gives out only a build of what main is at.
+COMMIT=$(git rev-parse HEAD)
 step "Building $(git rev-parse --short HEAD) as build $BUILD_NUMBER"
 if [ -n "$(git status --porcelain)" ]; then
+    COMMIT="$COMMIT with changes that aren't committed"
     echo "   with changes that aren't committed: not a build to give anyone"
 fi
 
@@ -192,6 +199,7 @@ fi
 
 rm -f "$ZIP"
 zip_app "$ZIP"
+echo "$COMMIT" > "${ZIP%.zip}.commit"
 rm -rf "$STAGING"
 
 step "Done"
@@ -200,7 +208,7 @@ echo "   $(du -h "$ZIP" | cut -f1 | tr -d ' '), sha256 $(shasum -a 256 "$ZIP" | 
 if [ -n "$FEED" ]; then
     echo "   Looks for updates at $FEED"
 else
-    echo "   No UPDATE_FEED_URL: this copy never looks for updates."
+    echo "   UPDATE_FEED_URL is empty: this copy never looks for updates."
 fi
 if [ "$NOTARIZE" = no ]; then
     echo "   Not notarised: another Mac will refuse to open it."
