@@ -383,6 +383,21 @@ public struct LibraryCatalog: Sendable {
         duplicatedItems = items.count { !$0.duplicatedIn.isEmpty }
     }
 
+    /// When a file was taken: what its headers say, unless that's later than every copy of it
+    /// was written (`CaptureTime.isLater`). Such a date is some clock's mistake, and the file is
+    /// dated like one with no date in it, by its oldest copy's own. The index keeps what the
+    /// file says, which is what Lightroom has too; this is only what's believed of it.
+    static func capture(of part: LibraryItem.Part) -> CaptureTime {
+        let written = part.copies.map(\.modified)
+        guard let read = part.content.captureTime else {
+            return CaptureTime(fileDate: Date(timeIntervalSince1970: part.copies[0].modified))
+        }
+        guard let newest = written.max(), let oldest = written.min(),
+              read.isLater(thanFileWritten: Date(timeIntervalSince1970: newest))
+        else { return read }
+        return CaptureTime(fileDate: Date(timeIntervalSince1970: oldest))
+    }
+
     private static func item(
         _ parts: [LibraryItem.Part], first: LibraryItem.Part, roots: [String], root: (String) -> String?,
         lightroom: LightroomPhoto?, roll: RollDetailsRecord?, analysis: LibraryItem.ItemAnalysis?
@@ -426,9 +441,7 @@ public struct LibraryCatalog: Sendable {
             id: first.content.fingerprint,
             name: (first.copies[0].name as NSString).deletingPathExtension,
             // A scan's own date is when it was scanned.
-            capture: film.map { CaptureTime(assigned: $0.day) }
-                ?? preview.content.captureTime
-                ?? CaptureTime(fileDate: Date(timeIntervalSince1970: preview.copies[0].modified)),
+            capture: film.map { CaptureTime(assigned: $0.day) } ?? capture(of: preview),
             parts: parts,
             roots: roots.filter(held.contains),
             onlyIn: roots.filter(only.contains),

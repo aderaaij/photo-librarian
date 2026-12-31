@@ -22,6 +22,23 @@ struct CaptureTimeTests {
         #expect(CaptureTime(exif: exif) == nil)
     }
 
+    /// A date in a file that's later than the file itself was written by a clock that was
+    /// wrong, once it's further ahead than clocks in different places are.
+    @Test func aDateIsLaterThanItsFileOnlyBeyondWhatClocksDiffer() throws {
+        let lisbon = try #require(TimeZone(identifier: "Europe/Lisbon"))
+        let written = try Fixture.date("2026-10-06T11:21:20Z")
+        let aYearAhead = try #require(CaptureTime(exif: "2027:10:02 18:14:39"))
+        let nextEvening = try #require(CaptureTime(exif: "2026:10:07 23:00:00"))
+        let before = try #require(CaptureTime(exif: "2026:10:02 18:14:39"))
+        #expect(aYearAhead.isLater(thanFileWritten: written, timeZone: lisbon))
+        #expect(!nextEvening.isLater(thanFileWritten: written, timeZone: lisbon))
+        #expect(!before.isLater(thanFileWritten: written, timeZone: lisbon))
+        // Only a date read from inside the file: a roll's day and a file's own date are given.
+        let assigned = CaptureTime(assigned: DayKey(year: 2027, month: 10, day: 2))
+        #expect(!assigned.isLater(thanFileWritten: written, timeZone: lisbon))
+        #expect(!CaptureTime(fileDate: written.addingTimeInterval(30 * 86_400), timeZone: lisbon).isLater(thanFileWritten: written, timeZone: lisbon))
+    }
+
     /// The same instant is a different day in Tokyo than in UTC. The folder follows the
     /// clock that took the photo.
     @Test func fileDatesAreReadInTheGivenZone() throws {
