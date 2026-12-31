@@ -12,11 +12,12 @@ struct FinderView: View {
         VStack(spacing: 0) {
             search
             Divider()
+            if case .noAccess = model.source.phase {} else { FinderChoices(model: model) }
             FinderNarrowing(model: model)
             FinderGrid(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
-                    if let name = app.handout.waitingFor { HandoutNotice(name: name) }
+                    HandoutNotices(handout: app.handout)
                 }
             if let problem = app.handout.problem {
                 FinderProblem(problem: problem) { app.handout.problem = nil }
@@ -33,7 +34,7 @@ struct FinderView: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            FinderField(text: model.text, model: model)
+            FinderField(text: model.text, prompt: "Find in \(model.source.place.title)", model: model)
             if model.isNarrowed {
                 Button {
                     model.clearSearch()
@@ -45,9 +46,26 @@ struct FinderView: View {
                 .help("Clear the search (Esc)")
                 .accessibilityLabel("Clear the search")
             }
+            places
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
+    }
+
+    /// Where to look. Symbols, so the words have the width; the field says which it is.
+    private var places: some View {
+        Picker("Look In", selection: Binding(get: { model.source.place }, set: { model.show($0) })) {
+            ForEach(Array(model.sources.enumerated()), id: \.element.place) { index, source in
+                Image(systemName: source.place.symbol)
+                    .accessibilityLabel(source.place.title)
+                    .help("\(source.place.title) (⌘\(index + 1))")
+                    .tag(source.place)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("Look in All Photos (⌘1) or iCloud Photos (⌘2)")
     }
 
     private var footer: some View {
@@ -80,6 +98,48 @@ struct FinderView: View {
         .font(.callout)
         .padding(.horizontal, 16)
         .frame(height: 36)
+    }
+}
+
+/// The source's quick choices, and what its search looks in when that isn't what somebody would
+/// think after All Photos'.
+private struct FinderChoices: View {
+    let model: FinderModel
+
+    var body: some View {
+        let choices = model.source.choices
+        if !choices.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(choices) { choice in
+                        Button {
+                            model.toggle(choice: choice.id)
+                        } label: {
+                            Label(choice.title, systemImage: choice.symbol)
+                                .labelIconToTitleSpacing(4)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(choice.isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                                .background(choice.isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(choice.help)
+                        .accessibilityAddTraits(choice.isOn ? .isSelected : [])
+                    }
+                }
+                if let coverage = model.source.coverage {
+                    Text(coverage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 9)
+        }
     }
 }
 
@@ -137,7 +197,9 @@ private struct FinderGrid: View {
     var body: some View {
         switch model.source.phase {
         case .loading:
-            ProgressView("Reading the library…")
+            ProgressView(model.source.place == .photos ? "Reading iCloud Photos…" : "Reading the library…")
+        case .noAccess(let canAsk):
+            noAccess(canAsk: canAsk)
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't Read the Library", systemImage: "exclamationmark.triangle")
@@ -160,7 +222,13 @@ private struct FinderGrid: View {
                 ContentUnavailableView {
                     Label("Nothing Matches", systemImage: "magnifyingglass")
                 } description: {
-                    Text("No photo has all of these words in its name, its folders, its camera or lens, or what's in it.")
+                    Text(model.words.isEmpty ? "Nothing here is all of what's chosen above." : model.source.nothingMatches)
+                }
+            } else if model.source.place == .photos {
+                ContentUnavailableView {
+                    Label("No Photos", systemImage: "icloud")
+                } description: {
+                    Text("The Photos library on this Mac is empty.")
                 }
             } else if app.library.isScanning {
                 ProgressView("Looking for photos…")
@@ -173,6 +241,31 @@ private struct FinderGrid: View {
             }
         case .ready:
             grid
+        }
+    }
+
+    /// The panel never asks itself: a prompt would come up over whatever app somebody's in.
+    private func noAccess(canAsk: Bool) -> some View {
+        ContentUnavailableView {
+            Label("No Access to iCloud Photos", systemImage: "lock.icloud")
+        } description: {
+            Text(canAsk
+                ? "Photo Librarian hasn't been allowed to read your Photos library yet. It asks when you open iCloud Photos in its window."
+                : "Photo Librarian isn't allowed to read your Photos library. Allow it in Privacy & Security, then open Photo Librarian again.")
+        } actions: {
+            if canAsk {
+                Button("Open iCloud Photos") {
+                    model.putAway()
+                    app.askForPhotos()
+                }
+            } else {
+                Button("Open Privacy Settings…") {
+                    model.putAway()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
         }
     }
 
@@ -200,11 +293,15 @@ private struct FinderGrid: View {
                 proxy.scrollTo(row.id)
             }
             // Another search, or the panel's come up again: from the top.
-            .onChange(of: [model.text, model.source.narrowedTo ?? "", String(model.openings)]) {
+            .onChange(of: narrowing) {
                 if let first = rows.first { proxy.scrollTo(first.id, anchor: .bottom) }
             }
         }
         .onGeometryChange(for: Double.self) { $0.size.width } action: { model.gridWidth = $0 - 2 * Self.margin }
+    }
+
+    private var narrowing: [String] {
+        [model.text, model.source.narrowedTo ?? "", String(model.openings)] + model.source.choices.filter(\.isOn).map(\.id)
     }
 }
 
@@ -238,6 +335,161 @@ private struct FinderTile: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(photo.id) })
             .dragsOut(thumbnail: tile.thumbnailFile) { [source = model.source] in try source.handout(photo.id) }
             .contextMenu { LibraryFinderMenu(model: model, item: item, tile: tile) }
+        case .photos(let asset):
+            if let source = model.source as? PhotosFinderSource {
+                PhotosFinderTile(model: model, source: source, asset: asset)
+            }
+        }
+    }
+}
+
+/// An asset of iCloud Photos, looking as All Photos' tiles do. What it's called and which file a
+/// drag would hand over are read once its picture's there.
+private struct PhotosFinderTile: View {
+    @Environment(AppModel.self) private var app
+    let model: FinderModel
+    let source: PhotosFinderSource
+    let asset: FinderAsset
+
+    @State private var thumbnail: Thumbnail?
+    @State private var name: String?
+    @State private var isHovering = false
+
+    /// Sharp at twice the row's height, and a size the window's grid asks for too.
+    private static let pixelSize = 512
+
+    private var entry: PhotosEntry { asset.entry }
+
+    private struct Shown: Hashable {
+        let id: String
+        let modified: Date?
+    }
+
+    var body: some View {
+        let shown = thumbnail ?? PhotosImageLoader.shared.cached(for: entry, maxPixelSize: Self.pixelSize)
+        let status = source.status(of: entry)
+        Color.clear
+            .overlay { picture(shown) }
+            .clipShape(.rect(cornerRadius: 3))
+            .overlay(alignment: .topLeading) {
+                if isHovering, let name { label(name) } else { FinderArchiveBadge(status: status).padding(6) }
+            }
+            .overlay(alignment: .bottomLeading) { badges }
+            .contentShape(.rect)
+            .onHover { isHovering = $0 }
+            .overlay { FinderRing(model: model, id: asset.id) }
+            .task(id: Shown(id: asset.id, modified: entry.modified)) {
+                let loaded = await asset.thumbnail(maxPixelSize: Self.pixelSize)
+                guard !Task.isCancelled else { return }
+                if let loaded {
+                    thumbnail = loaded
+                    model.timing.pictureShown()
+                }
+                name = await source.readFiles(of: asset)
+            }
+            .help(help(status))
+            .onTapGesture { model.pick(asset.id) }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(asset.id) })
+            .dragsOut(picture: { PhotosImageLoader.shared.cached(for: entry, maxPixelSize: Self.pixelSize)?.cgImage }) {
+                try source.handout(asset.id)
+            }
+            .contextMenu {
+                Button("Show in iCloud Photos") { model.view(asset.id) }
+                Button("Copy") { model.copy(asset.id) }
+                if case .export(let original, _) = status {
+                    Button("Show \(original)") {
+                        model.putAway()
+                        app.showOriginalInWindow(of: asset.id)
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(help(status).replacingOccurrences(of: "\n", with: ", "))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "Show in iCloud Photos") { model.view(asset.id) }
+    }
+
+    private func picture(_ thumbnail: Thumbnail?) -> some View {
+        Rectangle()
+            .fill(.quaternary)
+            .overlay {
+                if let thumbnail {
+                    Image(decorative: thumbnail.cgImage, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: entry.isVideo ? "video" : "photo")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+    }
+
+    private func label(_ name: String) -> some View {
+        Text(name)
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
+            .padding(6)
+    }
+
+    /// A tall video's tile has no room for how long it is.
+    private var badges: some View {
+        ViewThatFits(in: .horizontal) {
+            badges(length: entry.isVideo ? length : nil)
+            badges(length: nil)
+        }
+        .padding(6)
+    }
+
+    private func badges(length: String?) -> some View {
+        HStack(spacing: 4) {
+            if entry.isVideo { Badge(title: length, symbol: "video.fill", tint: .secondary) }
+            if entry.isFavorite { Badge(title: nil, symbol: "heart.fill", tint: .pink) }
+        }
+        .fixedSize()
+    }
+
+    private var length: String {
+        Duration.seconds(entry.duration.rounded()).formatted(.time(pattern: entry.duration < 3600 ? .minuteSecond : .hourMinuteSecond))
+    }
+
+    private func help(_ status: PhotosArchiveStatus) -> String {
+        let archived: String? = switch status {
+        case .notImported: nil
+        case .export(let original, _): "Exported from \(original)"
+        case .partial: "Partly imported"
+        case .imported: "Imported, with no backup copy"
+        case .waitingForBackup: "Imported; its backup is waiting for the backup drive"
+        case .onBothDrives: "Imported, and on both drives"
+        }
+        return [name ?? (entry.isVideo ? "Video" : "Photo"), entry.created?.formatted(date: .long, time: .shortened), archived]
+            .compactMap { $0 }.joined(separator: "\n")
+    }
+}
+
+/// The window's badges (`PhotosArchiveBadge`), as small as a tile here: that it's imported is a
+/// symbol, and an export's original is only named. A click is the tile's.
+private struct FinderArchiveBadge: View {
+    let status: PhotosArchiveStatus
+
+    var body: some View {
+        switch status {
+        case .notImported: EmptyView()
+        case .export(let original, _):
+            // The whole name or none of it: the tooltip has it too.
+            ViewThatFits(in: .horizontal) {
+                Badge(title: original, symbol: "link", tint: .secondary)
+                    .fixedSize()
+                Badge(title: nil, symbol: "link", tint: .secondary)
+            }
+        case .partial: Badge(title: nil, symbol: "circle.lefthalf.filled", tint: .orange)
+        case .imported: Badge(title: nil, symbol: "checkmark", tint: .secondary)
+        case .waitingForBackup: Badge(title: nil, symbol: "clock", tint: .orange)
+        case .onBothDrives: Badge(title: nil, symbol: "checkmark.shield.fill", tint: .green)
         }
     }
 }
@@ -270,7 +522,7 @@ private struct LibraryFinderMenu: View {
             Button("Find Similar") { model.findSimilar(to: item, in: library) }
                 .disabled(item.isVideo)
         }
-        Button("Copy") { app.handout.copy { try model.source.handout(item.id) } }
+        Button("Copy") { model.copy(item.id) }
         Button("Show in Locations") {
             model.putAway()
             app.showInLocations(tile)

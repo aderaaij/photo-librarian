@@ -175,6 +175,8 @@ final class FinderPanel: NSPanel {
         case .copyPhoto: model.copyPicked()
         case .clearSearch: model.clearSearch()
         case .putAway: putAway()
+        case .showSource(let number):
+            if model.sources.indices.contains(number - 1) { model.show(model.sources[number - 1].place) }
         case .openSettings:
             putAway()
             openSettings()
@@ -202,6 +204,9 @@ final class FinderPanel: NSPanel {
             case 36, 76: return .commandReturn
             // The field's own: to the line's ends, and deleting to its start.
             case 51, 117, 123...126: return nil
+            // By place, as in every app: on a French keyboard a digit takes Shift.
+            case 18: return .commandNumber(1)
+            case 19: return .commandNumber(2)
             default: break
             }
             switch event.charactersIgnoringModifiers?.lowercased() {
@@ -256,11 +261,13 @@ private final class FinderHostingView<Content: View>: NSHostingView<Content> {
 /// comes up, which SwiftUI's focus does a moment later or not at all.
 struct FinderField: NSViewRepresentable {
     let text: String
+    /// Where it looks.
+    let prompt: String
     let model: FinderModel
 
     func makeNSView(context: Context) -> FinderTextField {
         let field = FinderTextField()
-        field.placeholderString = "Find a photo"
+        field.placeholderString = prompt
         field.font = .systemFont(ofSize: 18)
         field.isBordered = false
         field.drawsBackground = false
@@ -275,6 +282,7 @@ struct FinderField: NSViewRepresentable {
 
     func updateNSView(_ field: FinderTextField, context: Context) {
         if field.stringValue != text { field.stringValue = text }
+        if field.placeholderString != prompt { field.placeholderString = prompt }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }

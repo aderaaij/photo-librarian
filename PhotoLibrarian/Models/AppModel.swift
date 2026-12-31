@@ -97,7 +97,11 @@ final class AppModel {
         lightroom = LightroomHandoffModel(settings: settings, store: store)
         library = LibraryModel(settings: settings, filmRolls: filmRolls)
         let librarySource = LibraryFinderSource(library: library)
-        finder = FinderModel(sources: [librarySource], handout: handout)
+        let photosSource = PhotosFinderSource(photos: photos, settings: settings, downloads: handout.downloads)
+        finder = FinderModel(sources: [librarySource, photosSource], showing: settings.finderPlace, handout: handout)
+        finder.onShow = { settings.finderPlace = $0 }
+        photosSource.onView = { [weak self] in self?.viewInPhotos($0, isVideo: $1) }
+        photosSource.onListed = { [weak self] in self?.finder.timing.listed($0) }
         librarySource.onView = { [weak self] in self?.viewInWindow($0) }
         librarySource.onListed = { [weak self] in self?.finder.timing.listed($0) }
         finderShortcut.onPress = { [weak self] in self?.showFinder(toggling: true) }
@@ -247,6 +251,25 @@ final class AppModel {
             selection = .library
             library.reveal(id)
         }
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows an asset the panel found in the window's iCloud Photos view, selected.
+    private func viewInPhotos(_ id: String, isVideo: Bool) {
+        // The removal sheet is about what was selected.
+        if !photos.removal.isPresented { showInPhotos(id, isVideo: isVideo) }
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows iCloud Photos in the window, which is where access to it is asked for.
+    func askForPhotos() {
+        selection = .photos
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows the photo an export the panel found was made from.
+    func showOriginalInWindow(of assetID: String) {
+        if !photos.removal.isPresented { showOriginal(of: assetID) }
         windows.showMainWithKeyboard()
     }
 
@@ -439,11 +462,11 @@ final class AppModel {
         }
     }
 
-    /// Shows an iCloud Photos asset — an export, from its original's tile in Locations —
-    /// selected, with its day in view.
-    func showInPhotos(_ assetID: String) {
+    /// Shows an iCloud Photos asset — an export, from its original's tile in Locations, or what the
+    /// panel found — selected, with its day in view.
+    func showInPhotos(_ assetID: String, isVideo: Bool = false) {
         selection = .photos
-        photos.reveal(assetID)
+        photos.reveal(assetID, isVideo: isVideo)
         windows.showMain()
     }
 

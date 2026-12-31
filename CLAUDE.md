@@ -805,8 +805,8 @@ places gets into Lightroom's catalog without Synchronize Folder (`LightroomHando
 
 ## Dragging and copying photos out
 
-A photo's dragged from All Photos, Locations, the viewer and the panel under the menu bar icon into
-any other app, and ⌘C or a tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one rule).
+A photo's dragged from All Photos, Locations, the viewer and the panel under the menu bar icon — there from
+iCloud Photos too — into any other app, and ⌘C or a tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one rule).
 
 - `Handout`, in Core, is what's handed over and how: which file, the copy, the refusals.
   `PhotoHandout` (`AppModel.handout`) is the drag and the pasteboard. A view that shows photos
@@ -815,11 +815,27 @@ any other app, and ⌘C or a tile's Copy puts one on the pasteboard. One at a ti
   the nearest that's there, a disk before a share, and the next when that one can't be read. A pair
   whose JPEG is only on a drive that's away gives its RAW. With every drive away it isn't
   dragged, and Copy says why.
+- **From iCloud Photos, what Photos shows** (`PhotosAssetFiles.shown`, in Core, tested): the edited version
+  when there is one (`.fullSizePhoto`, `.fullSizeVideo`), else the original's own bytes. Of a RAW pair the
+  picture, of a Live Photo the still. It has the asset's own name, with another extension only when the
+  edit made another kind of file: `IMG_0012.PNG` cropped is `IMG_0012.jpeg`. An edited video lists its poster as
+  a full-size photo: that's not it. An edit with no file of it is refused, never the original in its place,
+  which may be what was cropped away. Except slow motion: Photos keeps that as an edit and makes no file.
+- **Its bytes come through `PhotosFileReader`**, which the app's `PhotosHandoutReader` answers with PhotoKit, and
+  download when they're only in iCloud. They wait under a hidden name like an import's (`VerifiedCopier.Incoming`),
+  checked against the size Photos gives; one that fails or is stopped leaves nothing. A drag starts the
+  download, the drop takes that one and never starts a second, and dropped nowhere it stops.
+- What takes over 0.4 s shows how far it is, with a button to stop it (`PhotoDownloads`). Photos reports
+  progress for a file that's on this Mac too, so that says nothing about iCloud.
+- Which file, and so its name, has to be known the moment a drag starts, and listing an asset's files asks PhotoKit.
+  Each tile reads it once its picture's there. A drag that's quicker is asked again as the pointer moves
+  on (`HandoutError.stillReading`).
 - **A drag offers a promise and a file URL, on one item.** The promise is for apps that
   take one: they say where, and the app writes the copy there with `VerifiedCopier`, under the next free name
   (`DSCF1234 2.JPG`) when it's taken. The URL is for those that don't, a browser's upload field
   among them (Chromium asks for no promises): a verified copy in the temporary folder, in a folder of its
-  own (`PhotoLibrarian-copies`), which macOS empties. The app never does.
+  own (`PhotoLibrarian-copies`), which macOS empties. The app never does: it only takes away the empty folder
+  of a copy that didn't come.
 - **The URL is given when the drag starts, before the file's there.** `NSFilePromiseProvider` never
   asks a subclass for a type it calls `.promised`, and an empty answer sticks for the rest of the
   drag (both tried between two processes, 2026-12-30). The copy starts with the drag and is renamed
@@ -871,9 +887,10 @@ and picked, `FinderPanel` AppKit's panel and its keys, `FinderView` what's in it
 - A photo's looked at in the window, never in the panel: `LibraryModel.reveal` opens the viewer on it,
   and drops what All Photos is narrowed to only when that leaves the photo out.
 - Why a photo couldn't be handed over is said in the panel while it's up, and by the window otherwise.
-- **Another source of photos conforms to `FinderSource`**: how it lists, narrows, hands over and shows one. It
-  adds its case to `FinderPhoto` with a tile for it in `FinderTile`, and goes in `FinderModel.sources`;
-  the search field's row is the place to choose between them.
+- **It looks in one place at a time**, All Photos or iCloud Photos: the switch in the search field's row, ⌘1 and
+  ⌘2, or `photolib open finder --in photos`. The words stay for the other, and it opens where it last
+  looked (`finderSource`). A place conforms to `FinderSource`: how it lists, narrows, hands over and shows
+  one. It adds its case to `FinderPhoto` with a tile in `FinderTile`, and goes in `FinderModel.sources`.
 - With 3,008 drawn pictures, started afresh (2026-12-31, a development build): the panel's up in 40 ms and
   has its first twelve pictures in 180 to 210 ms, 160 to 180 of them reading and listing the catalog.
   After that it's up in 5 to 7 ms, its pictures in memory. The catalog took 13 MB and the panel with
@@ -881,6 +898,32 @@ and picked, `FinderPanel` AppKit's panel and its keys, `FinderView` what's in it
 - **Not yet seen:** a real click on the icon, real typing over another app, and a real drag out of it. In a test
   instance the panel had the keyboard and there was no Dock icon, but AppKit called the app active
   (`NSApp.isActive`): whether the app underneath stays in front, its menus in the menu bar, is to be looked at.
+
+### iCloud Photos in the panel
+
+`PhotosFinderSource`: what's on the phone, and the exports sent to it, are mostly not on the drives.
+
+- **It never asks for access**, and registers for changes only once there is any, since that asks too. Without
+  it the panel says so, and opens iCloud Photos in the window, which is where it's asked.
+- Its own list, whatever the window's view is narrowed to, and its own search. It changes nothing in Photos.
+- **The panel draws from values** (`PhotosEntry`), read for the whole library at once. A tile gets its `PHAsset`
+  through `PhotoKitReads`, so a stuck Photos service can't stop the panel.
+- **A search asks PhotoKit nothing** (`PhotosSearch`, in Core, tested). A word is found in an asset's name, its caption
+  and keywords, or an export's original's name; or it's a date: `2025`, `august` (the user's language and
+  English), `2025-08`, `2025-08-04`. Quick choices narrow it further: favourites, not imported, exports, videos.
+- macOS 27 gives names, captions and keywords with the assets (`prefetchAssetExtendedMetadata`), but takes 3 s for
+  14,000 where the assets take 0.2 s. So they're read after the list is up, once, and then only for what
+  changed. Until then, and always before macOS 27, there are dates and the names the app's own records have.
+- What's in the pictures isn't looked at: assets that aren't imported aren't analysed. A line under the choices
+  says what the words are looked for in, since in All Photos they find more.
+- It follows Photos while it's up. Put away, it only notes that something changed, and reads again when
+  it's next opened: iCloud touches details all day.
+- An asset is looked at in the window's iCloud Photos view, selected (`AppModel.showInPhotos`).
+- With 14,394 assets (2026-12-31, a development build): listed 250 ms after the panel's up, its first twelve
+  pictures 30 ms later. Thirty-three kinds of asset — edited or not, pairs, Live Photos, videos, slow motion, a GIF —
+  each arrived at the size Photos has for it.
+- **Not yet seen:** a real drag of one into another app, among them one that takes the address while it's
+  still downloading; a change made on a phone turning up; and the panel before macOS 27.
 
 ## The command line (`photolib`)
 
@@ -936,7 +979,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`, `Updates`,
-  `HotKey`, `FinderShortcutModel`, `FinderModel`, `LibraryFinderSource`, `LocationModel`, `LibraryModel`, `PhotoHandout`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
+  `HotKey`, `FinderShortcutModel`, `FinderModel`, `LibraryFinderSource`, `PhotosFinderSource`, `PhotoDownloads`, `LocationModel`, `LibraryModel`, `PhotoHandout`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
   permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
   `photolib` asks).
@@ -1142,7 +1185,10 @@ Debug builds also take these flags (`DebugSupport.swift`):
   drag 0.2 0.2; key escape'` drives it, a command a second (`-debugFinderEvery <s>`): `type`, `select <n>`, and
   `-debugViewer`'s `key` (with `tab`, `delete`, `command-a`, `command-w` and `command-q` too), `click` and `drag`; `icon`,
   `shortcut`, `open` and `outside` for what opens it and puts it away; `problem <n>` for a drop into the
-  import folder. `-debugFinderReport <file>` gets how long it took and where things stand after each. With it,
+  import folder; `source <library|photos>`, `choose <favorites|notImported|exports|videos>`, `copy <n>`, and `cancel` for
+  what's downloading. `-finderSource photos` opens it on iCloud Photos, and `-debugPhotosAccess <neverAsked|refused>`
+  as if the app weren't allowed in. **What it copies from there are the user's photos**: delete them, in the
+  drop folder and in the temporary folder's `PhotoLibrarian-copies`. `-debugFinderReport <file>` gets how long it took and where things stand after each. With it,
   `-debugDragOut` takes the panel's nth photo, and snapshots include the panel (`NN-finder.png`, on a plain
   background in place of its material). A locked screen gives no window the keyboard, and the report says so.
 - `-debugShowUpdates YES` shows what a released copy has about updates, in the menus and at

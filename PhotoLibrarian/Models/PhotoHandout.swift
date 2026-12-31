@@ -26,6 +26,8 @@ final class PhotoHandout {
     var problem: Problem?
     /// The photo whose copy is taking its time, for Copy or after a drop.
     private(set) var waitingFor: String?
+    /// What's on its way out of iCloud Photos.
+    let downloads = PhotoDownloads()
 
     /// Where nothing may be dropped, asked as each drag starts.
     @ObservationIgnored var archiveRoots: @MainActor () -> ArchiveRoots = { ArchiveRoots([]) }
@@ -65,9 +67,18 @@ final class PhotoHandout {
         guard let event = NSApp.currentEvent, event.type == .leftMouseDragged, presses != answeredPress,
               let view = event.window?.contentView
         else { return }
+        let handed: Handout
+        do {
+            handed = try handout()
+        } catch HandoutError.stillReading {
+            // Asked again as the pointer moves on, and by then it's known.
+            return
+        } catch {
+            answeredPress = presses
+            return
+        }
         answeredPress = presses
-        guard let handout = try? handout() else { return }
-        begin(handout, picture: picture, from: view, event: event)
+        begin(handed, picture: picture, from: view, event: event)
     }
 
     /// Starts dragging a photo from a view, for one that handles the mouse itself.
@@ -95,8 +106,12 @@ final class PhotoHandout {
 
     /// What a drag puts on the pasteboard, with the temporary copy begun.
     func promise(for handout: Handout) -> PhotoPromise {
-        let copy = handout.size <= Self.largestForURL ? temporaryCopy(of: handout) : nil
+        // A video Photos doesn't know the size of may well be large.
+        let size = handout.size ?? (handout.kind == .video ? .max : 0)
+        let copy = size <= Self.largestForURL ? temporaryCopy(of: handout) : nil
         return PhotoPromise.make(handout, temporaryCopy: copy, archive: archiveRoots()) { [weak self] error in
+            // Nobody gets this one, so nothing goes on downloading for it.
+            if case HandoutError.archive = error, let copy, copy !== self?.copying { copy.cancel() }
             self?.report(error, copying: handout)
         }
     }
@@ -152,7 +167,7 @@ final class PhotoHandout {
             do {
                 let image = try await waiting(for: handed.name) {
                     try await copy.finished()
-                    return await Self.imageData(handed, at: copy.url)
+                    return await Self.imageData(at: copy.url)
                 }
                 guard turn == copies, pasteboard.changeCount == before else { return }
                 let item = NSPasteboardItem()
@@ -169,9 +184,10 @@ final class PhotoHandout {
 
     /// The file's own bytes, for a picture other apps paste.
     @concurrent
-    nonisolated private static func imageData(_ handout: Handout, at url: URL) async -> (type: NSPasteboard.PasteboardType, data: Data)? {
-        guard handout.size <= largestImageData, let type = UTType(filenameExtension: url.pathExtension),
-              [.jpeg, .heic, .png].contains(type), let data = try? Data(contentsOf: url)
+    nonisolated private static func imageData(at url: URL) async -> (type: NSPasteboard.PasteboardType, data: Data)? {
+        guard let type = UTType(filenameExtension: url.pathExtension), [.jpeg, .heic, .png].contains(type),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= largestImageData,
+              let data = try? Data(contentsOf: url)
         else { return nil }
         return (NSPasteboard.PasteboardType(type.identifier), data)
     }
@@ -181,7 +197,7 @@ final class PhotoHandout {
     private func temporaryCopy(of handout: Handout) -> TemporaryCopy {
         recent.removeAll { $0.copy.state == .failed }
         if let index = recent.firstIndex(where: { $0.handout == handout }) {
-            if handout.canReuse(recent[index].copy) { return recent[index].copy }
+            if recent[index].copy.canReuse { return recent[index].copy }
             recent.remove(at: index)
         }
         let copy = handout.temporaryCopy()

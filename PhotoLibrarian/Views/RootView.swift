@@ -10,7 +10,8 @@ struct RootView: View {
         } detail: {
             detail
                 .overlay(alignment: .bottom) {
-                    if let name = app.handout.waitingFor { HandoutNotice(name: name) }
+                    // Over the panel's own it would be said twice.
+                    if !app.finder.isShown { HandoutNotices(handout: app.handout) }
                 }
         }
         // A photo that couldn't be dragged or copied out, and why. The panel says so itself.

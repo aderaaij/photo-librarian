@@ -173,11 +173,14 @@ public struct OpenParams: Codable, Sendable, Hashable {
     public var path: String?
     /// An iCloud Photos asset to select, by its id.
     public var asset: String?
+    /// With `finder`, where it looks: `library` or `photos`. Nil: where it last did.
+    public var finderSource: String?
 
-    public init(place: String?, path: String?, asset: String? = nil) {
+    public init(place: String?, path: String?, asset: String? = nil, finderSource: String? = nil) {
         self.place = place
         self.path = path
         self.asset = asset
+        self.finderSource = finderSource
     }
 
     /// Whether `text` is a Photos asset's id (`7C9D…/L0/001`) rather than a path.

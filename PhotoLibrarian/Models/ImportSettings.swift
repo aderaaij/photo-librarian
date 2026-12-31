@@ -23,6 +23,7 @@ final class ImportSettings {
         static let lightroomCatalog = "lightroomCatalogPath"
         static let addToLightroom = "addImportsToLightroom"
         static let finderShortcut = "finderShortcut"
+        static let finderPlace = "finderSource"
         static let locationPaths = "locationPaths"
         static let analysePhotos = "analysePhotos"
         static let makeThumbnails = "makeThumbnails"
@@ -97,6 +98,8 @@ final class ImportSettings {
     /// The shortcut that brings up the place to find a photo from any app (`FinderShortcutModel`),
     /// kept as text: `ctrl+opt+cmd+p`, or `off`, which is nil here.
     var finderShortcut: KeyShortcut? { didSet { save(finderShortcut?.text ?? Self.noShortcut, Key.finderShortcut) } }
+    /// Where the panel under the menu bar icon last looked (`FinderModel`).
+    var finderPlace: FinderPlace { didSet { save(finderPlace.rawValue, Key.finderPlace) } }
     /// Whether photos are looked at in the background, on this Mac, for what's in them
     /// (`PhotoAnalysisModel`).
     var analysePhotos: Bool { didSet { save(analysePhotos, Key.analysePhotos) } }
@@ -152,6 +155,7 @@ final class ImportSettings {
         lightroomCatalogPath = defaults.string(forKey: Key.lightroomCatalog) ?? ""
         addImportsToLightroom = defaults.bool(forKey: Key.addToLightroom)
         finderShortcut = Self.readShortcut(defaults)
+        finderPlace = defaults.string(forKey: Key.finderPlace).flatMap(FinderPlace.init) ?? .library
         analysePhotos = defaults.bool(forKey: Key.analysePhotos)
         makeThumbnails = defaults.bool(forKey: Key.makeThumbnails)
         mirrors = Self.readMirrors(defaults)
@@ -175,6 +179,8 @@ final class ImportSettings {
     private func save(_ value: Any?, _ key: String) {
         #if DEBUG
         if isGivenOnCommandLine(key) { return }
+        // Where a test looked isn't where the user's own panel should open.
+        if key == Key.finderPlace, DebugIsolation.isTestRun { return }
         #endif
         defaults.set(value, forKey: key)
     }

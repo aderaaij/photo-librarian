@@ -155,7 +155,7 @@ enum DebugLibrary {
             "left": (123, "\u{F702}"), "right": (124, "\u{F703}"), "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
             "space": (49, " "), "return": (36, "\r"), "escape": (53, "\u{1B}"), "z": (6, "z"), "g": (5, "g"),
             "command-return": (36, "\r"), "command-c": (8, "c"), "command-a": (0, "a"), "command-w": (13, "w"),
-            "command-q": (12, "q"), "tab": (48, "\t"), "delete": (51, "\u{7F}"),
+            "command-q": (12, "q"), "command-1": (18, "1"), "command-2": (19, "2"), "tab": (48, "\t"), "delete": (51, "\u{7F}"),
         ]
         guard let key = keys[name] else { return }
         let flags: NSEvent.ModifierFlags = (123...126).contains(key.code) ? [.numericPad, .function] : []
@@ -202,18 +202,21 @@ enum DebugDragOut {
         guard DebugIsolation.isTestRun, !DebugFinder.isRequested else { return }
         let inLocation = UserDefaults.standard.string(forKey: "debugShowLocation") != nil
         guard inLocation == (model is LocationModel) else { return }
-        run(handout, count: { model.viewerCount }, id: { model.viewerEntry(at: $0)?.tile.id }, photo: model.handout)
+        run(handout, count: { model.viewerCount }, id: { model.viewerEntry(at: $0)?.tile.id }, photo: { try model.handout($0) })
     }
 
     /// With the panel up (`DebugFinder`), it's the panel's nth photo.
     static func runIfRequested(_ finder: FinderModel, handout: PhotoHandout) {
         guard DebugIsolation.isTestRun, DebugFinder.isRequested else { return }
-        run(handout, count: { finder.isShown ? finder.source.list.count : 0 }, id: { finder.source.list.id($0) }, photo: { try finder.source.handout($0) })
+        run(handout, count: { finder.isShown ? finder.source.list.count : 0 }, id: { finder.source.list.id($0) }, photo: { id in
+            await finder.source.prepare(id)
+            return try finder.source.handout(id)
+        })
     }
 
     private static func run(
         _ handout: PhotoHandout, count: @escaping @MainActor () -> Int, id: @escaping @MainActor (Int) -> String?,
-        photo find: @escaping @MainActor (String) throws -> Handout
+        photo find: @escaping @MainActor (String) async throws -> Handout
     ) {
         watchCopies(handout)
         guard let spec = UserDefaults.standard.string(forKey: "debugDragOut") else { return }
@@ -225,7 +228,7 @@ enum DebugDragOut {
             guard let id = id(n) else { return }
             let photo: Handout
             do {
-                photo = try find(id)
+                photo = try await find(id)
             } catch {
                 report("can't be dragged: \(error.localizedDescription)")
                 return
@@ -300,6 +303,10 @@ enum DebugDragOut {
 /// `-debugViewer`'s, in the panel. `icon` clicks the menu bar icon, `shortcut` does what the
 /// shortcut does, `outside` presses the mouse somewhere in another app, `open` opens the panel
 /// again, and `problem <n>` drops the nth photo into the import folder, to see it refused.
+/// `source <library|photos>` looks there, `choose <favorites|notImported|exports|videos>` clicks one of
+/// iCloud Photos' quick choices, `copy <n>` chooses Copy in the nth photo's menu, and `cancel` stops
+/// what's downloading. `-finderSource photos` opens it on iCloud Photos, and `-debugPhotosAccess
+/// <neverAsked|refused>` as if the app weren't allowed to read the library.
 /// `-debugFinderSearch <words>` is `type` on its own.
 ///
 /// The report has how long the panel took, and where things stand after each command.
@@ -314,6 +321,24 @@ enum DebugFinder {
     static weak var menuBar: MenuBarItem?
     static var isRequested: Bool { defaults.double(forKey: "debugFinder") > 0 }
     static var panel: FinderPanel? { NSApp.windows.lazy.compactMap { $0 as? FinderPanel }.first }
+
+    static var pretendedAccess: PhotosFinderSource.Access? {
+        switch defaults.string(forKey: "debugPhotosAccess") {
+        case "neverAsked": .neverAsked
+        case "refused": .refused
+        default: nil
+        }
+    }
+
+    /// How far a download is, once for every tenth of it.
+    static func downloaded(_ name: String, _ fraction: Double) {
+        let tenth = Int(fraction * 10)
+        guard isRequested, tenths[name] != tenth else { return }
+        tenths[name] = tenth
+        report("downloading \(name): \(Int(fraction * 100)) %")
+    }
+
+    private static var tenths: [String: Int] = [:]
 
     static func pressIfRequested(_ press: @escaping @MainActor () -> Void) {
         let after = defaults.double(forKey: "debugPressFinderShortcut")
@@ -356,14 +381,22 @@ enum DebugFinder {
         case "shortcut": app.showFinder(toggling: true)
         case "open": app.showFinder()
         case "outside": panel?.pressed(in: nil, at: NSPoint(x: 5, y: 5))
+        case "source": if let place = words.last.flatMap({ FinderPlace(rawValue: String($0)) }) { app.finder.show(place) }
+        case "choose": if let choice = words.last { app.finder.toggle(choice: String(choice)) }
+        case "copy": if let n = words.last.flatMap({ Int($0) }), n < app.finder.source.list.count { app.finder.copy(app.finder.source.list.id(n)) }
+        case "cancel": app.handout.downloads.current.forEach { $0.cancel() }
         case "problem":
-            guard let n = words.last.flatMap({ Int($0) }), n < app.finder.source.list.count,
-                  let photo = try? app.finder.source.handout(app.finder.source.list.id(n)) else { return }
-            let promise = app.handout.promise(for: photo)
-            let target = URL(filePath: app.settings.primaryRootPath, directoryHint: .isDirectory).appending(path: photo.name)
-            // Kept until it's answered.
-            nonisolated(unsafe) let kept = promise
-            promise.delegate?.filePromiseProvider(promise, writePromiseTo: target) { _ in _ = kept }
+            guard let n = words.last.flatMap({ Int($0) }), n < app.finder.source.list.count else { return }
+            let (source, id) = (app.finder.source, app.finder.source.list.id(n))
+            Task {
+                await source.prepare(id)
+                guard let photo = try? source.handout(id) else { return }
+                let promise = app.handout.promise(for: photo)
+                let target = URL(filePath: app.settings.primaryRootPath, directoryHint: .isDirectory).appending(path: photo.name)
+                // Kept until it's answered.
+                nonisolated(unsafe) let kept = promise
+                promise.delegate?.filePromiseProvider(promise, writePromiseTo: target) { _ in _ = kept }
+            }
         default: DebugLibrary.runInWindow(words, panel)
         }
     }
@@ -389,7 +422,8 @@ enum DebugFinder {
             parts.append("frame: \(NSStringFromRect(panel.frame))")
         }
         if let finder {
-            parts.append("text “\(finder.text)”, \(finder.source.list.count) photos, picked: \(finder.pickedIndex.map(String.init) ?? "none")")
+            parts.append("in \(finder.source.place.title): \(finder.source.phase)")
+            parts.append("text “\(finder.text)”, chosen: \(finder.source.choices.filter(\.isOn).map(\.id).joined(separator: "+")), \(finder.source.list.count) photos, picked: \(finder.pickedIndex.map(String.init) ?? "none")")
         }
         parts.append("dock: \(NSApp.activationPolicy() == .regular ? "icon" : "no icon"), active: \(NSApp.isActive), in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing")")
         let windows = NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) }.map { $0.identifier?.rawValue ?? $0.title }

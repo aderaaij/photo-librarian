@@ -386,8 +386,14 @@ final class CommandServer {
         switch params.place ?? "" {
         case "library": app.selection = .library
         case "finder":
+            if let name = params.finderSource {
+                guard let place = FinderPlace(rawValue: name) else {
+                    throw CommandError(.invalidArgument, "The panel looks in library or photos, not “\(name)”.")
+                }
+                app.finder.show(place)
+            }
             app.showFinder()
-            return MessageResult("Showing the panel to find a photo in, under the menu bar icon.")
+            return MessageResult("Showing the panel to find a photo in, under the menu bar icon. It looks in \(app.finder.source.place.title).")
         case "photos": app.selection = .photos
         case "backup": app.selection = .backup
         case "history": app.selection = .history

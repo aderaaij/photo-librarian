@@ -260,7 +260,9 @@ OVERVIEW: Show a place in the app's window: library, photos, backup, history, se
 file or a photo; or the panel to find a photo in: finder.
 
 `photolib open finder` opens the panel under the menu bar icon, ready to type in, as the
-shortcut in Settings › General does (`photolib settings get finder-shortcut`).
+shortcut in Settings › General does (`photolib settings get finder-shortcut`). It looks where
+it last did, All Photos or iCloud Photos, unless --in says which. It never asks for access
+to the Photos library: without it, the panel says where that's given.
 `photolib open library` shows All Photos. `photolib open photos` also asks for access to
 the Photos library, the first time.
 A folder's path shows it: a card or folder open for import, or a folder in a location.
@@ -268,13 +270,14 @@ A file's path shows the folder it's in, with the file picked out — the origina
 iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
 it, selects that photo in iCloud Photos.
 
-USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>] [--no-launch]
+USAGE: photolib open [<place>] [--in <library|photos>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
   <place>                 finder, library, photos, backup, history, settings, a folder's or file's
                           path, or an asset id.
 
 OPTIONS:
+  --in <library|photos>   With finder: where the panel looks, library or photos.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
   -q, --quiet             No progress on standard error.

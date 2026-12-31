@@ -6,10 +6,13 @@ import PhotoLibrarianCore
 enum FinderPhoto: Identifiable {
     /// From All Photos: what's shown for it, and whether every drive it's on is away.
     case library(LibraryItem, tile: FolderItem, isOffline: Bool)
+    /// From iCloud Photos.
+    case photos(FinderAsset)
 
     var id: String {
         switch self {
         case .library(let item, _, _): item.id
+        case .photos(let asset): asset.id
         }
     }
 }
@@ -31,13 +34,47 @@ struct FinderList {
     }
 }
 
-/// Somewhere the panel finds photos: All Photos (`LibraryFinderSource`). It lists them, narrows
+/// The places the panel can look in, one at a time.
+enum FinderPlace: String, CaseIterable, Identifiable {
+    case library
+    case photos
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .library: "All Photos"
+        case .photos: "iCloud Photos"
+        }
+    }
+
+    /// As in the window's sidebar.
+    var symbol: String {
+        switch self {
+        case .library: "photo.on.rectangle.angled"
+        case .photos: "icloud"
+        }
+    }
+}
+
+/// A quick choice beside the search, to narrow a list with one click.
+struct FinderChoice: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    let help: String
+    var isOn = false
+}
+
+/// Somewhere the panel finds photos: All Photos (`LibraryFinderSource`) or iCloud Photos
+/// (`PhotosFinderSource`). It lists them, narrows
 /// them, and hands one over; the panel picks, moves and shows, and knows nothing else about them.
 ///
 /// Another one conforms to this, adds its case to `FinderPhoto` with a tile for it (`FinderTile`),
 /// and goes in `FinderModel.sources`.
 @MainActor
 protocol FinderSource: AnyObject, Observable {
+    var place: FinderPlace { get }
     var phase: FinderPhase { get }
     var list: FinderList { get }
     /// The list isn't by the words typed any more, but by what this says: photos that look like
@@ -47,6 +84,11 @@ protocol FinderSource: AnyObject, Observable {
     var canDescribe: Bool { get }
     /// Why the last description found nothing.
     var problem: String? { get }
+    /// What the words are looked for in, when that needs saying.
+    var coverage: String? { get }
+    /// Said when nothing's found.
+    var nothingMatches: String { get }
+    var choices: [FinderChoice] { get }
 
     func index(of id: String) -> Int?
 
@@ -56,11 +98,23 @@ protocol FinderSource: AnyObject, Observable {
     /// Lists the photos these words are found in; every photo, newest first, for none.
     func find(_ words: String)
     func describe(_ words: String)
+    func toggle(choice id: String)
+    func clearChoices()
 
+    /// Reads what `handout` needs to know, for one that has to ask first.
+    func prepare(_ id: String) async
     /// What dragging or copying a photo hands over; throws when its drives aren't connected.
     func handout(_ id: String) throws -> Handout
     /// Shows a photo large, in the main window.
     func view(_ id: String)
+}
+
+extension FinderSource {
+    var coverage: String? { nil }
+    var choices: [FinderChoice] { [] }
+    func toggle(choice id: String) {}
+    func clearChoices() {}
+    func prepare(_ id: String) async {}
 }
 
 enum FinderPhase: Equatable {
@@ -68,6 +122,8 @@ enum FinderPhase: Equatable {
     case ready
     /// There's nowhere to find photos in yet.
     case noLocations
+    /// The app may not read the Photos library: nobody's been asked yet, or it was refused.
+    case noAccess(canAsk: Bool)
     case failed(String)
 }
 
@@ -107,13 +163,35 @@ final class FinderModel {
     @ObservationIgnored var onGridTookKeys: @MainActor () -> Void = {}
     /// Gives them back to it.
     @ObservationIgnored var onFieldWanted: @MainActor () -> Void = {}
+    /// Another place to look in was chosen: it's where the panel looks the next time too.
+    @ObservationIgnored var onShow: @MainActor (FinderPlace) -> Void = { _ in }
     @ObservationIgnored private let handout: PhotoHandout
     @ObservationIgnored let timing = FinderTiming()
 
-    init(sources: [any FinderSource], handout: PhotoHandout) {
+    init(sources: [any FinderSource], showing place: FinderPlace, handout: PhotoHandout) {
         self.handout = handout
         self.sources = sources
-        source = sources[0]
+        source = sources.first { $0.place == place } ?? sources[0]
+    }
+
+    // MARK: Where to look
+
+    /// Looks somewhere else, for the same words.
+    func show(_ place: FinderPlace) {
+        guard place != source.place, let next = sources.first(where: { $0.place == place }) else { return }
+        let last = source
+        source = next
+        picked = nil
+        onShow(place)
+        guard isShown else { return }
+        // The one that's left starts from the newest photos the next time.
+        last.close()
+        last.clearChoices()
+        if !text.isEmpty || last.narrowedTo != nil { last.find("") }
+        next.open()
+        if !text.isEmpty { next.find(text) }
+        openings += 1
+        onFieldWanted()
     }
 
     // MARK: Coming and going
@@ -139,16 +217,23 @@ final class FinderModel {
     // MARK: Narrowing
 
     var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var isNarrowed: Bool { !text.isEmpty || source.narrowedTo != nil }
+    var isNarrowed: Bool { !text.isEmpty || source.narrowedTo != nil || source.choices.contains(where: \.isOn) }
 
     func clearSearch() {
         picked = nil
         onFieldWanted()
+        source.clearChoices()
         if text.isEmpty {
             if source.narrowedTo != nil { source.find("") }
         } else {
             text = ""
         }
+    }
+
+    func toggle(choice id: String) {
+        picked = nil
+        source.toggle(choice: id)
+        onFieldWanted()
     }
 
     func describe() {
@@ -207,8 +292,15 @@ final class FinderModel {
     }
 
     func copyPicked() {
-        guard let picked else { return }
-        handout.copy { try source.handout(picked) }
+        if let picked { copy(picked) }
+    }
+
+    func copy(_ id: String) {
+        let source = source
+        Task {
+            await source.prepare(id)
+            handout.copy { try source.handout(id) }
+        }
     }
 
     /// Shows a photo in the main window, and the panel's done.

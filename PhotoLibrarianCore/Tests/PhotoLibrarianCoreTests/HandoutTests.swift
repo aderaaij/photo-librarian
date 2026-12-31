@@ -210,7 +210,7 @@ struct HandoutTests {
         let temporary = handout.temporaryCopy(in: try scratch.folder("tmp"))
         await #expect(throws: HandoutError.missing(name: "DSCF0001.JPG")) { try await temporary.finished() }
         #expect(temporary.state == .failed)
-        #expect(!handout.canReuse(temporary))
+        #expect(!temporary.canReuse)
     }
 
     /// The nearest copy went since the last scan: the next one's read.
@@ -229,11 +229,11 @@ struct HandoutTests {
         let (url, handout, desktop) = try original(scratch)
         let temporary = handout.temporaryCopy(in: try scratch.folder("tmp"))
         try await temporary.finished()
-        #expect(handout.canReuse(temporary))
+        #expect(temporary.canReuse)
         let good = try await handout.write(to: desktop.appending(path: handout.name), refusing: ArchiveRoots([]), prepared: temporary)
 
         try Data(repeating: 1, count: 100_000).write(to: temporary.url)
-        #expect(!handout.canReuse(temporary))
+        #expect(!temporary.canReuse)
         let after = try await handout.write(to: desktop.appending(path: handout.name), refusing: ArchiveRoots([]), prepared: temporary)
 
         for copy in [good, after] { #expect(try Data(contentsOf: copy) == Data(contentsOf: url)) }

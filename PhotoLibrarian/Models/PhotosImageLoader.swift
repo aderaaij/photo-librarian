@@ -40,13 +40,22 @@ actor PhotosImageLoader {
 
     /// Changes when the asset's picture might have: an edit changes its modification date.
     nonisolated static func key(for asset: PHAsset, maxPixelSize: Int) -> String {
-        "\(asset.localIdentifier)|\(asset.modificationDate?.timeIntervalSinceReferenceDate ?? 0)|\(maxPixelSize)"
+        key(for: asset.localIdentifier, modified: asset.modificationDate, maxPixelSize: maxPixelSize)
+    }
+
+    nonisolated static func key(for id: String, modified: Date?, maxPixelSize: Int) -> String {
+        "\(id)|\(modified?.timeIntervalSinceReferenceDate ?? 0)|\(maxPixelSize)"
     }
 
     /// A thumbnail that's in memory already, without waiting for the actor: a tile scrolled
     /// back into view has its picture in the first frame it's drawn, not a frame later.
     nonisolated func cached(for asset: PHAsset, maxPixelSize: Int) -> Thumbnail? {
         cache.object(forKey: Self.key(for: asset, maxPixelSize: maxPixelSize) as NSString)?.thumbnail
+    }
+
+    /// The same, for the panel, which knows an asset only by what it was listed with.
+    nonisolated func cached(for entry: PhotosEntry, maxPixelSize: Int) -> Thumbnail? {
+        cache.object(forKey: Self.key(for: entry.id, modified: entry.modified, maxPixelSize: maxPixelSize) as NSString)?.thumbnail
     }
 
     func thumbnail(for asset: PHAsset, maxPixelSize: Int) async -> Thumbnail? {

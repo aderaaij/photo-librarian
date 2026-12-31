@@ -5,6 +5,8 @@ import PhotoLibrarianCore
 /// (`LibraryModel.catalog`), listed newest first and narrowed on its own.
 @MainActor @Observable
 final class LibraryFinderSource: FinderSource {
+    let place = FinderPlace.library
+    let nothingMatches = "No photo has all of these words in its name, its folders, its camera or lens, or what's in it."
     private(set) var phase: FinderPhase = .loading
     private(set) var list = FinderList.empty
     private(set) var narrowedTo: String?

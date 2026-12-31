@@ -961,6 +961,20 @@ public final class LibraryStore: Sendable {
         }
     }
 
+    /// The names of the files that came from Photos, by asset.
+    public func photosFileNames() throws -> [String: [String]] {
+        try dbQueue.read { db in
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT DISTINCT photosResource.localIdentifier AS assetID, importedFile.fileName AS fileName
+                FROM photosResource
+                JOIN importedFile ON importedFile.id = photosResource.importedFileId
+                """)
+            var names: [String: [String]] = [:]
+            while let row = try rows.next() { names[row["assetID"], default: []].append(row["fileName"]) }
+            return names
+        }
+    }
+
     /// Each asset's originals as the archive holds them: one file per kind, the newest copy
     /// verified at the backup if there is one, the newest otherwise.
     public func photosFiles(for assetIDs: [String]) throws -> [String: [PhotosArchivedFile]] {

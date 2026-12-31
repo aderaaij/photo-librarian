@@ -27,7 +27,9 @@ Latest Import. Photo Librarian itself never writes a catalog.
 
 Click the menu bar icon and type a few words: the panel shows the newest photos, and then the ones
 the words are found in. Drag one out, or copy it with ⌘C, into Mail, Messages, a browser or a folder;
-the panel stays for the next. All Photos and Locations do the same in the window. What arrives is always a copy: the original's never moved, and never opened for an editor to
+the panel stays for the next. The cloud beside the search field (⌘2) looks in iCloud Photos instead: by name, caption,
+keyword or date, with what Photos shows — an edited picture as it was edited — handed over, downloaded first
+when it's only in iCloud. All Photos and Locations do the same in the window. What arrives is always a copy: the original's never moved, and never opened for an editor to
 save over. Of a RAW and its JPEG it's the JPEG.
 
 ## Finding photos by describing them

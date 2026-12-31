@@ -61,6 +61,10 @@ struct FinderKeysTests {
         #expect(action(.commandOther, grid: true, pick: true) == .swallow)
         #expect(action(.commandW, narrowed: true) == .putAway)
     }
+
+    @Test func aNumberChoosesWhereToLook() {
+        for grid in [false, true] { #expect(action(.commandNumber(2), grid: grid, pick: grid) == .showSource(2)) }
+    }
 }
 
 struct PanelPlacementTests {

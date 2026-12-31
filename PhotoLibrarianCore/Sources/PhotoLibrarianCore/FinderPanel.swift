@@ -13,6 +13,8 @@ public enum FinderKeys {
         case text
         /// Held with Command, and with nothing else.
         case commandReturn, commandC, commandW, commandComma
+        /// ⌘1 and on: the places to look in, in their order.
+        case commandNumber(Int)
         /// Select All, Paste, Cut, Undo: a text field's, whoever has the keys.
         case commandEdit
         /// Any other letter with Command.
@@ -56,6 +58,7 @@ public enum FinderKeys {
         case clearSearch
         case putAway
         case openSettings
+        case showSource(Int)
     }
 
     public static func action(for key: Key, in state: State) -> Action {
@@ -89,6 +92,7 @@ public enum FinderKeys {
         case .commandReturn: return .describe
         case .commandW: return .putAway
         case .commandComma: return .openSettings
+        case .commandNumber(let number): return .showSource(number)
         // ⌘Q is the app in front's, and over it the panel would quit Photo Librarian instead.
         case .commandOther: return .swallow
         }
