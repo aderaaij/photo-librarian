@@ -105,30 +105,48 @@ public struct SigLIP2Encoder: PhotoEncoder {
     }
 }
 
-/// Where the files of `SigLIP2Encoder` are. They're 785 MB and not the app's to give away with
-/// itself: the user puts them there, and the app never downloads them.
+/// Where the files of `SigLIP2Encoder` are. They're 784 MB and don't come with the app:
+/// `PhotoModelInstaller` puts them there when the user asks, or the user does by hand.
 public struct PhotoModelFolder: Sendable {
     public static let name = "siglip2-base-patch16-256"
     /// Fluid Inference's Core ML version of Google's model, both under Apache 2.0, at the revision the
-    /// sizes below are of.
-    public static let source = URL(
-        string: "https://huggingface.co/FluidInference/siglip2-base-patch16-256-coreml/tree/524a5a7d666f23002853831915cf1cc13734f73f"
-    )!
+    /// sizes and hashes below are of.
+    static let repository = "https://huggingface.co/FluidInference/siglip2-base-patch16-256-coreml"
+    public static let revision = "524a5a7d666f23002853831915cf1cc13734f73f"
+    /// Its page, for a person to look at.
+    public static let source = URL(string: "\(repository)/tree/\(revision)")!
+    /// What each file's path is added to, to download it.
+    static let downloads = URL(string: "\(repository)/resolve/\(revision)/")!
 
     static let images = "siglip2-base-patch16-256-image-fp16"
     static let texts = "siglip2-base-patch16-256-text-fp16"
     static let tokenizer = "tokenizer.json"
 
+    struct File: Sendable, Hashable {
+        let path: String
+        let size: Int64
+        /// As Hugging Face has it, lower-case hex.
+        let sha256: String
+    }
+
     /// What has to be there. By size too: a copy that was stopped half-way isn't a model, and
-    /// another model's vectors would pass for this one's.
-    static let files: [(path: String, size: Int64)] = [
-        ("\(images).mlpackage/Manifest.json", 617),
-        ("\(images).mlpackage/Data/com.apple.CoreML/model.mlmodel", 140_042),
-        ("\(images).mlpackage/Data/com.apple.CoreML/weights/weight.bin", 184_692_800),
-        ("\(texts).mlpackage/Manifest.json", 617),
-        ("\(texts).mlpackage/Data/com.apple.CoreML/model.mlmodel", 128_779),
-        ("\(texts).mlpackage/Data/com.apple.CoreML/weights/weight.bin", 564_620_224),
-        (tokenizer, 34_363_038),
+    /// another model's vectors would pass for this one's. The hashes are for `PhotoModelInstaller`:
+    /// reading all of it at every launch would be too much.
+    static let files: [File] = [
+        File(path: "\(images).mlpackage/Manifest.json", size: 617,
+             sha256: "964a40aa63c2d201a30f0aeab68aef8abc95c854a34f4cae533051cd99996e72"),
+        File(path: "\(images).mlpackage/Data/com.apple.CoreML/model.mlmodel", size: 140_042,
+             sha256: "702fdc0b557984e16e4bbcce4eec3568f08a7459bd3c27c770a487823bda808b"),
+        File(path: "\(images).mlpackage/Data/com.apple.CoreML/weights/weight.bin", size: 184_692_800,
+             sha256: "da086438b60ada3566f8c91bd8a632462f28d344186e7f60cb5abd223d2e99a8"),
+        File(path: "\(texts).mlpackage/Manifest.json", size: 617,
+             sha256: "a5dfacf23259261d32c5af26c5cfe4c41a44f0584739b2ef10e70c7f11c2a620"),
+        File(path: "\(texts).mlpackage/Data/com.apple.CoreML/model.mlmodel", size: 128_779,
+             sha256: "69fce0f538fbe78c45b953e1cc396fb912d701c6f985ac825bdec92833aca452"),
+        File(path: "\(texts).mlpackage/Data/com.apple.CoreML/weights/weight.bin", size: 564_620_224,
+             sha256: "9a52dd8222973b6b4cdf55983689bb2fa18a27fcd20b83f8d8fb89de544530b5"),
+        File(path: tokenizer, size: 34_363_038,
+             sha256: "caefd63119539a63be2d55ef3e05023fbb793948c4bda5bc0c366b42a382f903"),
     ]
 
     public enum State: Sendable, Hashable {
@@ -141,10 +159,41 @@ public struct PhotoModelFolder: Sendable {
     public let url: URL
     /// Where Core ML's own form of it is kept: a cache, made at first use.
     let compiled: URL
+    /// `Self.files`, but for tests.
+    let files: [File]
 
     public init(url: URL, compiled: URL) {
+        self.init(url: url, compiled: compiled, files: Self.files)
+    }
+
+    init(url: URL, compiled: URL, files: [File]) {
         self.url = url
         self.compiled = compiled
+        self.files = files
+    }
+
+    /// How large the model is.
+    public var byteCount: Int64 { files.reduce(0) { $0 + $1.size } }
+
+    /// Where `PhotoModelInstaller` gathers the files until all of them are there: beside the
+    /// folder, so that putting it in place is one rename.
+    public var partial: URL {
+        url.deletingLastPathComponent()
+            .appending(path: "\(url.lastPathComponent).photolibrarian-download", directoryHint: .isDirectory)
+    }
+
+    /// How much of the model a stopped download has left there, to go on from.
+    public var partialByteCount: Int64 {
+        files.reduce(0) { sum, file in
+            let size = Self.size(of: partial.appending(path: file.path)) ?? 0
+            return sum + (size <= file.size ? size : 0)
+        }
+    }
+
+    static func size(of file: URL) -> Int64? {
+        // Asked afresh: a URL keeps the values it was asked for.
+        let attributes = try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))
+        return (attributes?[.size] as? NSNumber)?.int64Value
     }
 
     /// `~/Library/Application Support/PhotoLibrarian/Models/siglip2-base-patch16-256`
@@ -156,7 +205,7 @@ public struct PhotoModelFolder: Sendable {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isFolder), isFolder.boolValue
         else { return .missing }
-        let wrong = Self.files.filter { file in
+        let wrong = files.filter { file in
             let values = try? url.appending(path: file.path).resourceValues(forKeys: [.fileSizeKey])
             return values?.fileSize.map(Int64.init) != file.size
         }

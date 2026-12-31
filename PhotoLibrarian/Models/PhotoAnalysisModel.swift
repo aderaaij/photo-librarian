@@ -44,17 +44,17 @@ final class PhotoAnalysisModel {
 
     @ObservationIgnored private let index: LibraryIndex?
     @ObservationIgnored private let settings: ImportSettings
-    @ObservationIgnored private let encoder: (any PhotoEncoder)?
+    /// Makes the photos' vectors; nil until there's a model.
+    @ObservationIgnored var encoder: (any PhotoEncoder)?
     @ObservationIgnored private var task: Task<Void, Never>?
     /// What to go through on its own, next.
     @ObservationIgnored private var next: [String]?
     /// Passes someone's waiting for, which go first.
     @ObservationIgnored private var asked: [(roots: [String], done: CheckedContinuation<Void, Never>)] = []
 
-    init(index: LibraryIndex?, settings: ImportSettings, encoder: (any PhotoEncoder)?) {
+    init(index: LibraryIndex?, settings: ImportSettings) {
         self.index = index
         self.settings = settings
-        self.encoder = encoder
     }
 
     /// The pass, when there's an index and a thumbnail cache on disk to read. A development
@@ -162,7 +162,6 @@ final class PhotoAnalysisModel {
     /// none to make. False when it stopped for something that goes first.
     private func run(under roots: [String], makingThumbnails: Bool) async -> Bool {
         guard let pass = await pass() else { return true }
-        let searchPass = await searchPass()
         let thumbnailPass = makingThumbnails ? await thumbnailPass() : nil
         lastError = nil
         lastSearchReport = nil
@@ -192,6 +191,8 @@ final class PhotoAnalysisModel {
         do {
             try await look(pass, under: roots, &looking, shown: shown)
             lastReport = looking.report
+            // Asked for only now: the model may have come while Vision was at it.
+            let searchPass = await searchPass()
             if let searchPass, !Task.isCancelled {
                 try await look(searchPass, under: roots, &searching, shown: shown)
                 lastSearchReport = searching.report

@@ -146,6 +146,8 @@ private struct FinderChoices: View {
 /// The offer to look for photos that look like the words, and what the grid shows when it isn't
 /// simply where the words are found.
 private struct FinderNarrowing: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage(PhotoModelBar.hiddenKey) private var modelOfferHidden = false
     let model: FinderModel
 
     var body: some View {
@@ -168,6 +170,9 @@ private struct FinderNarrowing: View {
             }
             .buttonStyle(.plain)
             .help("Look for what's in the pictures, best match first (⌘Return)")
+        } else if model.source.place == .library, app.library.canGetPhotoModel,
+                  (!model.words.isEmpty && !modelOfferHidden) || app.library.photoModel.isInstalling {
+            FinderModelOffer(library: app.library) { modelOfferHidden = true }
         }
     }
 
@@ -184,6 +189,54 @@ private struct FinderNarrowing: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
+    }
+}
+
+/// Where the offer to look for photos that look like the words would be, while there's no model
+/// for that: the same download as in Settings and under All Photos' search field
+/// (`PhotoModelSetup`), in the panel's width.
+private struct FinderModelOffer: View {
+    let library: LibraryModel
+    let hide: () -> Void
+
+    var body: some View {
+        let model = library.photoModel
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: model.problem == nil ? "text.magnifyingglass" : "exclamationmark.triangle")
+                .accessibilityHidden(true)
+            Text(text)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if model.isInstalling {
+                Button("Cancel") { model.cancel() }
+                    .help("What's come so far is kept, and the next download goes on from there.")
+            } else {
+                Button(PhotoModelButton.title(model)) { model.download() }
+                    .buttonStyle(.link)
+                    .fixedSize()
+                Button(action: hide) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .help("Don't offer this here. It stays in Settings › General.")
+                .accessibilityLabel("Don't offer this here")
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+    }
+
+    private var text: String {
+        let model = library.photoModel
+        if model.isInstalling {
+            guard let progress = model.progress else { return "Getting the model that finds photos by what they look like" }
+            return "Getting the model: \(progress.bytesDone.formatted(.byteCount(style: .file))) of \(model.size)"
+        }
+        if let problem = model.problem { return "The model wasn't downloaded: \(problem)" }
+        return "Finding photos that look like these words takes a model, downloaded from Hugging Face"
     }
 }
 

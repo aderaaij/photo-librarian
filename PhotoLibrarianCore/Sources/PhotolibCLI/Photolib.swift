@@ -17,7 +17,7 @@ public struct Photolib: ParsableCommand {
             confirmation sheet, and nothing is removed until you click Remove there.
 
             Every command takes --json, which prints its result as JSON on standard output. \
-            Long commands (import, mirrors run, photos import, photos find-exports, photos remove) wait and show \
+            Long commands (import, mirrors run, photos import, photos find-exports, photos remove, model install) wait and show \
             progress on standard error; --no-wait returns a job at once, which `photolib jobs` \
             follows. Exit status: 0 done, 1 failed, 2 done but needs attention, 3 the app \
             couldn't be reached, 4 cancelled.
@@ -30,7 +30,7 @@ public struct Photolib: ParsableCommand {
             Status.self, Open.self,
             Sources.self, Plan.self, Import.self, Eject.self, Close.self, Film.self,
             History.self, Backups.self, Mirrors.self, Lightroom.self,
-            Library.self, Locations.self, Ls.self, Thumbnail.self,
+            Library.self, Model.self, Locations.self, Ls.self, Thumbnail.self,
             Photos.self,
             Settings.self, Jobs.self, Reference.self,
         ]

@@ -221,6 +221,7 @@ enum Manual {
         photolib library find --subject dog --year 2024        # what's in the photo
         photolib library find padaria                          # words, and the text in photos
         photolib library find --shows "red bike in the snow"   # by description, best match first
+        photolib model install                                 # what --shows needs: once, 784 MB
         photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0   # what has no other copy
         photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
         photolib library scan                                  # look for what's new now
@@ -342,6 +343,9 @@ enum Manual {
           picture.
         - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
           filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
+        - `model` → `{state: ready|missing|incomplete|downloading|copying, name, folder, source,
+          bytes, partialBytes, wrongFiles?, inUse, progress?, error?}`; `model install` →
+          `{alreadyThere, setAside?, model}`.
         - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
         - `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
           raw|image|video, size, modified, exports?}]}], otherFiles, foldersRead, unreadable,

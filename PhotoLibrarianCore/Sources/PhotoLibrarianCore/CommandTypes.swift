@@ -20,7 +20,7 @@ public struct JobInfo: Codable, Sendable, Hashable {
     /// `j1`, `j2`, … counted from the app's launch.
     public var id: String
     /// `import`, `photos.import`, `photos.remove`, `mirrors.run`, `mirrors.check`,
-    /// `backups.resume`.
+    /// `backups.resume`, `model.install`.
     public var kind: String
     public var title: String
     public var state: State
@@ -1642,6 +1642,71 @@ public struct LibraryStatusResult: Codable, Sendable, Hashable {
         self.progress = progress
         self.lastScannedAt = lastScannedAt
         self.lastScan = lastScan
+    }
+}
+
+// MARK: - The model that finds photos by a description
+
+public struct ModelInstallParams: Codable, Sendable, Hashable {
+    /// A folder with the model's files, to copy it from. Downloaded when nil.
+    public var from: String?
+
+    public init(from: String? = nil) {
+        self.from = from
+    }
+}
+
+public struct ModelStatusResult: Codable, Sendable, Hashable {
+    /// `ready`, `missing`, `incomplete` (its folder is there, and not all of it), `downloading`, or
+    /// `copying` from a folder.
+    public var state: String
+    /// `siglip2-base-patch16-256`.
+    public var name: String
+    /// Where it is, or goes.
+    public var folder: String
+    /// The page its files come from.
+    public var source: String
+    /// The whole model's size.
+    public var bytes: Int64
+    /// What a stopped download has left, to go on from.
+    public var partialBytes: Int64
+    /// The files that aren't there or aren't the right size, when it's `incomplete`.
+    public var wrongFiles: [String]?
+    /// Whether the app finds photos with it now.
+    public var inUse: Bool
+    /// While it's `downloading` or `copying`.
+    public var progress: JobProgress?
+    /// Why the last download failed, since the app started.
+    public var error: String?
+
+    public init(
+        state: String, name: String, folder: String, source: String, bytes: Int64, partialBytes: Int64,
+        wrongFiles: [String]? = nil, inUse: Bool, progress: JobProgress? = nil, error: String? = nil
+    ) {
+        self.state = state
+        self.name = name
+        self.folder = folder
+        self.source = source
+        self.bytes = bytes
+        self.partialBytes = partialBytes
+        self.wrongFiles = wrongFiles
+        self.inUse = inUse
+        self.progress = progress
+        self.error = error
+    }
+}
+
+public struct ModelInstallResult: Codable, Sendable, Hashable {
+    /// It was there already, and nothing was done.
+    public var alreadyThere: Bool
+    /// Where an incomplete folder that was in the model's place was moved to.
+    public var setAside: String?
+    public var model: ModelStatusResult
+
+    public init(alreadyThere: Bool, setAside: String? = nil, model: ModelStatusResult) {
+        self.alreadyThere = alreadyThere
+        self.setAside = setAside
+        self.model = model
     }
 }
 

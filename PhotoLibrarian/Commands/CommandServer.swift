@@ -151,6 +151,13 @@ final class CommandServer {
             case .job(let work): await run(work, wait: head.wait, reply)
             }
 
+        case "model.status": reply.result(try modelStatus())
+        case "model.install":
+            switch try modelInstall(request.params()) {
+            case .done(let result): reply.result(result)
+            case .job(let work): await run(work, wait: head.wait, reply)
+            }
+
         case "locations.list": reply.result(await locationsList())
         case "locations.add": reply.result(try await locationsAdd(request.params()))
         case "locations.remove": reply.result(try locationsRemove(request.params()))
@@ -213,6 +220,7 @@ final class CommandServer {
             case "photos.remove": "The removal sheet closes; nothing is removed."
             case "library.analyse": "It stops after the photo in hand; what's been looked at is kept."
             case "photos.findExports": "It stops after the photos in flight; what's found so far stays linked."
+            case "model.install": "It stops now; what's come so far is kept, and the next install goes on from there."
             default: "It stops after the file in flight; what's already copied stays, verified."
             }
             reply.result(MessageResult("Cancelling \(job.id): \(job.title). \(after)"))

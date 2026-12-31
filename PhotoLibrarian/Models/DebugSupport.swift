@@ -771,7 +771,7 @@ final class DebugAutoScroll: NSObject {
 ///     -debugSnapshotDir /tmp/pl/shots -debugSnapshotEvery 2 -debugSnapshotCount 10
 ///
 /// `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first, and
-/// `-debugSnapshotScrollTo <points>` that far down, for a row halfway down Settings.
+/// `-debugSnapshotScrollTo <0…1>` part of the way, for a row halfway down Settings.
 ///
 /// With `-debugSnapshotMenuBar YES`, each round also writes the menu bar icon
 /// (`NN-icon.png`) and a text file with the Dock state, the windows and the menu's items
@@ -822,9 +822,10 @@ enum DebugSnapshots {
                 .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
               let view = window.contentView?.superview ?? window.contentView
         else { return }
-        if UserDefaults.standard.bool(forKey: "debugSnapshotScrollToEnd") { scroll(view, to: .infinity) }
-        let distance = UserDefaults.standard.double(forKey: "debugSnapshotScrollTo")
-        if distance > 0 { scroll(view, to: distance) }
+        if UserDefaults.standard.bool(forKey: "debugSnapshotScrollToEnd") { scroll(view, to: 1) }
+        if UserDefaults.standard.object(forKey: "debugSnapshotScrollTo") != nil {
+            scroll(view, to: min(max(UserDefaults.standard.double(forKey: "debugSnapshotScrollTo"), 0), 1))
+        }
         write(view, to: url)
         // A sheet is a window of its own.
         if let sheet = window.attachedSheet, let sheetView = sheet.contentView?.superview ?? sheet.contentView {
@@ -832,14 +833,14 @@ enum DebugSnapshots {
         }
     }
 
-    private static func scroll(_ view: NSView, to distance: Double) {
+    /// How far down, from 0 to 1: Settings shows a third of itself at a time.
+    private static func scroll(_ view: NSView, to part: Double) {
         if let scrollView = view as? NSScrollView, let document = scrollView.documentView {
             let end = max(0, document.bounds.height - scrollView.contentView.bounds.height)
-            let y = document.isFlipped ? min(distance, end) : max(0, end - distance)
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: end * (document.isFlipped ? part : 1 - part)))
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
-        view.subviews.forEach { scroll($0, to: distance) }
+        view.subviews.forEach { scroll($0, to: part) }
     }
 
     private static func snapshotIcon(to url: URL) {

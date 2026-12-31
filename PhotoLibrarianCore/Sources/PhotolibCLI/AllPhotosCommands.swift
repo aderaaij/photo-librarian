@@ -60,7 +60,7 @@ struct Library: ParsableCommand {
                 keywords, collections and caption). \
                 --shows finds photos by what the picture looks like, in your own words, and is the \
                 one option that changes the order: the best match first, whatever its date. Other \
-                options narrow what it finds. It needs a model that this version may not have. \
+                options narrow what it finds. It needs a model that doesn't come with the app: `photolib model install`. \
                 --facets counts each option's values over what the others let through: what to \
                 narrow by next. An empty value (--camera "") is a photo whose headers name none. \
                 --only-in finds what has one home: for the import folder, what isn't in its backup, \
