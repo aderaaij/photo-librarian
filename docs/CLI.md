@@ -256,10 +256,10 @@ OPTIONS:
 ### `photolib open`
 
 ```
-OVERVIEW: Show a place in the app's window: finder, library, photos, backup, history, settings, a
-folder, a file or a photo.
+OVERVIEW: Show a place in the app's window: library, photos, backup, history, settings, a folder, a
+file or a photo; or the panel to find a photo in: finder.
 
-`photolib open finder` brings up the place to find a photo, ready to type in, as the
+`photolib open finder` opens the panel under the menu bar icon, ready to type in, as the
 shortcut in Settings › General does (`photolib settings get finder-shortcut`).
 `photolib open library` shows All Photos. `photolib open photos` also asks for access to
 the Photos library, the first time.

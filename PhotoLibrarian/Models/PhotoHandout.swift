@@ -21,7 +21,8 @@ final class PhotoHandout {
         let message: String
     }
 
-    /// Why a photo wasn't handed over, to say so. The main window shows it (`RootView`).
+    /// Why a photo wasn't handed over, to say so. The panel under the menu bar icon shows it while it's up
+    /// (`FinderView`), and otherwise the main window (`RootView`).
     var problem: Problem?
     /// The photo whose copy is taking its time, for Copy or after a drop.
     private(set) var waitingFor: String?

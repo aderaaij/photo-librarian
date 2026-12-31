@@ -8,6 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var commands: CommandServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // First: it opens the windows, and the panel that `photolib` can ask for.
+        model.menuBar = MenuBarItem(app: model)
+        #if DEBUG
+        DebugFinder.menuBar = model.menuBar
+        DebugFinder.runIfRequested(model)
+        #endif
         commands = CommandServer(app: model)
         commands?.start()
         model.updates.windows = model.windows

@@ -13,10 +13,10 @@ struct RootView: View {
                     if let name = app.handout.waitingFor { HandoutNotice(name: name) }
                 }
         }
-        // A photo that couldn't be dragged or copied out, and why.
+        // A photo that couldn't be dragged or copied out, and why. The panel says so itself.
         .alert(
             app.handout.problem?.title ?? "",
-            isPresented: Binding(get: { app.handout.problem != nil }, set: { if !$0 { app.handout.problem = nil } }),
+            isPresented: Binding(get: { app.handout.problem != nil && !app.finder.isShown }, set: { if !$0 { app.handout.problem = nil } }),
             presenting: app.handout.problem
         ) { _ in
             Button("OK") {}

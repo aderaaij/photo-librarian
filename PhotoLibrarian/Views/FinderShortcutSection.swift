@@ -34,7 +34,7 @@ struct FinderShortcutSection: View {
         } header: {
             Text("Finding Photos")
         } footer: {
-            Text("Brings up All Photos, ready to type in, whatever app you're in and with Photo Librarian's window closed. To change the shortcut, click it and press another, with ⌘ or ⌃ in it.")
+            Text("Opens the panel under the menu bar icon, ready to type in, whatever app you're in; pressed again, it puts it away. To change the shortcut, click it and press another, with ⌘ or ⌃ in it.")
         }
         .disabled(!model.canChange)
         .onAppear { model.tryAgain() }

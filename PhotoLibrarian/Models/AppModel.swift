@@ -58,6 +58,10 @@ final class AppModel {
     /// Photos on their way to other apps, dragged or copied.
     let handout = PhotoHandout()
     let windows = WindowPresenter()
+    /// The panel under the menu bar icon, to find a photo and drag it out.
+    let finder: FinderModel
+    /// The icon itself, once the app has launched.
+    @ObservationIgnored var menuBar: MenuBarItem?
     let loginItem = LoginItem()
     /// The shortcut that brings up the place to find a photo, from any app.
     let finderShortcut: FinderShortcutModel
@@ -92,6 +96,10 @@ final class AppModel {
         filmRolls = FilmRollsModel(store: store)
         lightroom = LightroomHandoffModel(settings: settings, store: store)
         library = LibraryModel(settings: settings, filmRolls: filmRolls)
+        let librarySource = LibraryFinderSource(library: library)
+        finder = FinderModel(sources: [librarySource], handout: handout)
+        librarySource.onView = { [weak self] in self?.viewInWindow($0) }
+        librarySource.onListed = { [weak self] in self?.finder.timing.listed($0) }
         finderShortcut.onPress = { [weak self] in self?.showFinder(toggling: true) }
         filmRolls.onChange = { [weak self] in self?.library.rollsChanged() }
         filmRolls.refresh()
@@ -110,10 +118,7 @@ final class AppModel {
             guard let self else { return false }
             return isImporting || isRunningPendingBackups
         }
-        backup.onShowBackup = { [weak self] in
-            self?.selection = .backup
-            self?.windows.showMain()
-        }
+        backup.onShowBackup = { [weak self] in self?.showBackup() }
         backup.onCopied = { [weak self] in self?.library.drivesChanged() }
         // Reading the drives while they're being written to slows both: a scan waits.
         library.isBusy = { [weak self] in
@@ -201,6 +206,11 @@ final class AppModel {
         windows.showMain()
     }
 
+    func showBackup() {
+        selection = .backup
+        windows.showMain()
+    }
+
     // MARK: Copying
 
     /// The grid in the window, when it has a photo picked: what Edit › Copy copies from.
@@ -221,21 +231,30 @@ final class AppModel {
 
     // MARK: Finding a photo
 
-    /// Brings up the place to find a photo, ready to type in: what the shortcut and
+    /// Brings up the panel under the menu bar icon, ready to type in: what the shortcut and
     /// `photolib open finder` do, and the one method that decides what that place is.
     ///
-    /// For now it's the window, on All Photos, with its search field focused. A panel under the
-    /// menu bar icon goes here instead.
-    ///
-    /// `toggling` is the shortcut, whose second press can put away what the first brought up;
-    /// a script asks to see it, whatever's there. The window makes nothing of it: it's more than
-    /// a finder, and closing it under someone who's working in it would lose their place.
+    /// `toggling` is the shortcut, whose second press puts away what the first brought up;
+    /// a script asks to see it, whatever's there.
     func showFinder(toggling: Bool = false) {
-        // The removal sheet is on iCloud Photos, and goes with it. With no location there's
-        // nothing to find, and the window says how to start.
-        if !photos.removal.isPresented, !locations.isEmpty {
+        menuBar?.showFinder(toggling: toggling)
+    }
+
+    /// Shows a photo the panel found in the window's viewer, over All Photos.
+    private func viewInWindow(_ id: String) {
+        // The removal sheet is on iCloud Photos, and would go with it.
+        if !photos.removal.isPresented {
             selection = .library
-            library.searchFocusWanted()
+            library.reveal(id)
+        }
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows a photo the panel found in its folder; in the Finder, when no location has it.
+    func showInLocations(_ tile: FolderItem) {
+        if !photos.removal.isPresented, !reveal(file: tile.files[0].url) {
+            NSWorkspace.shared.activateFileViewerSelecting(tile.files.map(\.url))
+            return
         }
         windows.showMainWithKeyboard()
     }

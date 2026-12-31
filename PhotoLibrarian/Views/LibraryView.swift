@@ -18,7 +18,6 @@ struct LibraryView: View {
     @AppStorage("viewerShowsFilmstrip") private var showsFilmstrip = true
     @State private var width = 0.0
     @FocusState private var gridFocused: Bool
-    @FocusState private var searchFocused: Bool
 
     /// The space tiles and the viewer measure themselves in, so the viewer can open out of
     /// a tile and close back into it.
@@ -63,10 +62,6 @@ struct LibraryView: View {
                 text: $model.filter.text, placement: .toolbar,
                 prompt: model.catalog?.hasLightroom == true ? "Names, keywords, what's in it" : "Names, folders, what's in it"
             )
-            .searchFocused($searchFocused)
-            .onChange(of: model.wantsSearchFocus, initial: true) {
-                if model.wantsSearchFocus { Task { await focusSearch() } }
-            }
             .toolbar { toolbar }
             .quickLookPreview($model.previewURL, in: visible.previewURLs)
             .alert(
@@ -81,20 +76,6 @@ struct LibraryView: View {
             .onAppear { model.shown() }
             .onDisappear { model.hidden() }
             .onChange(of: app.settings.stackPairs) { model.stackingChanged() }
-    }
-
-    /// Puts the keyboard in the search field. Asked for until it's stayed there: a field in a
-    /// window that's only just opening drops it, and the viewer keeps it until it's gone.
-    private func focusSearch() async {
-        var kept = 0
-        for _ in 0..<40 where kept < 5 {
-            if !model.isViewing {
-                kept = searchFocused ? kept + 1 : 0
-                searchFocused = true
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        model.wantsSearchFocus = false
     }
 
     @ViewBuilder private func content(_ visible: LibraryModel.Visible) -> some View {
@@ -180,7 +161,7 @@ struct LibraryView: View {
                 guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
                 return key(press.key, in: visible)
             }
-            .onAppear { if !model.wantsSearchFocus { gridFocused = true } }
+            .onAppear { gridFocused = true }
             // The picked photo stays in sight as the keys move it, and as the viewer steps
             // through: closing, the viewer goes back into its tile.
             .onChange(of: model.selected) { _, id in
@@ -188,7 +169,7 @@ struct LibraryView: View {
                 proxy.scrollTo(target)
             }
             .onChange(of: model.isViewing) { _, viewing in
-                if !viewing, !model.wantsSearchFocus { gridFocused = true }
+                if !viewing { gridFocused = true }
             }
         }
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }

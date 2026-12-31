@@ -1,19 +1,15 @@
 import PhotoLibrarianCore
 import SwiftUI
 
-/// The menu bar icon: what's going on, at a glance.
-///
-/// It's also the one view that's always there, window or not, so it's where windows get
-/// opened from (`WindowPresenter`).
-struct MenuBarIcon: View {
-    @Environment(AppModel.self) private var app
+/// Opens windows, for `WindowPresenter`: SwiftUI only does that from a view. This one shows nothing,
+/// and sits in the menu bar icon (`MenuBarItem`), which is there whether a window is or not.
+struct WindowOpener: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    let windows: WindowPresenter
 
     var body: some View {
-        let windows = app.windows
-        Image(systemName: symbol)
-            .accessibilityLabel("Photo Librarian")
+        Color.clear
             .onChange(of: windows.wantsMain, initial: true) {
                 guard windows.wantsMain else { return }
                 windows.wantsMain = false
@@ -28,20 +24,23 @@ struct MenuBarIcon: View {
                 windows.bringForward { $0.level == .normal && $0.identifier?.rawValue != WindowPresenter.mainID }
             }
     }
+}
 
-    /// Busy, then a card in, then backups owed, then a mirror running, then mirrors that
-    /// need attention, then nothing.
-    private var symbol: String {
-        if app.isImporting || app.isRunningPendingBackups { return "photo.badge.arrow.down" }
-        if !app.cards.isEmpty { return "sdcard" }
-        if app.pendingBackups > 0 { return "photo.badge.exclamationmark" }
-        if app.backup.isBusy { return "photo.badge.arrow.down" }
-        if app.backup.problemCount > 0 { return "photo.badge.exclamationmark" }
+extension AppModel {
+    /// The menu bar icon, at a glance: busy, then a card in, then backups owed, then a mirror
+    /// running, then mirrors that need attention, then nothing.
+    var menuBarSymbol: String {
+        if isImporting || isRunningPendingBackups { return "photo.badge.arrow.down" }
+        if !cards.isEmpty { return "sdcard" }
+        if pendingBackups > 0 { return "photo.badge.exclamationmark" }
+        if backup.isBusy { return "photo.badge.arrow.down" }
+        if backup.problemCount > 0 { return "photo.badge.exclamationmark" }
         return "photo.stack"
     }
 }
 
-/// What the menu bar icon opens.
+/// The menu: a right click or a Control-click on the menu bar icon, and the panel's own button.
+/// What opens a window from it puts the panel away.
 ///
 /// What shows progress is a view of its own, so a report — ten a second while copying —
 /// redraws that line, not the whole menu.
@@ -59,17 +58,14 @@ struct MenuBarMenu: View {
             }
         }
         if !app.isRunningPendingBackups, app.pendingBackups > 0 {
-            Label(
-                "^[\(app.pendingBackups) file](inflect: true) waiting for \(backupDrive)",
-                systemImage: "clock.badge.exclamationmark"
-            )
+            Label(Self.waiting(app), systemImage: "clock.badge.exclamationmark")
         }
         if !app.backup.mirrors.isEmpty {
             Section("Backup") {
                 if app.backup.problemCount > 0 {
                     Button {
-                        app.selection = .backup
-                        app.windows.showMain()
+                        app.finder.putAway()
+                        app.showBackup()
                     } label: {
                         Label(BackupWording.attention(app.backup.problemCount), systemImage: "exclamationmark.triangle")
                     }
@@ -79,7 +75,10 @@ struct MenuBarMenu: View {
             }
         }
         Divider()
-        Button("Open Photo Librarian") { app.windows.showMain() }
+        Button("Open Photo Librarian") {
+            app.finder.putAway()
+            app.windows.showMain()
+        }
         Divider()
         Toggle("Open at Login", isOn: Binding(
             get: { loginItem.isEnabled },
@@ -89,14 +88,17 @@ struct MenuBarMenu: View {
         if loginItem.needsApproval {
             Button("Allow in System Settings…") { loginItem.openSystemSettings() }
         }
-        Button("Settings…") { app.windows.showSettings() }
-            .keyboardShortcut(",")
+        Button("Settings…") {
+            app.finder.putAway()
+            app.windows.showSettings()
+        }
+        .keyboardShortcut(",")
         if app.updates.isAvailable {
             // What a daily check found while there was no window to show it in.
             if let version = app.updates.waitingVersion {
-                Button("Update to \(version)…") { app.updates.check() }
+                Button("Update to \(version)…", action: checkForUpdates)
             } else {
-                Button("Check for Updates…") { app.updates.check() }
+                Button("Check for Updates…", action: checkForUpdates)
                     .disabled(!app.updates.canCheck)
             }
         }
@@ -105,7 +107,15 @@ struct MenuBarMenu: View {
             .keyboardShortcut("q")
     }
 
-    private var backupDrive: String { app.settings.backup?.driveName ?? "the backup drive" }
+    private func checkForUpdates() {
+        app.finder.putAway()
+        app.updates.check()
+    }
+
+    /// Imports' backups that wait for their drive.
+    static func waiting(_ app: AppModel) -> LocalizedStringKey {
+        "^[\(app.pendingBackups) file](inflect: true) waiting for \(app.settings.backup?.driveName ?? "the backup drive")"
+    }
 }
 
 /// What's going on, at the top of the menu.
@@ -155,14 +165,15 @@ struct SourceMenuItem: View {
 
     var body: some View {
         Button {
+            app.finder.putAway()
             app.show(model)
         } label: {
             Label(model.source.name, systemImage: model.source.symbol)
-            Text(subtitle)
+            Text(Self.subtitle(of: model))
         }
     }
 
-    private var subtitle: String {
+    static func subtitle(of model: ImportModel) -> String {
         switch (model.phase, model.safety) {
         case (.importing, _):
             guard let progress = model.progress else { return "Importing…" }

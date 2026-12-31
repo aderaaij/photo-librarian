@@ -387,7 +387,7 @@ final class CommandServer {
         case "library": app.selection = .library
         case "finder":
             app.showFinder()
-            return MessageResult("Showing where to find a photo.")
+            return MessageResult("Showing the panel to find a photo in, under the menu bar icon.")
         case "photos": app.selection = .photos
         case "backup": app.selection = .backup
         case "history": app.selection = .history

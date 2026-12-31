@@ -805,8 +805,8 @@ places gets into Lightroom's catalog without Synchronize Folder (`LightroomHando
 
 ## Dragging and copying photos out
 
-A photo's dragged from All Photos, Locations and the viewer into any other app, and ⌘C or a
-tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one rule).
+A photo's dragged from All Photos, Locations, the viewer and the panel under the menu bar icon into
+any other app, and ⌘C or a tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one rule).
 
 - `Handout`, in Core, is what's handed over and how: which file, the copy, the refusals.
   `PhotoHandout` (`AppModel.handout`) is the drag and the pasteboard. A view that shows photos
@@ -839,6 +839,48 @@ tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one ru
   field's. SwiftUI's `onCommand` wasn't found from the grid in the app's window. The pasteboard gets
   a file URL of a temporary copy, and a JPEG's, HEIC's or PNG's own bytes up to 30 MB, once the
   copy's made.
+
+## The panel under the menu bar icon
+
+A click on the icon opens a small panel: a search field over the newest photos, to drag one straight
+into another app without opening a window (the user's ask, 2026-12-30). `FinderModel` is what's typed
+and picked, `FinderPanel` AppKit's panel and its keys, `FinderView` what's in it.
+
+- **It takes the keyboard without the app coming to the front** (`.nonactivatingPanel`): no Dock icon,
+  and `WindowPresenter` doesn't know of it. It opens only when asked: the icon, the shortcut, the
+  command line. Never at launch, at login or for a card.
+- **It stays up through a drag and after the drop**, for the next photo. Escape, ⌘W, the shortcut, the icon
+  and a press of the mouse outside it put it away, and so does whatever opens a window from it. A drag
+  ends with the button coming up, and only a press counts. Losing the keyboard doesn't put it away:
+  the app a photo's dropped on may take it.
+- A press outside is heard by `NSEvent`'s monitors, which for the mouse need no permission. One on the icon
+  is left to the icon, or it would close the panel and open it again. On another display's menu bar
+  the icon isn't known for one, so a click just after a press outside doesn't open it.
+- **It has its own search and its own pick; the catalog is All Photos'.** `LibraryFinderSource` reads it the first
+  time the panel's opened (`LibraryModel.finderOpened`), never at launch, and lists it for itself.
+  Not narrowed, its list is the catalog's own array. All Photos isn't laid out in days for it:
+  `shown` does that when the window's looked at.
+- A grid draws the list it was given (`FinderList`, a value): a tile that asked the source for its nth photo
+  crashed as soon as a search found fewer.
+- Each opening starts from the newest photos, with an empty field.
+- **Space is a letter in the field and opens the picked photo in the grid** (`FinderKeys`, in Core, tested).
+  Down goes from the field to the grid, up from the top row goes back, and typing in the grid goes
+  on with the search. Return with nothing picked picks the first photo. Every ⌘ key is answered by the
+  panel: the app's menus aren't filled in until it's been in front, and once they are, ⌘Q meant for the app
+  underneath would quit this one.
+- A photo's looked at in the window, never in the panel: `LibraryModel.reveal` opens the viewer on it,
+  and drops what All Photos is narrowed to only when that leaves the photo out.
+- Why a photo couldn't be handed over is said in the panel while it's up, and by the window otherwise.
+- **Another source of photos conforms to `FinderSource`**: how it lists, narrows, hands over and shows one. It
+  adds its case to `FinderPhoto` with a tile for it in `FinderTile`, and goes in `FinderModel.sources`;
+  the search field's row is the place to choose between them.
+- With 3,008 drawn pictures, started afresh (2026-12-31, a development build): the panel's up in 40 ms and
+  has its first twelve pictures in 180 to 210 ms, 160 to 180 of them reading and listing the catalog.
+  After that it's up in 5 to 7 ms, its pictures in memory. The catalog took 13 MB and the panel with
+  its pictures 18 more. `-debugFinderReport` measures it again.
+- **Not yet seen:** a real click on the icon, real typing over another app, and a real drag out of it. In a test
+  instance the panel had the keyboard and there was no Dock icon, but AppKit called the app active
+  (`NSApp.isActive`): whether the app underneath stays in front, its menus in the menu bar, is to be looked at.
 
 ## The command line (`photolib`)
 
@@ -894,29 +936,33 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`, `Updates`,
-  `HotKey`, `FinderShortcutModel`, `LocationModel`, `LibraryModel`, `PhotoHandout`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
+  `HotKey`, `FinderShortcutModel`, `FinderModel`, `LibraryFinderSource`, `LocationModel`, `LibraryModel`, `PhotoHandout`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
   permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
   `photolib` asks).
   Heavy work runs in Core's `@concurrent` functions, never on the main actor. Anything
   that stats a destination runs off the main actor too, because an asleep NAS can take
   seconds to answer.
-- The app lives in the menu bar (`MenuBarExtra`) and keeps watching for cards, and
+- The app lives in the menu bar (`MenuBarItem`) and keeps watching for cards, and
   running backups that waited for their drive, with its window closed. At launch,
   `AppDelegate` keeps a login launch (`LoginItem.isLoginLaunch`) in the menu bar and opens
   the window for anything else. `WindowPresenter` gives the app a Dock icon only while a
-  window is open. SwiftUI opens windows only from a view, so `MenuBarIcon`, the one view
+  window is open. SwiftUI opens windows only from a view, so `WindowOpener`, the one view
   that's always there, carries out the presenter's requests. The main window never
   restores itself (`.restorationBehavior(.disabled)`); otherwise it would come back at login.
+- **The menu bar icon is AppKit's status item, not SwiftUI's `MenuBarExtra`**, which code can't open and which has
+  one answer for every click. A click toggles the panel; a right click or a Control-click shows the
+  menu, and so does the panel's button. The menu is still SwiftUI's `MenuBarMenu` (`NSHostingMenu`), and
+  `WindowOpener` shows nothing and sits in the icon's button: `openWindow` and `openSettings`
+  work from there. What in the menu needs looking at is in the panel too (`FinderAttention`).
 - macOS won't let a background app take the keyboard, and a card being inserted isn't the
   user turning to the app. So the window opens on top of other apps
-  (`orderFrontRegardless`) without taking focus. Pressing the app's own shortcut is turning to
+  (`orderFrontRegardless`) without taking focus. Opening a photo from the panel is turning to
   it: `WindowPresenter.showMainWithKeyboard` asks for the keyboard too.
 - **One shortcut works in every app** (`FinderShortcutModel`, `HotKey`; Control-Option-Command-P,
-  on by default): it brings up the place to find a photo. **`AppModel.showFinder(toggling:)` is
-  the one method that says what that place is**, for the shortcut and `photolib open finder`:
-  the window on All Photos, its search field focused, until there's a panel for it. A second
-  press puts nothing away yet: the window is more than a finder.
+  on by default): it opens the panel under the menu bar icon, and a second press puts it away.
+  **`AppModel.showFinder(toggling:)` is the one method that says so**, for the shortcut and
+  `photolib open finder`, which only ever shows it.
   - Carbon's `RegisterEventHotKey`, which needs no permission: macOS tells the app about that
     combination and no other key. An event tap or a global `NSEvent` monitor hears everything
     typed, and has to be allowed to.
@@ -1090,9 +1136,18 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-finderShortcut "ctrl+opt+cmd+f19"` gives a test instance a shortcut of its own: pick one nobody
   uses. `-debugPressFinderShortcut <seconds>` calls what the shortcut calls, that long after
   launch. The `shortcut` log category says whether it was registered, each press, and whether
-  the window got the keyboard. That's no real press: macOS may keep the app in the background.
+  the panel got the keyboard. That's no real press.
+- `-debugFinder <seconds>` opens the panel that long after launch, in a test instance only.
+  `-debugFinderSearch <words>` types into it, a letter at a time, and `-debugFinderScript 'type red; key down;
+  drag 0.2 0.2; key escape'` drives it, a command a second (`-debugFinderEvery <s>`): `type`, `select <n>`, and
+  `-debugViewer`'s `key` (with `tab`, `delete`, `command-a`, `command-w` and `command-q` too), `click` and `drag`; `icon`,
+  `shortcut`, `open` and `outside` for what opens it and puts it away; `problem <n>` for a drop into the
+  import folder. `-debugFinderReport <file>` gets how long it took and where things stand after each. With it,
+  `-debugDragOut` takes the panel's nth photo, and snapshots include the panel (`NN-finder.png`, on a plain
+  background in place of its material). A locked screen gives no window the keyboard, and the report says so.
 - `-debugShowUpdates YES` shows what a released copy has about updates, in the menus and at
   the end of Settings › General, with nothing behind it: a development build never looks.
+  `-debugWaitingUpdate 9.9.9` with it has that version waiting, as after a daily check.
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus
   `NN-sheet.png` while a sheet is open. They don't capture the sidebar's material; where
   the terminal may record the screen, `screencapture -o -l<window id>` does.
@@ -1100,7 +1155,7 @@ Debug builds also take these flags (`DebugSupport.swift`):
   `-debugSnapshotScrollTo <points>` that far down.
   `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
   file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
-  the menu's items.
+  the menu's items, read by opening it, or that the panel's up.
 - Measuring smoothness: `-debugAutoScroll <points a second>` scrolls the window's grid down
   and up (`-debugAutoScrollAfter`, `-debugAutoScrollFor`, `-debugAutoScrollRounds`) and
   reports late frames and how busy the main thread was (`-debugAutoScrollReport <file>`).
