@@ -16,6 +16,7 @@ struct LibraryView: View {
     @AppStorage("squareThumbnails") private var squareThumbnails = false
     @AppStorage("libraryShowsFilters") private var showsFilters = true
     @AppStorage("viewerShowsFilmstrip") private var showsFilmstrip = true
+    @AppStorage(PhotoModelBar.hiddenKey) private var modelOfferHidden = false
     @State private var width = 0.0
     @FocusState private var gridFocused: Bool
 
@@ -40,6 +41,8 @@ struct LibraryView: View {
                     }
                     if model.search != nil, !typedWords.isEmpty {
                         LibraryDescribeBar(model: model, words: typedWords)
+                    } else if model.canGetPhotoModel, (!typedWords.isEmpty && !modelOfferHidden) || model.photoModel.isInstalling {
+                        PhotoModelBar(library: model) { modelOfferHidden = true }
                     }
                 }
             }

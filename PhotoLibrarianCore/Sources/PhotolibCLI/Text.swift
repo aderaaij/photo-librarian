@@ -95,6 +95,7 @@ enum Text {
         case "photos.remove": render(RemovalResult.self, removal)
         case "mirrors.run", "mirrors.check": render(MirrorRunsResult.self, mirrorRuns)
         case "backups.resume": render(ImportReportInfo.self, backupReport)
+        case "model.install": render(ModelInstallResult.self, modelInstalled)
         default: GlobalOptions.prettyJSON(result)
         }
     }

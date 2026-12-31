@@ -192,6 +192,7 @@ photolib library find --keyword japan --flag picked    # with a Lightroom catalo
 photolib library find --subject dog --year 2024        # what's in the photo
 photolib library find padaria                          # words, and the text in photos
 photolib library find --shows "red bike in the snow"   # by description, best match first
+photolib model install                                 # what --shows needs: once, 784 MB
 photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0   # what has no other copy
 photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
 photolib library scan                                  # look for what's new now
@@ -1417,14 +1418,14 @@ Values given for one option are alternatives (--camera X-T4 --camera X100S); dif
 narrow each other; every word has to be in a photo's names, folders, camera or lens, its subjects
 or the text in it (and Lightroom's keywords, collections and caption). --shows finds photos by what
 the picture looks like, in your own words, and is the one option that changes the order: the best
-match first, whatever its date. Other options narrow what it finds. It needs a model that this
-version may not have. --facets counts each option's values over what the others let through: what
-to narrow by next. An empty value (--camera "") is a photo whose headers name none. --only-in finds
-what has one home: for the import folder, what isn't in its backup, and for the backup, what's no
-longer on the working drive. --duplicated-in finds what a location holds twice, under any name.
-Both go by what's in the files, as the library does, which says a copy is probably the same: look
-before removing anything. The Lightroom options need a catalog set, and leave out photos Lightroom
-doesn't have.
+match first, whatever its date. Other options narrow what it finds. It needs a model that doesn't
+come with the app: `photolib model install`. --facets counts each option's values over what the
+others let through: what to narrow by next. An empty value (--camera "") is a photo whose headers
+name none. --only-in finds what has one home: for the import folder, what isn't in its backup, and
+for the backup, what's no longer on the working drive. --duplicated-in finds what a location holds
+twice, under any name. Both go by what's in the files, as the library does, which says a copy is
+probably the same: look before removing anything. The Lightroom options need a catalog set, and
+leave out photos Lightroom doesn't have.
 
 USAGE: photolib library find [<options>] [<words> ...]
 
@@ -1532,6 +1533,85 @@ USAGE: photolib library analyse [--everything] [--no-wait] [--json] [--quiet] [-
 
 OPTIONS:
   --everything            Have Vision look at every photo again, also those that have been.
+  --no-wait               Return the job at once instead of following it.
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib model`
+
+```
+OVERVIEW: The model that finds photos by a description: whether it's there, and getting it.
+
+`photolib library find --shows "red bike in the snow"` needs a model that doesn't come with the
+app: Google's SigLIP 2, in Fluid Inference's Core ML version, both under the Apache 2.0 licence.
+It's 784 MB from Hugging Face, and only downloaded when asked for, here or in the window. It runs
+on this Mac: no photo is sent anywhere.
+
+    photolib model                                  # is it there?
+    photolib model install                          # download it
+    photolib model install --from ~/Downloads/siglip2
+
+USAGE: photolib model <subcommand>
+
+OPTIONS:
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  status (default)        Whether it's ready, missing, incomplete or on its way, where it goes, and
+                          where it comes from.
+  install                 Download the model from Hugging Face, or copy it from a folder, and start
+                          using it.
+
+  See 'photolib help model <subcommand>' for detailed help.
+```
+
+### `photolib model status`
+
+```
+OVERVIEW: Whether it's ready, missing, incomplete or on its way, where it goes, and where it comes
+from.
+
+USAGE: photolib model status [--json] [--quiet] [--socket <path>] [--no-launch]
+
+OPTIONS:
+  --json                  Print the result as JSON on standard output, and errors as {"error":
+                          {"code", "message"}}.
+  -q, --quiet             No progress on standard error.
+  --socket <path>         Talk to the app listening here, instead of the installed one. Also
+                          PHOTOLIB_SOCKET.
+  --no-launch             Leave Photo Librarian closed if it isn't running, and exit 3. For what
+                          asks all day, like the Lightroom plug-in.
+  --version               Show the version.
+  -h, --help              Show help information.
+```
+
+### `photolib model install`
+
+```
+OVERVIEW: Download the model from Hugging Face, or copy it from a folder, and start using it.
+
+Each file is checked against the size and SHA-256 the app knows it by, and the model is put in
+place only once all of it is right. Stopped halfway, it goes on from there the next time. It needs
+room for about twice the model's size, since Core ML makes a form of its own. Once it's there the
+app starts looking at the photos with it, without being restarted; `photolib library` says how far
+that is. With the model there already, it does nothing.
+
+--from takes a folder with the files laid out as on the model's page (`photolib model` gives its
+address). That folder is only read.
+
+USAGE: photolib model install [--from <folder>] [--no-wait] [--json] [--quiet] [--socket <path>] [--no-launch]
+
+OPTIONS:
+  --from <folder>         Copy it from this folder instead of downloading it.
   --no-wait               Return the job at once instead of following it.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
@@ -2373,6 +2453,9 @@ comment on each field.
   picture.
 - `library scan` → `{locations, offline, folders, foldersRead, filesAdded, filesRead,
   filesRecognised, filesRemoved, unreadable, unreadableCount, cancelled}`.
+- `model` → `{state: ready|missing|incomplete|downloading|copying, name, folder, source,
+  bytes, partialBytes, wrongFiles?, inUse, progress?, error?}`; `model install` →
+  `{alreadyThere, setAside?, model}`.
 - `locations` → `[{path, name, role: importFolder|backup|added, online}]`.
 - `ls` → `{path, online, subfolders, items: [{name, folder, files: [{name, path, kind:
   raw|image|video, size, modified, exports?}]}], otherFiles, foldersRead, unreadable,
