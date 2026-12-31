@@ -97,6 +97,19 @@ public struct CaptureTime: Sendable, Hashable, Codable, Comparable, CustomString
         source = .assigned
     }
 
+    /// How far a date in a file may be ahead of the file's own and still be believed. Clocks
+    /// are at most 26 hours apart, and a file's date is read on this Mac's.
+    public static let slack: TimeInterval = 2 * 86_400
+
+    /// Whether this is a date its file can't have been taken on: later than the file was last
+    /// written. Nothing holds a photo before the photo's taken, so the clock that wrote the date
+    /// was wrong: a lab's scanner a year ahead dated two rolls to a day that hadn't come.
+    /// Only a date read from inside the file can be; `written` is read on `timeZone`'s clock.
+    public func isLater(thanFileWritten written: Date, timeZone: TimeZone = .current) -> Bool {
+        guard source == .exif || source == .movie else { return false }
+        return self > CaptureTime(fileDate: written.addingTimeInterval(Self.slack), timeZone: timeZone)
+    }
+
     public var dayKey: DayKey { DayKey(year: year, month: month, day: day) }
 
     /// `14:03`, for captions.

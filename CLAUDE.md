@@ -504,7 +504,16 @@ the same timeline.
   found; its items show dimmed, from the thumbnail cache. Rows go only when a folder that was
   read no longer has them, or a location is removed (`LibraryIndex.prune`).
 - Dated as an import files them: a still by EXIF, a video by its file date unless it carries
-  a QuickTime date with an offset (a phone's), anything else by its file date. **A frame of a
+  a QuickTime date with an offset (a phone's), anything else by its file date. **A date later
+  than the file it's in isn't believed** (`LibraryCatalog.capture(of:)`, `CaptureTime.isLater`):
+  nothing's taken after its file was written, so a date more than two days after every copy's
+  own is some clock's mistake, and the item is dated by its oldest copy's file date, like a file
+  with no date in it. A lab's scanner a year ahead dated two rolls to October 2027, and they
+  came first in everything that's newest first (seen 2026-12-31). Two days, since clocks are up
+  to 26 hours apart and a file's date is read on this Mac's. The index keeps what the file
+  says, which is what Lightroom is matched by; only the catalog decides what's believed, and
+  an import still files by the date in the file. On a real archive of 33,000 files it changed
+  those scans and nothing else. **A frame of a
   roll with details is the roll's**: dated the day it was first shot, else developed, with
   the roll's camera, and the Film facet (`LibraryFacet.film`) narrows by stock. An item is a
   shot: a RAW and its JPEG are one when they share a folder and base name in any copy, unless

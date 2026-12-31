@@ -352,6 +352,44 @@ struct LibraryTests {
         #expect(catalog.items.first { $0.capture.dayKey == DayKey(year: 2026, month: 9, day: 12) }?.camera == "SP-3000")
     }
 
+    /// A lab's scanner with its clock a year ahead dated two rolls to a day that hadn't come,
+    /// and they came first in everything that's newest first. Nothing's taken after its file
+    /// was written.
+    @Test func aDateLaterThanItsFileIsNotBelieved() async throws {
+        let archive = try Archive()
+        let written = try Fixture.date("2030-10-06T12:00:00Z")
+        func touch(_ url: URL, _ date: Date) throws {
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path(percentEncoded: false))
+        }
+        // The scanner's clock, a year ahead of the file, in a copy on each drive.
+        let ahead = try Fixture.jpeg(at: archive.ssd.appending(path: "2031/10/02/ahead.jpg"), taken: "2031:10:02 18:14:39", model: "SP-3000", shade: 0.1)
+        try touch(ahead, written)
+        try archive.copy("2031/10/02/ahead.jpg", from: archive.ssd, to: archive.nas)
+        // A camera on another zone's clock is a day ahead of its file at most.
+        let abroad = try Fixture.jpeg(at: archive.ssd.appending(path: "2030/10/07/abroad.jpg"), taken: "2030:10:07 21:00:00", shade: 0.2)
+        try touch(abroad, written)
+        // A copy written since the date in the file: that date may be right.
+        let copied = try Fixture.jpeg(at: archive.ssd.appending(path: "2031/10/02/copied.jpg"), taken: "2031:10:02 18:20:04", shade: 0.3)
+        try touch(copied, written)
+        let later = archive.nas.appending(path: "2031/10/02/copied.jpg")
+        try FileManager.default.copyItem(at: copied, to: later)
+        try touch(later, try Fixture.date("2031-11-01T12:00:00Z"))
+
+        await archive.scan()
+        let items = try archive.catalog().items
+        func item(_ name: String) throws -> LibraryItem { try #require(items.first { $0.name == name }) }
+
+        #expect(try item("ahead").capture == CaptureTime(fileDate: written))
+        #expect(try item("ahead").capture.source == .fileDate)
+        #expect(try item("ahead").parts[0].copies.count == 2)
+        #expect(try item("abroad").capture.description == "2030-10-07 21:00:00")
+        #expect(try item("copied").capture.description == "2031-10-02 18:20:04")
+        #expect(try item("copied").parts[0].copies.count == 2)
+        // What the file says is still what the index holds.
+        #expect(try item("ahead").parts[0].content.capture == "2031-10-02 18:14:39")
+        #expect(items.map(\.name) == ["copied", "abroad", "ahead"])
+    }
+
     /// Renamed on both drives, a roll's folder is found again from what the index holds,
     /// whether or not anyone's looked at All Photos.
     @Test func aRollRenamedOnBothDrivesIsFoundInTheIndex() async throws {
