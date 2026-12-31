@@ -13,7 +13,8 @@
 # It needs, once on the Mac that makes releases:
 #   - the key updates are signed with, in the login keychain (Sparkle's generate_keys; the
 #     public half is in Tools/release-settings.sh). Keep a copy somewhere safe
-#     (generate_keys -x <file>): without it no copy that's out can be updated.
+#     (generate_keys -x <file>): a lost one has to be replaced by a release that brings a
+#     new key, which copies take only while the Developer ID signature is still the same.
 #   - gh, signed in to an account that can make releases in the repository.
 #   - the site deployed (cd Site && npx wrangler@4 deploy).
 #
