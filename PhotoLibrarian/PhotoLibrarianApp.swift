@@ -41,16 +41,9 @@ struct PhotoLibrarianApp: App {
             }
         }
 
+        // The menu bar icon isn't a scene: it's AppKit's (`MenuBarItem`).
         Settings {
             SettingsView()
-                .environment(model)
-        }
-
-        MenuBarExtra {
-            MenuBarMenu()
-                .environment(model)
-        } label: {
-            MenuBarIcon()
                 .environment(model)
         }
     }

@@ -158,6 +158,8 @@ final class PhotosLibraryModel {
     /// Which photos are exports of photos in the archive.
     let exports: PhotosExportsModel
     private let settings: ImportSettings
+    /// What the archive holds of the library changed: the panel lists some of it by that.
+    @ObservationIgnored var onArchiveChange: @MainActor () -> Void = {}
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     /// A read of the library is under way, which may or may not see a change Photos
@@ -236,9 +238,13 @@ final class PhotosLibraryModel {
     /// photo — a pair's RAW — then the rendered picture unless only RAWs are copied, then a
     /// Live Photo's movie when movies are.
     private func stackedParts(_ asset: PHAsset) -> [PhotosPick.Part] {
+        stackedParts(isImage: asset.mediaType == .image, isLivePhoto: asset.isLivePhoto)
+    }
+
+    private func stackedParts(isImage: Bool, isLivePhoto: Bool) -> [PhotosPick.Part] {
         var parts: [PhotosPick.Part] = [.main]
-        if !settings.copyRawOnly && asset.mediaType == .image { parts.append(.rendered) }
-        if showsLiveMovies && asset.isLivePhoto { parts.append(.liveMovie) }
+        if !settings.copyRawOnly && isImage { parts.append(.rendered) }
+        if showsLiveMovies && isLivePhoto { parts.append(.liveMovie) }
         return parts
     }
 
@@ -310,12 +316,20 @@ final class PhotosLibraryModel {
 
     /// How much of the archive holds of what a tile stands for.
     func archiveStatus(of asset: PHAsset, parts: [PhotosPick.Part]) -> PhotosArchiveStatus {
-        guard let state = importer.archive[asset.localIdentifier] else {
-            guard let export = importer.exports[asset.localIdentifier] else { return .notImported }
-            let parent = importer.family.parents[asset.localIdentifier].flatMap { importer.exports[$0] }
+        archiveStatus(of: asset.localIdentifier, parts: parts)
+    }
+
+    /// The same for a whole asset, as the panel lists it.
+    func archiveStatus(of entry: PhotosEntry) -> PhotosArchiveStatus {
+        archiveStatus(of: entry.id, parts: stackedParts(isImage: !entry.isVideo, isLivePhoto: entry.isLivePhoto))
+    }
+
+    private func archiveStatus(of id: String, parts: [PhotosPick.Part]) -> PhotosArchiveStatus {
+        guard let state = importer.archive[id] else {
+            guard let export = importer.exports[id] else { return .notImported }
+            let parent = importer.family.parents[id].flatMap { importer.exports[$0] }
             return .export(of: export.sourceName, from: parent.map { $0.fileName ?? "another export" })
         }
-        let id = asset.localIdentifier
         let kinds = state.kinds.filter { parts.contains(importer.part(of: $0, in: state)) }
         // Some of it but not all: a JPEG without its RAW, a still without its movie.
         if parts.contains(where: { !importer.isArchived(id, part: $0) }) {
@@ -455,14 +469,16 @@ final class PhotosLibraryModel {
     /// Looks among `ids` for exports of photos in the archive.
     func findExports(_ ids: some Sequence<String>) { exports.find(ids) }
 
-    /// Selects an asset and scrolls to its day: an export's parent from its badge, or an
-    /// export from its original's tile in Locations. A filter that would hide it is cleared.
-    func reveal(_ id: String) {
+    /// Selects an asset and scrolls to its day: an export's parent from its badge, an
+    /// export from its original's tile in Locations, or what the panel found. A filter that would
+    /// hide it is cleared.
+    func reveal(_ id: String, isVideo: Bool = false) {
         pendingReveal = id
-        if importFilter == .notImported { importFilter = .all }
-        if filter == .videos { filter = .all }
-        // Otherwise the library read that `start` or a filter's change begins does it.
-        if phase == .ready { applyReveal() }
+        if importFilter == .notImported || (importFilter == .exports && importer.exports[id] == nil) { importFilter = .all }
+        if filter == (isVideo ? .photos : .videos) { filter = .all }
+        // Otherwise the library read that `start` or a filter's change begins does it: the grid
+        // that's there until then hasn't got it.
+        if phase == .ready, !isRefreshing { applyReveal() }
     }
 
     private func applyReveal() {
@@ -524,6 +540,7 @@ final class PhotosLibraryModel {
     /// Imported" shows, are worked out again.
     private func archiveChanged() {
         archiveVersion += 1
+        onArchiveChange()
         guard phase == .ready || phase == .loading else { return }
         reload(showingProgress: false)
     }
@@ -822,7 +839,7 @@ final class PhotosLibraryModel {
         )
     }
 
-    private nonisolated static func options(_ predicates: [NSPredicate]) -> PHFetchOptions {
+    nonisolated static func options(_ predicates: [NSPredicate]) -> PHFetchOptions {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         // The library itself, not shared albums: those hold other people's photos.
@@ -949,7 +966,7 @@ extension PHAsset {
 }
 
 /// Photos calls its observers on a queue of its own.
-private final class ChangeObserver: NSObject, PHPhotoLibraryChangeObserver, Sendable {
+final class ChangeObserver: NSObject, PHPhotoLibraryChangeObserver, Sendable {
     private let onChange: @Sendable (PHChange) -> Void
 
     init(onChange: @escaping @Sendable (PHChange) -> Void) {

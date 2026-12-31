@@ -82,8 +82,12 @@ struct Status: ParsableCommand {
 
 struct Open: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Show a place in the app's window: library, photos, backup, history, settings, a folder, a file or a photo.",
+        abstract: "Show a place in the app's window: library, photos, backup, history, settings, a folder, a file or a photo; or the panel to find a photo in: finder.",
         discussion: """
+            `photolib open finder` opens the panel under the menu bar icon, ready to type in, as the
+            shortcut in Settings › General does (`photolib settings get finder-shortcut`). It looks where
+            it last did, All Photos or iCloud Photos, unless --in says which. It never asks for access
+            to the Photos library: without it, the panel says where that's given.
             `photolib open library` shows All Photos. `photolib open photos` also asks for access to
             the Photos library, the first time.
             A folder's path shows it: a card or folder open for import, or a folder in a location.
@@ -93,10 +97,19 @@ struct Open: ParsableCommand {
             """
     )
 
-    @Argument(help: ArgumentHelp("library, photos, backup, history, settings, a folder's or file's path, or an asset id.", valueName: "place"))
+    @Argument(help: ArgumentHelp("finder, library, photos, backup, history, settings, a folder's or file's path, or an asset id.", valueName: "place"))
     var place: String?
 
+    @Option(name: .customLong("in"), help: ArgumentHelp("With finder: where the panel looks, library or photos.", valueName: "library|photos"))
+    var finderSource: String?
+
     @OptionGroup var options: GlobalOptions
+
+    func validate() throws {
+        guard let finderSource else { return }
+        guard place == "finder" else { throw ValidationError("--in is for `photolib open finder`.") }
+        guard ["library", "photos"].contains(finderSource) else { throw ValidationError("--in is library or photos.") }
+    }
 
     func run() throws {
         let params: OpenParams = if let place, OpenParams.isAssetID(place) {
@@ -104,7 +117,7 @@ struct Open: ParsableCommand {
         } else if let place, place.contains("/") || place.hasPrefix("~") {
             OpenParams(place: nil, path: Parse.path(place))
         } else {
-            OpenParams(place: place, path: nil)
+            OpenParams(place: place, path: nil, finderSource: finderSource)
         }
         try options.run("open", params, as: MessageResult.self, text: \.message)
     }

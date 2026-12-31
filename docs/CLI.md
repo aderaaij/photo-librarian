@@ -258,8 +258,12 @@ OPTIONS:
 
 ```
 OVERVIEW: Show a place in the app's window: library, photos, backup, history, settings, a folder, a
-file or a photo.
+file or a photo; or the panel to find a photo in: finder.
 
+`photolib open finder` opens the panel under the menu bar icon, ready to type in, as the
+shortcut in Settings › General does (`photolib settings get finder-shortcut`). It looks where
+it last did, All Photos or iCloud Photos, unless --in says which. It never asks for access
+to the Photos library: without it, the panel says where that's given.
 `photolib open library` shows All Photos. `photolib open photos` also asks for access to
 the Photos library, the first time.
 A folder's path shows it: a card or folder open for import, or a folder in a location.
@@ -267,13 +271,14 @@ A file's path shows the folder it's in, with the file picked out — the origina
 iCloud Photos export, say, from `photos show`. An asset id, as `photos list` prints
 it, selects that photo in iCloud Photos.
 
-USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>] [--no-launch]
+USAGE: photolib open [<place>] [--in <library|photos>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
-  <place>                 library, photos, backup, history, settings, a folder's or file's path, or
-                          an asset id.
+  <place>                 finder, library, photos, backup, history, settings, a folder's or file's
+                          path, or an asset id.
 
 OPTIONS:
+  --in <library|photos>   With finder: where the panel looks, library or photos.
   --json                  Print the result as JSON on standard output, and errors as {"error":
                           {"code", "message"}}.
   -q, --quiet             No progress on standard error.
@@ -2177,6 +2182,7 @@ Settings:
   open-at-login                 Start in the menu bar at login.
   lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
   add-imports-to-lightroom      Put each import's new files in line for Lightroom's plug-in.
+  finder-shortcut               Brings up the place to find a photo, from any app. Or off.
   locations, library-path       Read-only here.
 
 Template tokens: {yyyy} year · {yy} short year · {MM} month · {dd} day · {camera} camera model ·

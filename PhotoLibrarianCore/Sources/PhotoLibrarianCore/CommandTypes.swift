@@ -166,18 +166,21 @@ public struct StatusResult: Codable, Sendable, Hashable {
     }
 }
 
-/// Shows a place in the app's window: `photos`, `backup`, `history`, `settings`, or a
+/// Shows a place in the app's window: `finder`, `library`, `photos`, `backup`, `history`, `settings`, or a
 /// folder (`path`) — a source if it's open, a location if it's in one.
 public struct OpenParams: Codable, Sendable, Hashable {
     public var place: String?
     public var path: String?
     /// An iCloud Photos asset to select, by its id.
     public var asset: String?
+    /// With `finder`, where it looks: `library` or `photos`. Nil: where it last did.
+    public var finderSource: String?
 
-    public init(place: String?, path: String?, asset: String? = nil) {
+    public init(place: String?, path: String?, asset: String? = nil, finderSource: String? = nil) {
         self.place = place
         self.path = path
         self.asset = asset
+        self.finderSource = finderSource
     }
 
     /// Whether `text` is a Photos asset's id (`7C9D…/L0/001`) rather than a path.
@@ -1856,7 +1859,7 @@ public struct LightroomStatusResult: Codable, Sendable, Hashable {
 public struct SettingInfo: Codable, Sendable, Hashable {
     public var key: String
     public var value: JSONValue
-    /// `path`, `bool`, `string`, `template`, `choice` or `paths`.
+    /// `path`, `bool`, `string`, `template`, `choice`, `shortcut` or `paths`.
     public var type: String
     public var choices: [String]?
     public var description: String

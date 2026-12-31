@@ -393,11 +393,13 @@ private struct LibrarySectionPictures: View {
         }
         // A double click picks it as its first click does, then shows it.
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(tile.id) })
+        .dragsOut(thumbnail: tile.thumbnailFile) { try model.handout(tile.id) }
         .contextMenu {
             Button("View") { model.view(tile.id) }
             Button("Find Similar") { model.findSimilar(to: tile.id) }
                 .disabled(item.isVideo)
             Button("Quick Look") { model.previewURL = tile.previewFile.url }
+            Button("Copy") { app.handout.copy { try model.handout(tile.id) } }
             Button("Show in Locations") {
                 if !app.reveal(file: tile.files[0].url) {
                     NSWorkspace.shared.activateFileViewerSelecting(tile.files.map(\.url))

@@ -10,6 +10,9 @@ were taken (`2026/09/25`), every copy is read back and checked before it counts,
 second copy goes to the backup drive — or waits for it, if it isn't connected. When
 everything on the card is on both drives, the app says it's safe to format. It lives in
 the menu bar and can open at login, so a card is picked up even with the window closed.
+A click on its icon, or Control-Option-Command-P in any app, opens a small panel to find a photo in
+and drag it straight out; Settings › General changes the shortcut or turns it off. A right click on
+the icon has the menu.
 
 **Next:** one place to find every photo — on the SSD, the NAS and the phone — and where every
 export of it went.
@@ -19,6 +22,15 @@ Lightroom Classic" has Lightroom add each import's new photos to its catalog, wh
 through a small plug-in the app installs (Lightroom wants it enabled once, in its Plug-in
 Manager: Settings says when), and gather what came in last in a collection, Photo Librarian ›
 Latest Import. Photo Librarian itself never writes a catalog.
+
+## Getting a photo into another app
+
+Click the menu bar icon and type a few words: the panel shows the newest photos, and then the ones
+the words are found in. Drag one out, or copy it with ⌘C, into Mail, Messages, a browser or a folder;
+the panel stays for the next. The cloud beside the search field (⌘2) looks in iCloud Photos instead: by name, caption,
+keyword or date, with what Photos shows — an edited picture as it was edited — handed over, downloaded first
+when it's only in iCloud. All Photos and Locations do the same in the window. What arrives is always a copy: the original's never moved, and never opened for an editor to
+save over. Of a RAW and its JPEG it's the JPEG.
 
 ## Finding photos by describing them
 

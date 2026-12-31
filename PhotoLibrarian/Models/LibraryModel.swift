@@ -143,6 +143,12 @@ final class LibraryModel {
     /// Renamed rolls already followed, so a move that can't be made isn't tried every read.
     @ObservationIgnored private var followedMoves: Set<String> = []
     @ObservationIgnored private var isShown = false
+    /// The panel under the menu bar icon is up (`LibraryFinderSource`).
+    @ObservationIgnored private var isFinding = false
+    /// The catalog's been read, or read again: the panel lists it for itself.
+    @ObservationIgnored var onCatalogChange: @MainActor () -> Void = {}
+    /// An item to show in the viewer once the grid has it (`reveal`).
+    @ObservationIgnored private var revealing: String?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var scanAgain = false
     @ObservationIgnored private var scanEverything = false
@@ -268,16 +274,54 @@ final class LibraryModel {
     /// The view's on screen: read the catalog, and the drives if they haven't been.
     func shown() {
         isShown = true
-        if catalog == nil {
-            reloadCatalog()
-            syncLightroom()
-        }
+        readForTheFirstTime()
+        // Read before this was ever shown, for the panel or `photolib`: laid out now.
+        if catalog != nil, phase != .ready { refreshVisible() }
         if lastScanned == nil, !isScanning { scan() }
     }
 
     func hidden() {
         isShown = false
     }
+
+    /// The panel's up. It lists the same catalog, read now if nothing has read it yet.
+    func finderOpened() {
+        isFinding = true
+        readForTheFirstTime()
+    }
+
+    func finderClosed() {
+        isFinding = false
+    }
+
+    private func readForTheFirstTime() {
+        // One that's being read is for whoever asks: the panel, and then the window.
+        guard catalog == nil, phase != .loading else { return }
+        reloadCatalog()
+        syncLightroom()
+    }
+
+    /// Shows an item in the viewer, once there's a grid to show it over: `shown` may still have
+    /// to lay it out. What the grid's narrowed to is dropped only when it leaves the item out.
+    func reveal(_ id: String) {
+        revealing = id
+        showRevealed()
+    }
+
+    private func showRevealed() {
+        guard let id = revealing, phase == .ready else { return }
+        if visible.places[id] != nil {
+            revealing = nil
+            view(id)
+        } else if filter.isEmpty {
+            revealing = nil
+        } else {
+            clearFilters()
+        }
+    }
+
+    /// The item's shape: what its headers said, or its thumbnail since.
+    func aspect(of item: LibraryItem) -> Double { item.aspect ?? aspects[item.id] ?? 1.5 }
 
     /// `followRenames` once a scan's gone through every location: only then is a roll whose
     /// folder isn't there renamed, rather than not read yet (`FilmFolders.moved`).
@@ -286,7 +330,7 @@ final class LibraryModel {
             phase = .failed(indexError ?? "The library's index couldn't be opened.")
             return
         }
-        guard isShown || catalog != nil else {
+        guard isShown || isFinding || catalog != nil else {
             // No one's looked at All Photos, so there's no catalog to read; a renamed roll's
             // details still follow it, for Locations and `photolib film`.
             if followRenames { followRenamedRolls(index) }
@@ -324,9 +368,11 @@ final class LibraryModel {
                     filter.selected[.duplicates] = nil
                 }
                 refreshVisible()
+                onCatalogChange()
                 await followMoves(moves)
             } catch {
                 phase = .failed(error.localizedDescription)
+                onCatalogChange()
                 Log.library.error("Couldn't read the library: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -386,7 +432,8 @@ final class LibraryModel {
     /// Narrows the catalog and lays it out in days, off the main actor: tens of thousands of
     /// items, each of whose files is found a copy that's connected.
     private func refreshVisible() {
-        guard let catalog else { return }
+        // For the panel alone it isn't laid out in days: `shown` does that when it's looked at.
+        guard let catalog, isShown || phase == .ready else { return }
         visibleTask?.cancel()
         let filter = filter
         let online = online
@@ -403,7 +450,7 @@ final class LibraryModel {
                     offline: day.offline,
                     photoCount: day.items.count - day.videoCount,
                     videoCount: day.videoCount,
-                    layout: SectionLayout(aspects: day.items.map { $0.aspect ?? aspects[$0.id] ?? 1.5 })
+                    layout: SectionLayout(aspects: day.items.map(aspect(of:)))
                 )
             }
             visible.itemCount = days.itemCount
@@ -417,6 +464,7 @@ final class LibraryModel {
                 select(nil)
                 if isViewing { viewerClosed() }
             }
+            showRevealed()
         }
     }
 
@@ -868,6 +916,7 @@ final class LibraryModel {
         if self.catalog == nil {
             self.catalog = catalog
             if isShown { refreshVisible() }
+            onCatalogChange()
         }
         return catalog
     }
@@ -884,7 +933,7 @@ final class LibraryModel {
         let filling = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(8))
-                if !Task.isCancelled, isShown { reloadCatalog() }
+                if !Task.isCancelled, isShown || isFinding { reloadCatalog() }
             }
         }
         let report = await Self.scan(index, urls, everything: everything, keeping: roots.map(\.path)) { progress in

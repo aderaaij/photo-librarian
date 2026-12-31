@@ -72,7 +72,8 @@ public struct ThumbnailPass: Sendable {
         self.make = make
     }
 
-    private static func isNetwork(_ root: URL) -> Bool {
+    /// Whether a file or folder is on a network share. Asks its drive, so off the main actor.
+    static func isNetwork(_ root: URL) -> Bool {
         (try? root.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
     }
 

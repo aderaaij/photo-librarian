@@ -225,18 +225,23 @@ final class SectionLayout {
     }
 
     func rows(of items: [FolderItem], width: Double, height: Double, spacing: Double) -> [Row] {
+        rows(count: items.count, width: width, height: height, spacing: spacing) { items[$0].id }
+    }
+
+    /// `id` gives a picture's, by its place.
+    func rows(count: Int, width: Double, height: Double, spacing: Double, id: (Int) -> String) -> [Row] {
         let aspects = aspects
         if let laidOut, laidOut.width == width, laidOut.height == height, laidOut.aspects == aspects {
             return laidOut.rows
         }
         let rows = JustifiedRows.rows(aspects: aspects, width: width, height: height, spacing: spacing).map { row in
             Row(
-                id: Row.ID(first: items[row.range.lowerBound].id),
+                id: Row.ID(first: id(row.range.lowerBound)),
                 range: row.range,
                 height: row.height,
                 widths: row.range.map { aspects[$0] * row.height },
                 isFirst: row.range.lowerBound == 0,
-                isLast: row.range.upperBound == items.count
+                isLast: row.range.upperBound == count
             )
         }
         laidOut = (width, height, aspects, rows)
@@ -797,6 +802,12 @@ final class LocationModel: Identifiable {
 
 extension LocationModel: PhotoViewing {
     var viewerCount: Int { visible.order.count }
+
+    /// The tile's own file. Nothing here says its drive's there until it's read.
+    func handout(_ id: String) throws -> Handout {
+        guard let tile = viewerEntry(id)?.tile else { throw HandoutError.missing(name: "The photo") }
+        return Handout(tile)
+    }
 
     func select(_ id: String?) {
         guard id != selected else { return }

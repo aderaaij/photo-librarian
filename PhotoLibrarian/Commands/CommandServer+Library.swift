@@ -221,7 +221,7 @@ extension CommandServer {
             ?? Self.temporaryThumbnailURL(name: name, size: size)
         // Never a new file in the archive either: a mirror would copy it to the backup, where
         // nothing ever deletes it, and a JPEG beside a RAW would look like the camera's own.
-        if let root = archiveRoot(containing: output) {
+        if let root = app.archiveRoots.root(containing: output) {
             throw CommandError(.refused, """
                 \(output.path(percentEncoded: false)) is inside \(root), which photolib never writes to. \
                 Leave out --output, or write it somewhere else.
@@ -236,27 +236,6 @@ extension CommandServer {
             throw CommandError(.refused, "Couldn't write \(output.path(percentEncoded: false)): \(error.localizedDescription) photolib never writes over a file.")
         }
         return ThumbnailResult(path: output.path(percentEncoded: false), width: thumbnail.width, height: thumbnail.height)
-    }
-
-    /// The import or backup folder, mirror end, location or open source that `url` is in, if
-    /// any: the archive, where photolib writes nothing of its own.
-    func archiveRoot(containing url: URL) -> String? {
-        var roots = [settings.primaryRootPath, settings.backupRootPath] + settings.locationPaths
-        roots += settings.mirrors.flatMap { [$0.source, $0.destination] }
-        roots += app.sources.map { $0.source.url.path(percentEncoded: false) }
-        let target = Self.comparable(url.deletingLastPathComponent())
-        return roots.first { root in
-            !root.isEmpty && target.starts(with: Self.comparable(URL(filePath: root, directoryHint: .isDirectory)))
-        }
-    }
-
-    /// A folder's path, one spelling per place: links followed, the Data volume's firmlinks
-    /// and case set aside.
-    static func comparable(_ url: URL) -> [String] {
-        var path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
-        let data = "/System/Volumes/Data"
-        if path.hasPrefix(data + "/") { path.removeFirst(data.count) }
-        return path.split(separator: "/").map { $0.lowercased() }
     }
 
     /// A new file in the temporary folder's `photolib` folder.
@@ -352,6 +331,12 @@ extension CommandServer {
               "Put each import's new files in line for Photo Librarian's plug-in in Lightroom Classic, which adds them to its catalog where they are. `photolib lightroom` shows how it stands.",
               \.addImportsToLightroom),
         Setting(
+            key: "finder-shortcut", defaultsKey: ImportSettings.Key.finderShortcut, type: "shortcut", choices: nil,
+            description: "The shortcut that brings up the place to find a photo, from any app: ctrl, opt, shift and cmd with a key, named as on a US keyboard, or off. It needs cmd or ctrl. `photolib open finder` does the same.",
+            get: { .string($0.settings.finderShortcut?.text ?? ImportSettings.noShortcut) },
+            set: { server, value in try server.setFinderShortcut(value) }
+        ),
+        Setting(
             key: "locations", defaultsKey: nil, type: "paths", choices: nil,
             description: "Folders added to Locations. `photolib locations add|remove` changes them.",
             get: { .array($0.settings.locationPaths.map(JSONValue.string)) }, set: nil
@@ -362,6 +347,21 @@ extension CommandServer {
             get: { .string($0.settings.libraryPath) }, set: nil
         ),
     ]
+
+    /// One that macOS gives us, or none. Refused, the one before stays.
+    func setFinderShortcut(_ value: String) throws {
+        let shortcut: KeyShortcut?
+        do throws(KeyShortcut.Problem) {
+            shortcut = value.lowercased() == ImportSettings.noShortcut ? nil : try KeyShortcut(value)
+        } catch {
+            throw CommandError(.invalidArgument, error.localizedDescription)
+        }
+        do {
+            try app.finderShortcut.change(to: shortcut)
+        } catch {
+            throw CommandError(.unavailable, error.localizedDescription)
+        }
+    }
 
     /// A catalog that's there now, or none.
     func setLightroomCatalog(_ value: String) async throws {

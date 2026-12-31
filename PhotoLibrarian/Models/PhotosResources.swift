@@ -30,9 +30,12 @@ struct PhotosOriginals: Sendable {
 
 enum PhotosReadError: Error, LocalizedError {
     case gone(String)
+    case notGiven(String, reason: String)
 
     var errorDescription: String? {
         switch self {
+        case .notGiven(let name, let reason):
+            "Photos didn't give \(name). If it's only in iCloud, check that this Mac is online, and try again. (\(reason))"
         case .gone(let name): "\(name) is no longer in the Photos library."
         }
     }
@@ -78,6 +81,34 @@ enum PhotosResources {
             ))
         }
         return PhotosOriginals(resources: resources, hasUnrecognised: hasUnrecognised, hasEdits: hasEdits)
+    }
+
+    /// An asset's files, as handing it to another app needs them (`Handout`): its originals, and
+    /// the whole picture or video an edit made in Photos left. Nothing downloads.
+    nonisolated static func files(of asset: PHAsset) -> PhotosAssetFiles {
+        let files = PHAssetResource.assetResources(for: asset).compactMap { resource -> PhotosFile? in
+            guard let version = version(of: resource) else { return nil }
+            return PhotosFile(
+                version: version, filename: filename(of: resource, asset: asset), type: resource.contentType, size: size(of: resource)
+            )
+        }
+        return PhotosAssetFiles(
+            id: asset.localIdentifier, created: asset.creationDate, modified: asset.modificationDate,
+            isVideo: asset.mediaType == .video, isEdited: asset.hasAdjustments,
+            isSlowMotion: asset.mediaSubtypes.contains(.videoHighFrameRate), files: files
+        )
+    }
+
+    fileprivate nonisolated static func version(of resource: PHAssetResource) -> PhotosFile.Version? {
+        switch resource.type {
+        case .photo: .original(.photo)
+        case .alternatePhoto: .original(.alternatePhoto)
+        case .video: .original(.video)
+        case .pairedVideo: .original(.liveMovie)
+        case .fullSizePhoto: .editedPhoto
+        case .fullSizeVideo: .editedVideo
+        default: nil
+        }
     }
 
     /// The name it was taken with. A name can't add a folder, so `/` and `:` go.
@@ -198,6 +229,34 @@ struct PhotosLibraryReader: PhotosResourceReader {
     ) async throws {
         let found = await PhotoKitReads.run { Self.original(for: resource).map(Original.init) }
         guard let original = found?.resource else { throw PhotosReadError.gone(resource.filename) }
+        try await stream(original, into: write, progress: progress)
+    }
+
+    /// The same, for any file of an asset, an edit's among them.
+    func read(
+        _ file: PhotosFile, of assetID: String, name: String,
+        into write: @escaping @Sendable (Data) throws -> Void,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let found = await PhotoKitReads.run { () -> Original? in
+            guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else { return nil }
+            let candidates = PHAssetResource.assetResources(for: asset).filter { PhotosResources.version(of: $0) == file.version }
+            return (candidates.first { PhotosResources.filename(of: $0, asset: asset) == file.filename } ?? candidates.first).map(Original.init)
+        }
+        guard let resource = found?.resource else { throw PhotosReadError.gone(name) }
+        do {
+            try await stream(resource, into: write, progress: progress)
+        } catch let error as NSError where error.domain == PHPhotosErrorDomain || error.domain.contains("CloudPhotoLibrary") {
+            // Photos' own words are "The operation couldn't be completed", and a number.
+            throw PhotosReadError.notGiven(name, reason: error.localizedDescription)
+        }
+    }
+
+    private func stream(
+        _ original: PHAssetResource,
+        into write: @escaping @Sendable (Data) throws -> Void,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = allowsNetwork
         options.progressHandler = { progress($0) }

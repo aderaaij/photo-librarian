@@ -8,10 +8,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var commands: CommandServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // First: it opens the windows, and the panel that `photolib` can ask for.
+        model.menuBar = MenuBarItem(app: model)
+        #if DEBUG
+        DebugFinder.menuBar = model.menuBar
+        DebugFinder.runIfRequested(model)
+        #endif
         commands = CommandServer(app: model)
         commands?.start()
         model.updates.windows = model.windows
         model.updates.start()
+        model.finderShortcut.start()
         // The open-application event is only current while launching finishes.
         var atLogin = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
         #if DEBUG
@@ -40,5 +47,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         commands?.stop()
+    }
+}
+
+/// Edit › Copy, ⌘C: a copy of the photo that's picked in the window's grid, or shown in the viewer.
+///
+/// AppKit asks the app's delegate last, when nothing that has the keys copies anything itself. So
+/// ⌘C in the search field is still the field's, and it doesn't depend on the grid having the keys.
+extension AppDelegate: NSMenuItemValidation {
+    @objc func copy(_ sender: Any?) {
+        model.copyPicked()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(copy(_:)) else { return true }
+        return isMainWindowInFront && model.pickedFrom != nil
+    }
+
+    /// Not from Settings, a sheet or a panel of the app's.
+    private var isMainWindowInFront: Bool {
+        #if DEBUG
+        // A test instance isn't the active app, and has no window with the keys.
+        if DebugIsolation.isTestRun, NSApp.keyWindow == nil { return true }
+        #endif
+        return NSApp.keyWindow?.identifier?.rawValue == WindowPresenter.mainID
     }
 }

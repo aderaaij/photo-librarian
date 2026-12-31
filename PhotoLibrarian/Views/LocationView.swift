@@ -490,9 +490,11 @@ private struct SectionPictures: View {
         .onTapGesture { model.click(item.id) }
         // A double click picks it as its first click does, then shows it.
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.view(item.id) })
+        .dragsOut(thumbnail: item.thumbnailFile) { try model.handout(item.id) }
         .contextMenu {
             Button("View") { model.view(item.id) }
             Button("Quick Look") { model.previewURL = item.previewFile.url }
+            Button("Copy") { app.handout.copy { try model.handout(item.id) } }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(item.files.map(\.url)) }
             // A scan: a still that isn't a RAW. The picture inside its border is turned into
             // a new file beside it.

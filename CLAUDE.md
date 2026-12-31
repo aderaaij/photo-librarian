@@ -57,6 +57,10 @@ to the archive, and keep personal details there, never in this file or in code.
   (`Verdict.leftOut`). It goes to Recently Deleted, on every device, for 30 days.
   `photolib photos remove` opens the same sheet and waits for the user; it can't confirm it.
   `PhotosRemovalTests` pins what counts as safe.
+- **What leaves the app is a copy, never the original.** A drag and Copy hand over a copy the app
+  makes (`Handout`): an original's path is never on a pasteboard. With it, the Finder moves the
+  file when it's dropped on the same volume, and an editor saves over it. A drag offers copying
+  only, whatever keys are held, and a drop into the archive is refused. `HandoutTests` pins it.
 - **And one narrow exception to "never overwritten": a mirror set to "replace with newer"**
   (`Mirror.Changed.replaceWithNewer`) may replace *its own destination copy* of a file with
   a newer version from the source — written aside, verified, then renamed over it
@@ -622,7 +626,7 @@ put photos and words in one space (`PhotoEncoder`).
 - **Getting it** (`PhotoModelInstaller` in Core, `PhotoModelSetup` in the app): a button in Settings ›
   General, the same one in the bar under All Photos' search field, where the wish comes up, and
   `photolib model install`. The bar can be put away with its ×, and Settings goes on offering it
-  (`hidePhotoModelOffer`). The window says how large it is and that it's from Hugging Face before
+  (`hidePhotoModelOffer`). The finder panel has the same offer. The window says how large it is and that it's from Hugging Face before
   anything's fetched. A request says nothing about the user: `URLSession` would send their
   languages and the app's version, so those headers are set to something plain.
   - The files come from the pinned revision into a folder beside the model's,
@@ -825,6 +829,128 @@ places gets into Lightroom's catalog without Synchronize Folder (`LightroomHando
   (the mock only), and what `addPhoto` does with a JPEG beside a RAW when Lightroom is set to treat it
   as a sidecar.
 
+## Dragging and copying photos out
+
+A photo's dragged from All Photos, Locations, the viewer and the panel under the menu bar icon — there from
+iCloud Photos too — into any other app, and ⌘C or a tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one rule).
+
+- `Handout`, in Core, is what's handed over and how: which file, the copy, the refusals.
+  `PhotoHandout` (`AppModel.handout`) is the drag and the pasteboard. A view that shows photos
+  needs `.dragsOut(thumbnail:_:)` and, for its own Copy, `handout.copy { try model.handout(id) }`.
+- **Which file**: a pair's JPEG, a RAW on its own, and unstacked the tile's own. Of an item's copies
+  the nearest that's there, a disk before a share, and the next when that one can't be read. A pair
+  whose JPEG is only on a drive that's away gives its RAW. With every drive away it isn't
+  dragged, and Copy says why.
+- **From iCloud Photos, what Photos shows** (`PhotosAssetFiles.shown`, in Core, tested): the edited version
+  when there is one (`.fullSizePhoto`, `.fullSizeVideo`), else the original's own bytes. Of a RAW pair the
+  picture, of a Live Photo the still. It has the asset's own name, with another extension only when the
+  edit made another kind of file: `IMG_0012.PNG` cropped is `IMG_0012.jpeg`. An edited video lists its poster as
+  a full-size photo: that's not it. An edit with no file of it is refused, never the original in its place,
+  which may be what was cropped away. Except slow motion: Photos keeps that as an edit and makes no file.
+- **Its bytes come through `PhotosFileReader`**, which the app's `PhotosHandoutReader` answers with PhotoKit, and
+  download when they're only in iCloud. They wait under a hidden name like an import's (`VerifiedCopier.Incoming`),
+  checked against the size Photos gives; one that fails or is stopped leaves nothing. A drag starts the
+  download, the drop takes that one and never starts a second, and dropped nowhere it stops.
+- What takes over 0.4 s shows how far it is, with a button to stop it (`PhotoDownloads`). Photos reports
+  progress for a file that's on this Mac too, so that says nothing about iCloud.
+- Which file, and so its name, has to be known the moment a drag starts, and listing an asset's files asks PhotoKit.
+  Each tile reads it once its picture's there. A drag that's quicker is asked again as the pointer moves
+  on (`HandoutError.stillReading`).
+- **A drag offers a promise and a file URL, on one item.** The promise is for apps that
+  take one: they say where, and the app writes the copy there with `VerifiedCopier`, under the next free name
+  (`DSCF1234 2.JPG`) when it's taken. The URL is for those that don't, a browser's upload field
+  among them (Chromium asks for no promises): a verified copy in the temporary folder, in a folder of its
+  own (`PhotoLibrarian-copies`), which macOS empties. The app never does: it only takes away the empty folder
+  of a copy that didn't come.
+- **The URL is given when the drag starts, before the file's there.** `NSFilePromiseProvider` never
+  asks a subclass for a type it calls `.promised`, and an empty answer sticks for the rest of the
+  drag (both tried between two processes, 2026-12-30). The copy starts with the drag and is renamed
+  into place, so what's at the path is whole or isn't there. Off a slow share a drop can come first:
+  the app says when it's ready, to drag it again, and that copy's used then. Over 500 MB only
+  the promise is offered (`PhotoHandout.largestForURL`).
+- **A drop into the archive is refused** (`ArchiveRoots`: the import folder, its backup, mirrors' ends,
+  locations, open sources; `photolib thumbnail` goes by the same). Only a promise says where it
+  was dropped. An app that takes the URL makes its own copy, and the app can't know where.
+- SwiftUI's drag modifiers can't keep a drag to copying. So a `DragGesture` on the tile says that
+  one began, and AppKit does the dragging from the window's own view: no view for each tile, and
+  what's over a tile, a pinned heading or the viewer, is still over it. The drag swallows the
+  button coming up, so the window's told it did, far away (`PhotoDrag.letGo`), or the tile's gestures
+  would wait for it. A drag can start in a window that isn't in front (`allowsWindowActivationEvents`),
+  and so a click there picks a photo as it brings the window forward.
+- **Edit › Copy is answered by the app's delegate**, which AppKit asks last: ⌘C in the search field is the
+  field's. SwiftUI's `onCommand` wasn't found from the grid in the app's window. The pasteboard gets
+  a file URL of a temporary copy, and a JPEG's, HEIC's or PNG's own bytes up to 30 MB, once the
+  copy's made.
+
+## The panel under the menu bar icon
+
+A click on the icon opens a small panel: a search field over the newest photos, to drag one straight
+into another app without opening a window (the user's ask, 2026-12-30). `FinderModel` is what's typed
+and picked, `FinderPanel` AppKit's panel and its keys, `FinderView` what's in it.
+
+- **It takes the keyboard without the app coming to the front** (`.nonactivatingPanel`): no Dock icon,
+  and `WindowPresenter` doesn't know of it. It opens only when asked: the icon, the shortcut, the
+  command line. Never at launch, at login or for a card.
+- **It stays up through a drag and after the drop**, for the next photo. Escape, ⌘W, the shortcut, the icon
+  and a press of the mouse outside it put it away, and so does whatever opens a window from it. A drag
+  ends with the button coming up, and only a press counts. Losing the keyboard doesn't put it away:
+  the app a photo's dropped on may take it.
+- A press outside is heard by `NSEvent`'s monitors, which for the mouse need no permission. One on the icon
+  is left to the icon, or it would close the panel and open it again. On another display's menu bar
+  the icon isn't known for one, so a click just after a press outside doesn't open it.
+- **It has its own search and its own pick; the catalog is All Photos'.** `LibraryFinderSource` reads it the first
+  time the panel's opened (`LibraryModel.finderOpened`), never at launch, and lists it for itself.
+  Not narrowed, its list is the catalog's own array. All Photos isn't laid out in days for it:
+  `shown` does that when the window's looked at.
+- A grid draws the list it was given (`FinderList`, a value): a tile that asked the source for its nth photo
+  crashed as soon as a search found fewer.
+- Each opening starts from the newest photos, with an empty field.
+- **Space is a letter in the field and opens the picked photo in the grid** (`FinderKeys`, in Core, tested).
+  Down goes from the field to the grid, up from the top row goes back, and typing in the grid goes
+  on with the search. Return with nothing picked picks the first photo. Every ⌘ key is answered by the
+  panel: the app's menus aren't filled in until it's been in front, and once they are, ⌘Q meant for the app
+  underneath would quit this one.
+- A photo's looked at in the window, never in the panel: `LibraryModel.reveal` opens the viewer on it,
+  and drops what All Photos is narrowed to only when that leaves the photo out.
+- Why a photo couldn't be handed over is said in the panel while it's up, and by the window otherwise.
+- **It looks in one place at a time**, All Photos or iCloud Photos: the switch in the search field's row, ⌘1 and
+  ⌘2, or `photolib open finder --in photos`. The words stay for the other, and it opens where it last
+  looked (`finderSource`). A place conforms to `FinderSource`: how it lists, narrows, hands over and shows
+  one. It adds its case to `FinderPhoto` with a tile in `FinderTile`, and goes in `FinderModel.sources`.
+- With 3,008 drawn pictures, started afresh (2026-12-31, a development build): the panel's up in 40 ms and
+  has its first twelve pictures in 180 to 210 ms, 160 to 180 of them reading and listing the catalog.
+  After that it's up in 5 to 7 ms, its pictures in memory. The catalog took 13 MB and the panel with
+  its pictures 18 more. `-debugFinderReport` measures it again.
+- **Not yet seen:** a real click on the icon, real typing over another app, and a real drag out of it. In a test
+  instance the panel had the keyboard and there was no Dock icon, but AppKit called the app active
+  (`NSApp.isActive`): whether the app underneath stays in front, its menus in the menu bar, is to be looked at.
+
+### iCloud Photos in the panel
+
+`PhotosFinderSource`: what's on the phone, and the exports sent to it, are mostly not on the drives.
+
+- **It never asks for access**, and registers for changes only once there is any, since that asks too. Without
+  it the panel says so, and opens iCloud Photos in the window, which is where it's asked.
+- Its own list, whatever the window's view is narrowed to, and its own search. It changes nothing in Photos.
+- **The panel draws from values** (`PhotosEntry`), read for the whole library at once. A tile gets its `PHAsset`
+  through `PhotoKitReads`, so a stuck Photos service can't stop the panel.
+- **A search asks PhotoKit nothing** (`PhotosSearch`, in Core, tested). A word is found in an asset's name, its caption
+  and keywords, or an export's original's name; or it's a date: `2025`, `august` (the user's language and
+  English), `2025-08`, `2025-08-04`. Quick choices narrow it further: favourites, not imported, exports, videos.
+- macOS 27 gives names, captions and keywords with the assets (`prefetchAssetExtendedMetadata`), but takes 3 s for
+  14,000 where the assets take 0.2 s. So they're read after the list is up, once, and then only for what
+  changed. Until then, and always before macOS 27, there are dates and the names the app's own records have.
+- What's in the pictures isn't looked at: assets that aren't imported aren't analysed. A line under the choices
+  says what the words are looked for in, since in All Photos they find more.
+- It follows Photos while it's up. Put away, it only notes that something changed, and reads again when
+  it's next opened: iCloud touches details all day.
+- An asset is looked at in the window's iCloud Photos view, selected (`AppModel.showInPhotos`).
+- With 14,394 assets (2026-12-31, a development build): listed 250 ms after the panel's up, its first twelve
+  pictures 30 ms later. Thirty-three kinds of asset — edited or not, pairs, Live Photos, videos, slow motion, a GIF —
+  each arrived at the size Photos has for it.
+- **Not yet seen:** a real drag of one into another app, among them one that takes the address while it's
+  still downloading; a change made on a phone turning up; and the panel before macOS 27.
+
 ## The command line (`photolib`)
 
 Everything the window does can be done from `photolib`, for the user at a terminal and for
@@ -850,7 +976,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   removed until they click Remove. Never add a way around the sheet.
 - What a command writes is what the window would: `thumbnail` writes a new JPEG only
   (`.withoutOverwriting`), and never inside the archive — import and backup roots, mirror
-  ends, locations, open sources (`archiveRoot(containing:)`). `film straighten` is the one
+  ends, locations, open sources (`ArchiveRoots`). `film straighten` is the one
   command that writes a new file *in* the archive, beside the scan, on purpose (see Film);
   it never replaces one. `eject` refuses a card that
   isn't a volume of its own (a `-debugInsertCard` folder would take its whole drive with
@@ -879,23 +1005,51 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`, `Updates`,
-  `LocationModel`, `LibraryModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
+  `HotKey`, `FinderShortcutModel`, `FinderModel`, `LibraryFinderSource`, `PhotosFinderSource`, `PhotoDownloads`, `LocationModel`, `LibraryModel`, `PhotoHandout`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
   permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
   `photolib` asks).
   Heavy work runs in Core's `@concurrent` functions, never on the main actor. Anything
   that stats a destination runs off the main actor too, because an asleep NAS can take
   seconds to answer.
-- The app lives in the menu bar (`MenuBarExtra`) and keeps watching for cards, and
+- The app lives in the menu bar (`MenuBarItem`) and keeps watching for cards, and
   running backups that waited for their drive, with its window closed. At launch,
   `AppDelegate` keeps a login launch (`LoginItem.isLoginLaunch`) in the menu bar and opens
   the window for anything else. `WindowPresenter` gives the app a Dock icon only while a
-  window is open. SwiftUI opens windows only from a view, so `MenuBarIcon`, the one view
+  window is open. SwiftUI opens windows only from a view, so `WindowOpener`, the one view
   that's always there, carries out the presenter's requests. The main window never
   restores itself (`.restorationBehavior(.disabled)`); otherwise it would come back at login.
+- **The menu bar icon is AppKit's status item, not SwiftUI's `MenuBarExtra`**, which code can't open and which has
+  one answer for every click. A click toggles the panel; a right click or a Control-click shows the
+  menu, and so does the panel's button. The menu is still SwiftUI's `MenuBarMenu` (`NSHostingMenu`), and
+  `WindowOpener` shows nothing and sits in the icon's button: `openWindow` and `openSettings`
+  work from there. What in the menu needs looking at is in the panel too (`FinderAttention`).
 - macOS won't let a background app take the keyboard, and a card being inserted isn't the
   user turning to the app. So the window opens on top of other apps
-  (`orderFrontRegardless`) without taking focus.
+  (`orderFrontRegardless`) without taking focus. Opening a photo from the panel is turning to
+  it: `WindowPresenter.showMainWithKeyboard` asks for the keyboard too.
+- **One shortcut works in every app** (`FinderShortcutModel`, `HotKey`; Control-Option-Command-P,
+  on by default): it opens the panel under the menu bar icon, and a second press puts it away.
+  **`AppModel.showFinder(toggling:)` is the one method that says so**, for the shortcut and
+  `photolib open finder`, which only ever shows it.
+  - Carbon's `RegisterEventHotKey`, which needs no permission: macOS tells the app about that
+    combination and no other key. An event tap or a global `NSEvent` monitor hears everything
+    typed, and has to be allowed to.
+  - It's registered exclusively. An ordinary registration succeeds whoever else has the
+    combination (tried on 27.3). By Apple's header every app with it then gets the press, or
+    only the one holding it exclusively, and nobody's told. An exclusive one is refused when
+    another app's is exclusive too, and Settings says so. macOS lets its own (Spotlight,
+    screenshots) be registered as well, and others found the press may never come, so those
+    are looked up first (`CopySymbolicHotKeys`) and refused.
+  - A combination needs Command or Control (`KeyShortcut`): with Option alone it's a letter
+    somebody types. ⌘C, ⌘W and their like are refused too, since every app would lose them.
+  - The setting is text (`ctrl+opt+cmd+p`, `off`), and a key in it is a place on the keyboard,
+    named as on a US one. Settings shows the character it types on the user's own layout.
+  - A new one that's refused leaves the old one in use. One that's taken at launch is asked
+    for again for half a minute (a copy of the app that's quitting may hold it), and whenever
+    Settings opens.
+  - **A development build registers nothing unless launched with `-finderShortcut`**, and never
+    Control-Option-Command-P, whatever it's given: the installed app has that.
 - `LibraryStore` (GRDB, `~/Library/Application Support/PhotoLibrarian/Library.sqlite`) is
   the app's own record of imports and owed backups. It's an index, never the truth:
   deleting it loses history, not photos. An import the app was stopped in the middle of is
@@ -946,6 +1100,11 @@ open -n "build/DerivedData/Build/Products/Debug/Photo Librarian.app" --args \
 
 `-libraryPath` keeps test imports out of the real history. A fake card is a folder with a
 `DCIM` folder in it. `-debugInsertCard` makes it turn up as if it had just been inserted.
+
+Without `-mirrorsFile` and `-locationPaths` a test instance reads the saved mirrors and
+locations, which name the real drives. It copies and compares nothing by itself, but it lists
+them, and may look whether their drives are there. Give every test both, empty when it needs
+none: `-mirrorsFile <a file holding []>` and `-locationPaths '()'`.
 
 Test `photolib` against a test instance only: add `-cliSocketPath /tmp/pl/photolib.sock` to
 its launch and pass `--socket /tmp/pl/photolib.sock` (or `PHOTOLIB_SOCKET`). Without them,
@@ -1021,12 +1180,21 @@ Debug builds also take these flags (`DebugSupport.swift`):
   Photos' viewer once it has photos, a command a second (`-debugViewerEvery <s>`): `open`
   and `select <n>` (the grid's nth item), `next`, `previous`, `zoom`, `grid`, `wait`, and —
   through the window, the way a keyboard or mouse would — `key <left|right|up|down|space|
-  return|escape|z|g|command-return>` and `click <x> <y>` (fractions of the window, from the top left). The
+  return|escape|z|g|command-return|command-c>` (the last chooses Edit › Copy) and `click <x> <y>` (fractions
+  of the window, from the top left; `2` after them double-clicks). The
   `library` log category says at debug level how long each photo took and whether it had
   been read ahead. Window snapshots don't capture a playing video; `screencapture -l` does.
   With `-debugShowLocation <folder>` it drives that folder's viewer instead, and `select`
-  gives the grid the keys as a click would. A `click` doesn't pick a tile in an instance
-  that isn't the active app, as one started from a script isn't: pick with `select`.
+  gives the grid the keys as a click would.
+- `-debugDragOut "<n> <folder>"` puts on a pasteboard of the instance's own what dragging the grid's nth
+  item (from 0) would, writes what's there to `-debugDragOutReport <file>`, with whether its path
+  is in the archive, and has the promise kept in that folder the way a drop would: give it one in
+  the archive to see the refusal. `-debugViewer`'s `drag <x> <y>` drags a tile, or the viewer's
+  photo, through the window as far as where the drag would begin, and reports which photo; with
+  `key command-c`, the report says what was copied. Only in a test instance (`DebugIsolation`),
+  which copies to its own pasteboard, never the Mac's. **No script starts a real drag**: it would
+  follow the pointer of whoever's using the Mac, and drop where that is. So a drop into another
+  app is only ever tried by hand.
 - `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
   straightening view; `-debugStraightenAngle <degrees>` (positive only: the arguments domain
   reads `-1` as a flag) turns it, `-debugStraightenSave YES` saves once the border's found.
@@ -1040,8 +1208,24 @@ Debug builds also take these flags (`DebugSupport.swift`):
   triangle.
 - `-debugCloseWindowAfter <s>` and `-debugOpenSettingsAfter <s>` close the window and open
   Settings, the way the close button and the menu do.
+- `-finderShortcut "ctrl+opt+cmd+f19"` gives a test instance a shortcut of its own: pick one nobody
+  uses. `-debugPressFinderShortcut <seconds>` calls what the shortcut calls, that long after
+  launch. The `shortcut` log category says whether it was registered, each press, and whether
+  the panel got the keyboard. That's no real press.
+- `-debugFinder <seconds>` opens the panel that long after launch, in a test instance only.
+  `-debugFinderSearch <words>` types into it, a letter at a time, and `-debugFinderScript 'type red; key down;
+  drag 0.2 0.2; key escape'` drives it, a command a second (`-debugFinderEvery <s>`): `type`, `select <n>`, and
+  `-debugViewer`'s `key` (with `tab`, `delete`, `command-a`, `command-w` and `command-q` too), `click` and `drag`; `icon`,
+  `shortcut`, `open` and `outside` for what opens it and puts it away; `problem <n>` for a drop into the
+  import folder; `source <library|photos>`, `choose <favorites|notImported|exports|videos>`, `copy <n>`, and `cancel` for
+  what's downloading. `-finderSource photos` opens it on iCloud Photos, and `-debugPhotosAccess <neverAsked|refused>`
+  as if the app weren't allowed in. **What it copies from there are the user's photos**: delete them, in the
+  drop folder and in the temporary folder's `PhotoLibrarian-copies`. `-debugFinderReport <file>` gets how long it took and where things stand after each. With it,
+  `-debugDragOut` takes the panel's nth photo, and snapshots include the panel (`NN-finder.png`, on a plain
+  background in place of its material). A locked screen gives no window the keyboard, and the report says so.
 - `-debugShowUpdates YES` shows what a released copy has about updates, in the menus and at
   the end of Settings › General, with nothing behind it: a development build never looks.
+  `-debugWaitingUpdate 9.9.9` with it has that version waiting, as after a daily check.
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus
   `NN-sheet.png` while a sheet is open. They don't capture the sidebar's material; where
   the terminal may record the screen, `screencapture -o -l<window id>` does.
@@ -1050,7 +1234,7 @@ Debug builds also take these flags (`DebugSupport.swift`):
   largest window is the one that's written.
   `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
   file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
-  the menu's items.
+  the menu's items, read by opening it, or that the panel's up.
 - Measuring smoothness: `-debugAutoScroll <points a second>` scrolls the window's grid down
   and up (`-debugAutoScrollAfter`, `-debugAutoScrollFor`, `-debugAutoScrollRounds`) and
   reports late frames and how busy the main thread was (`-debugAutoScrollReport <file>`).

@@ -55,8 +55,16 @@ final class AppModel {
     let filmRolls: FilmRollsModel
     /// What waits for Lightroom Classic's plug-in to add to its catalog.
     let lightroom: LightroomHandoffModel
+    /// Photos on their way to other apps, dragged or copied.
+    let handout = PhotoHandout()
     let windows = WindowPresenter()
+    /// The panel under the menu bar icon, to find a photo and drag it out.
+    let finder: FinderModel
+    /// The icon itself, once the app has launched.
+    @ObservationIgnored var menuBar: MenuBarItem?
     let loginItem = LoginItem()
+    /// The shortcut that brings up the place to find a photo, from any app.
+    let finderShortcut: FinderShortcutModel
     /// Looks for a newer version, in a copy made to be given out.
     let updates = Updates()
 
@@ -82,16 +90,27 @@ final class AppModel {
             storeError = error.localizedDescription
             Log.store.error("Couldn't open \(settings.libraryPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+        finderShortcut = FinderShortcutModel(settings: settings)
         photos = PhotosLibraryModel(settings: settings, store: store)
         backup = BackupModel(settings: settings, store: store)
         filmRolls = FilmRollsModel(store: store)
         lightroom = LightroomHandoffModel(settings: settings, store: store)
         library = LibraryModel(settings: settings, filmRolls: filmRolls)
+        let librarySource = LibraryFinderSource(library: library)
+        let photosSource = PhotosFinderSource(photos: photos, settings: settings, downloads: handout.downloads)
+        finder = FinderModel(sources: [librarySource, photosSource], showing: settings.finderPlace, handout: handout)
+        finder.onShow = { settings.finderPlace = $0 }
+        photosSource.onView = { [weak self] in self?.viewInPhotos($0, isVideo: $1) }
+        photosSource.onListed = { [weak self] in self?.finder.timing.listed($0) }
+        librarySource.onView = { [weak self] in self?.viewInWindow($0) }
+        librarySource.onListed = { [weak self] in self?.finder.timing.listed($0) }
+        finderShortcut.onPress = { [weak self] in self?.showFinder(toggling: true) }
         filmRolls.onChange = { [weak self] in self?.library.rollsChanged() }
         filmRolls.refresh()
         let monitor = VolumeMonitor()
         monitor.onChange = { [weak self] in self?.volumesChanged() }
         self.monitor = monitor
+        handout.archiveRoots = { [weak self] in self?.archiveRoots ?? ArchiveRoots([]) }
         photos.importer.onImported = { [weak self] in
             self?.refreshHistory()
             self?.refreshDestinations()
@@ -103,10 +122,7 @@ final class AppModel {
             guard let self else { return false }
             return isImporting || isRunningPendingBackups
         }
-        backup.onShowBackup = { [weak self] in
-            self?.selection = .backup
-            self?.windows.showMain()
-        }
+        backup.onShowBackup = { [weak self] in self?.showBackup() }
         backup.onCopied = { [weak self] in self?.library.drivesChanged() }
         // Reading the drives while they're being written to slows both: a scan waits.
         library.isBusy = { [weak self] in
@@ -144,12 +160,14 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "debugShowLibrary") { selection = .library }
         DebugLibrary.applyIfRequested(library)
         DebugLibrary.runViewerScript(library)
+        DebugDragOut.runIfRequested(library, handout: handout)
         if UserDefaults.standard.bool(forKey: "debugShowBackup") { selection = .backup }
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
             let folder = URL(filePath: path, directoryHint: .isDirectory)
             reveal(folder)
             if let model = location(containing: folder).flatMap({ locationModels[$0.id] }) {
                 DebugLibrary.runViewerScript(model)
+                DebugDragOut.runIfRequested(model, handout: handout)
             }
         }
         // `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
@@ -162,6 +180,16 @@ final class AppModel {
         }
         DebugIsolation.scheduleCardInsert { [weak self] in self?.volumesChanged() }
         #endif
+    }
+
+    /// Where nothing but an import or a mirror may put a file: the import and backup folders, mirror
+    /// ends, locations and open sources.
+    var archiveRoots: ArchiveRoots {
+        ArchiveRoots(
+            [settings.primaryRootPath, settings.backupRootPath] + settings.locationPaths
+                + settings.mirrors.flatMap { [$0.source, $0.destination] }
+                + sources.map { $0.source.url.path(percentEncoded: false) }
+        )
     }
 
     var cards: [ImportModel] { sources.filter(\.source.isCard) }
@@ -180,6 +208,78 @@ final class AppModel {
     func show(_ model: ImportModel) {
         selection = .source(model.id)
         windows.showMain()
+    }
+
+    func showBackup() {
+        selection = .backup
+        windows.showMain()
+    }
+
+    // MARK: Copying
+
+    /// The grid in the window, when it has a photo picked: what Edit › Copy copies from.
+    var pickedFrom: (any PhotoViewing)? {
+        let grid: (any PhotoViewing)?
+        switch selection {
+        case .library: grid = library
+        case .location(let id, _): grid = locationModels[id].flatMap { $0.straightening == nil ? $0 : nil }
+        default: grid = nil
+        }
+        return grid?.selected == nil ? nil : grid
+    }
+
+    func copyPicked() {
+        guard let grid = pickedFrom, let id = grid.selected else { return }
+        handout.copy { try grid.handout(id) }
+    }
+
+    // MARK: Finding a photo
+
+    /// Brings up the panel under the menu bar icon, ready to type in: what the shortcut and
+    /// `photolib open finder` do, and the one method that decides what that place is.
+    ///
+    /// `toggling` is the shortcut, whose second press puts away what the first brought up;
+    /// a script asks to see it, whatever's there.
+    func showFinder(toggling: Bool = false) {
+        menuBar?.showFinder(toggling: toggling)
+    }
+
+    /// Shows a photo the panel found in the window's viewer, over All Photos.
+    private func viewInWindow(_ id: String) {
+        // The removal sheet is on iCloud Photos, and would go with it.
+        if !photos.removal.isPresented {
+            selection = .library
+            library.reveal(id)
+        }
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows an asset the panel found in the window's iCloud Photos view, selected.
+    private func viewInPhotos(_ id: String, isVideo: Bool) {
+        // The removal sheet is about what was selected.
+        if !photos.removal.isPresented { showInPhotos(id, isVideo: isVideo) }
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows iCloud Photos in the window, which is where access to it is asked for.
+    func askForPhotos() {
+        selection = .photos
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows the photo an export the panel found was made from.
+    func showOriginalInWindow(of assetID: String) {
+        if !photos.removal.isPresented { showOriginal(of: assetID) }
+        windows.showMainWithKeyboard()
+    }
+
+    /// Shows a photo the panel found in its folder; in the Finder, when no location has it.
+    func showInLocations(_ tile: FolderItem) {
+        if !photos.removal.isPresented, !reveal(file: tile.files[0].url) {
+            NSWorkspace.shared.activateFileViewerSelecting(tile.files.map(\.url))
+            return
+        }
+        windows.showMainWithKeyboard()
     }
 
     // MARK: Cards
@@ -362,11 +462,11 @@ final class AppModel {
         }
     }
 
-    /// Shows an iCloud Photos asset — an export, from its original's tile in Locations —
-    /// selected, with its day in view.
-    func showInPhotos(_ assetID: String) {
+    /// Shows an iCloud Photos asset — an export, from its original's tile in Locations, or what the
+    /// panel found — selected, with its day in view.
+    func showInPhotos(_ assetID: String, isVideo: Bool = false) {
         selection = .photos
-        photos.reveal(assetID)
+        photos.reveal(assetID, isVideo: isVideo)
         windows.showMain()
     }
 

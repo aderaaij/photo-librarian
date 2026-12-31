@@ -207,6 +207,7 @@ private struct ViewerPhoto: View {
     let entry: ViewerEntry
     let edge: Int?
     let onStep: (Int) -> KeyPress.Result
+    @Environment(AppModel.self) private var app
     @State private var zoom = ZoomState()
     @State private var picture: Thumbnail?
     @State private var whole: CGSize?
@@ -222,7 +223,7 @@ private struct ViewerPhoto: View {
                     PlayerView(player: player)
                 }
             } else {
-                ZoomableImage(picture: picture, pixelSize: pixelSize, zoom: zoom) { _ = onStep($0) }
+                ZoomableImage(picture: picture, pixelSize: pixelSize, zoom: zoom, onDrag: dragOut) { _ = onStep($0) }
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -241,6 +242,12 @@ private struct ViewerPhoto: View {
         .onChange(of: zoom.isZoomed) { _, zoomed in model.isZoomed = zoomed }
         .onChange(of: model.zoomRequests) { zoom.toggle() }
         .onDisappear { player?.pause() }
+    }
+
+    /// The fitted photo's dragged into another app, as a tile is; zoomed in, a drag moves it about.
+    private func dragOut(_ view: NSView, _ event: NSEvent) {
+        guard let handout = try? model.handout(entry.tile.id) else { return }
+        app.handout.begin(handout, picture: picture?.cgImage, from: view, event: event)
     }
 
     private var offline: some View {
@@ -528,6 +535,8 @@ struct ZoomableImage: NSViewRepresentable {
     /// The whole picture's size in pixels, upright: what 100% is.
     let pixelSize: CGSize
     let zoom: ZoomState
+    /// A drag began on the picture while it's fitted.
+    var onDrag: (NSView, NSEvent) -> Void = { _, _ in }
     let onStep: (Int) -> Void
 
     func makeNSView(context: Context) -> PhotoScrollView {
@@ -539,6 +548,7 @@ struct ZoomableImage: NSViewRepresentable {
 
     func updateNSView(_ view: PhotoScrollView, context: Context) {
         view.onStep = onStep
+        view.onDrag = onDrag
         view.show(picture?.cgImage, pixelSize: pixelSize)
     }
 }
@@ -546,10 +556,12 @@ struct ZoomableImage: NSViewRepresentable {
 /// A scroll view that's fitted to its frame until it's zoomed in, and keeps the picture in
 /// the middle while it's smaller than the frame. A click zooms to 100% where it's clicked,
 /// or back out; a pinch zooms anywhere from fitted to 400%; zoomed in, the picture's dragged
-/// or scrolled about. Fitted, a sideways swipe steps to the next photo or the one before.
+/// or scrolled about. Fitted, a drag takes a copy into another app, and a sideways swipe steps to
+/// the next photo or the one before.
 final class PhotoScrollView: NSScrollView {
     var onZoomChange: (Bool) -> Void = { _ in }
     var onStep: (Int) -> Void = { _ in }
+    var onDrag: (NSView, NSEvent) -> Void = { _, _ in }
 
     private let photo = PhotoLayerView()
     private var pixelSize = CGSize.zero
@@ -695,8 +707,15 @@ final class PhotoScrollView: NSScrollView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let from = dragFrom, !isFitted else { return }
+        guard let from = dragFrom else { return }
         let now = event.locationInWindow
+        if isFitted {
+            guard hypot(now.x - from.x, now.y - from.y) >= 4 else { return }
+            // The drag has the mouse from here: no button coming up, and so no click.
+            dragFrom = nil
+            onDrag(self, event)
+            return
+        }
         if !isDragging {
             guard hypot(now.x - from.x, now.y - from.y) >= 3 else { return }
             isDragging = true
@@ -769,6 +788,11 @@ private final class PhotoLayerView: NSView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    #if DEBUG
+    /// A test instance's window is never the one with the keys, where a click only brings it forward.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { DebugDragOut.isRehearsing }
+    #endif
 
     override var wantsUpdateLayer: Bool { true }
 

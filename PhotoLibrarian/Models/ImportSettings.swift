@@ -22,6 +22,8 @@ final class ImportSettings {
         static let indexPath = "indexPath"
         static let lightroomCatalog = "lightroomCatalogPath"
         static let addToLightroom = "addImportsToLightroom"
+        static let finderShortcut = "finderShortcut"
+        static let finderPlace = "finderSource"
         static let locationPaths = "locationPaths"
         static let analysePhotos = "analysePhotos"
         static let makeThumbnails = "makeThumbnails"
@@ -93,6 +95,11 @@ final class ImportSettings {
     /// Whether an import's new files are put in line for Lightroom Classic's plug-in to add to
     /// its catalog (`LightroomHandoff`). Off unless switched on: the app needs no Lightroom.
     var addImportsToLightroom: Bool { didSet { save(addImportsToLightroom, Key.addToLightroom) } }
+    /// The shortcut that brings up the place to find a photo from any app (`FinderShortcutModel`),
+    /// kept as text: `ctrl+opt+cmd+p`, or `off`, which is nil here.
+    var finderShortcut: KeyShortcut? { didSet { save(finderShortcut?.text ?? Self.noShortcut, Key.finderShortcut) } }
+    /// Where the panel under the menu bar icon last looked (`FinderModel`).
+    var finderPlace: FinderPlace { didSet { save(finderPlace.rawValue, Key.finderPlace) } }
     /// Whether photos are looked at in the background, on this Mac, for what's in them
     /// (`PhotoAnalysisModel`).
     var analysePhotos: Bool { didSet { save(analysePhotos, Key.analysePhotos) } }
@@ -147,6 +154,8 @@ final class ImportSettings {
         copyRawOnly = defaults.bool(forKey: Key.copyRawOnly)
         lightroomCatalogPath = defaults.string(forKey: Key.lightroomCatalog) ?? ""
         addImportsToLightroom = defaults.bool(forKey: Key.addToLightroom)
+        finderShortcut = Self.readShortcut(defaults)
+        finderPlace = defaults.string(forKey: Key.finderPlace).flatMap(FinderPlace.init) ?? .library
         analysePhotos = defaults.bool(forKey: Key.analysePhotos)
         makeThumbnails = defaults.bool(forKey: Key.makeThumbnails)
         mirrors = Self.readMirrors(defaults)
@@ -170,6 +179,8 @@ final class ImportSettings {
     private func save(_ value: Any?, _ key: String) {
         #if DEBUG
         if isGivenOnCommandLine(key) { return }
+        // Where a test looked isn't where the user's own panel should open.
+        if key == Key.finderPlace, DebugIsolation.isTestRun { return }
         #endif
         defaults.set(value, forKey: key)
     }
@@ -184,6 +195,21 @@ final class ImportSettings {
         return arguments[key] != nil
     }
     #endif
+
+    static let noShortcut = "off"
+
+    /// Control-Option-Command-P until it's changed. Text that says nothing registers nothing:
+    /// another shortcut than the one somebody wrote would be worse than none.
+    private static func readShortcut(_ defaults: UserDefaults) -> KeyShortcut? {
+        guard let text = defaults.string(forKey: Key.finderShortcut) else { return .findPhoto }
+        guard text != noShortcut else { return nil }
+        do {
+            return try KeyShortcut(text)
+        } catch {
+            Log.shortcut.error("The finderShortcut setting, \(text, privacy: .public), isn't a shortcut: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
 
     private static func readMirrors(_ defaults: UserDefaults) -> [Mirror] {
         var data = defaults.string(forKey: Key.mirrors).map { Data($0.utf8) } ?? defaults.data(forKey: Key.mirrors)

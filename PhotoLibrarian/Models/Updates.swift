@@ -48,6 +48,7 @@ final class Updates: NSObject {
         #if DEBUG
         // To look at the menus and Settings: shown, with nothing behind them.
         isAvailable = UserDefaults.standard.bool(forKey: "debugShowUpdates")
+        waitingVersion = isAvailable ? UserDefaults.standard.string(forKey: "debugWaitingUpdate") : nil
         #else
         isAvailable = Self.feed != nil
         #endif

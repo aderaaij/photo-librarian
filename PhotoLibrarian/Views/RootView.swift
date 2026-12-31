@@ -9,6 +9,20 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
         } detail: {
             detail
+                .overlay(alignment: .bottom) {
+                    // Over the panel's own it would be said twice.
+                    if !app.finder.isShown { HandoutNotices(handout: app.handout) }
+                }
+        }
+        // A photo that couldn't be dragged or copied out, and why. The panel says so itself.
+        .alert(
+            app.handout.problem?.title ?? "",
+            isPresented: Binding(get: { app.handout.problem != nil && !app.finder.isShown }, set: { if !$0 { app.handout.problem = nil } }),
+            presenting: app.handout.problem
+        ) { _ in
+            Button("OK") {}
+        } message: { problem in
+            Text(problem.message)
         }
         .onAppear { app.windows.mainOpened() }
         .onDisappear { app.windows.mainClosed() }
