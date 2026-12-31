@@ -106,20 +106,7 @@ struct GeneralSettings: View {
                 Toggle("Look at what's in photos", isOn: $settings.analysePhotos)
                 Toggle("Include photos you haven't scrolled past", isOn: $settings.makeThumbnails)
                     .disabled(!settings.analysePhotos)
-                LabeledContent("Find photos by describing them") {
-                    if let problem = app.library.photoModelProblem {
-                        VStack(alignment: .trailing, spacing: 4) {
-                            Text(problem)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.trailing)
-                                .textSelection(.enabled)
-                            Link("The Model's Page", destination: PhotoModelFolder.source)
-                        }
-                    } else {
-                        Text("Ready")
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                PhotoModelRow(library: app.library)
             } header: {
                 Text("All Photos")
             } footer: {

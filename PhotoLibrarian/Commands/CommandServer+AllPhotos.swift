@@ -184,9 +184,10 @@ extension CommandServer {
             choose(subjects.map { $0.replacingOccurrences(of: "_", with: " ") }, .subject)
         }
         if let words = params.shows {
+            // Put there by hand since the app started.
+            if library.search == nil { library.photoModel.refresh() }
             guard let search = library.search else {
-                let problem = library.photoModelProblem ?? "There's no model to find photos by a description."
-                throw CommandError(.unavailable, "\(problem) --subject and words find what Vision saw in them.")
+                throw CommandError(.unavailable, "\(modelProblem) --subject and words find what Vision saw in them.")
             }
             do {
                 filter.described = LibraryFilter.Described(words: words, scores: try await search.matches(words))

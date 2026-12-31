@@ -45,6 +45,9 @@ to the archive, and keep personal details there, never in this file or in code.
   writes them to, never following a link, in a folder it has marked as its own. And its own
   Lightroom plug-in, when the user installs it over an earlier copy (`LightroomPlugIn.install`):
   only a folder that is the plug-in, by its identifier, where Lightroom loads plug-ins from.
+  And its own partial download of the model (`PhotoModelInstaller`): only a file it's getting,
+  by its exact path in the `.photolibrarian-download` folder it made for it, when that file
+  turned out wrong.
 - **The one exception: removing a photo from iCloud Photos once it's archived.** Only on
   the user's action, only after `PhotosRemoval.check` has just found the photo or video
   itself (of a RAW pair, the RAW) and every copy made of the asset verified on both drives,
@@ -610,14 +613,36 @@ put photos and words in one space (`PhotoEncoder`).
 - **The model is SigLIP 2** (`SigLIP2Encoder`): Google's `siglip2-base-patch16-256`, Apache 2.0, in
   [Fluid Inference's Core ML version](https://huggingface.co/FluidInference/siglip2-base-patch16-256-coreml),
   also Apache 2.0, at revision `524a5a7d666f23002853831915cf1cc13734f73f`.
-- **It isn't part of the app, and the app never downloads it. Never commit weights.** Its folder
-  (785 MB) goes in `~/Library/Application Support/PhotoLibrarian/Models/siglip2-base-patch16-256`:
+- **It isn't part of the app, and it's downloaded only on the user's click or command, never by
+  itself. Never commit weights.** Its folder (784 MB) goes in
+  `~/Library/Application Support/PhotoLibrarian/Models/siglip2-base-patch16-256`:
   the two `fp16` `.mlpackage`s and `tokenizer.json`, checked by size (`PhotoModelFolder`).
-  Without it all else works; Settings › General and `library find --shows` say what's missing.
-  It's looked for at launch only. Core ML's compiled form, about as large again, is made at first
+  Without it all else works. Core ML's compiled form, about as large again, is made at first
   use and kept in `~/Library/Caches/com.ardennl.PhotoLibrarian/Models`.
-- **A development build has a model only with `-photoModelPath <dir>`**, and compiles it into the
-  temporary folder.
+- **Getting it** (`PhotoModelInstaller` in Core, `PhotoModelSetup` in the app): a button in Settings ›
+  General, the same one in the bar under All Photos' search field, where the wish comes up, and
+  `photolib model install`. The bar can be put away with its ×, and Settings goes on offering it
+  (`hidePhotoModelOffer`). The window says how large it is and that it's from Hugging Face before
+  anything's fetched. A request says nothing about the user: `URLSession` would send their
+  languages and the app's version, so those headers are set to something plain.
+  - The files come from the pinned revision into a folder beside the model's,
+    `siglip2-base-patch16-256.photolibrarian-download`. Each is read back and checked by size and by
+    the SHA-256 in the code (Hugging Face's own), and only when all are right does one rename make
+    it the model. So half a download is never taken for one.
+  - What a stopped download left is gone on from (HTTP `Range`), after a relaunch too. A lost
+    connection is asked again a few times by itself. An answer of the wrong length, such as a
+    network's sign-in page, is refused before anything that's there is given up for it.
+  - It wants room for what's still to come and for Core ML's form as well.
+  - A folder that's in its place without being a whole model is someone's, so it's moved aside
+    (`…-incomplete`), never deleted. Nothing removes a model: that's for the user, in Finder.
+  - `model install --from <folder>` is the same with a folder for a server: copied, checked and put in
+    place the same way.
+  - A job never takes over a download the window started: it's refused as `busy`.
+- **It's used the moment it's there** (`LibraryModel.usePhotoModel`): no restart, and a pass over the
+  photos starts. One put there by hand is found at launch, when Settings shows its row, and by
+  `photolib model` and `library find --shows`. Nothing watches the folder.
+- **A development build has a model only with `-photoModelPath <dir>`**, downloads one only to there,
+  and compiles it into the temporary folder.
 - **Photos go in as it was trained**: squeezed to 256 × 256, not cropped, shrunk the way Pillow's
   `BILINEAR` does, sRGB, from -1 to 1. That's the model's `config.json`; the model does none of
   it itself. Text is lower case, up to 64 tokens. Changing any of this needs a new `PhotoModel.id`.
@@ -646,7 +671,8 @@ put photos and words in one space (`PhotoEncoder`).
   shown, best match first, in one section with a bar that says it isn't by date
   (`LibraryFilter.described`). The facets still narrow it.
 - **The search field stays a word search**: a bar under it offers to look for photos that look
-  like the words (⌘Return). Never done while typing, since it's another order.
+  like the words (⌘Return). Never done while typing, since it's another order. Without the model
+  the bar offers that instead.
 - `ColourEncoder` stands in for a model in tests and debug builds: it knows colours by name.
 
 ### Lightroom Classic, if there is one
@@ -987,7 +1013,8 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-debugShowLibrary YES` opens on All Photos; `-debugLibraryFilter 'camera=X-T4,X100S;year=2026;text=dscf'`
   narrows it as if the values had been clicked (`LibraryFacet` names, `text` for the
   search field, `shows` for a description). Give it `-indexPath <scratch file>` to keep the index between launches.
-- `-photoModelPath <dir>` gives a development build the model that finds photos by a description;
+- `-photoModelPath <dir>` gives a development build the model that finds photos by a description, or
+  the place to download it to (`photolib model install`, or `--from` a copy that's here already);
   `-debugColourEncoder YES` does without one, and knows only the names of colours. Give either
   `-thumbnailCachePath` and `-indexPath` too, and a scratch index only.
 - `-debugViewer 'select 3; key space; key right; click 0.5 0.5; key escape'` drives All
@@ -1018,7 +1045,9 @@ Debug builds also take these flags (`DebugSupport.swift`):
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus
   `NN-sheet.png` while a sheet is open. They don't capture the sidebar's material; where
   the terminal may record the screen, `screencapture -o -l<window id>` does.
-  `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first.
+  `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first, and
+  `-debugSnapshotScrollTo <0…1>` part of the way: Settings, with `-debugCloseWindowAfter` since the
+  largest window is the one that's written.
   `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
   file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
   the menu's items.
@@ -1098,7 +1127,8 @@ development-signed Release build.
   build 1, and every release would look newer.
 - **It's the one thing the app asks the network on its own**: the feed, once a day, and
   nothing about the user or the Mac goes with it. (The inspector's place search asks Apple
-  when the user searches, and Photos fetches from iCloud.) On unless switched off in Settings › General
+  when the user searches, Photos fetches from iCloud, and the model comes from Hugging Face when the
+  user asks for it.) On unless switched off in Settings › General
   (`SUEnableAutomaticChecks`): left unset, Sparkle asks at the second launch, which for this
   app is often a login with no window open.
 - **From the menu bar alone, the menu offers the update** ("Update to 0.2.0…"): Sparkle's
@@ -1160,8 +1190,8 @@ development-signed Release build.
    as locations; smart collections; a full hash where two fingerprints need telling apart.
    Then what's in a photo, worked out on this Mac rather than by a server like Immich:
    Vision's subjects, text in photos and Find Similar, read from the cached thumbnails, are
-   there, and so are words ("red bike in the snow"), with SigLIP 2 once the user has put it in
-   place. Thumbnails of photos no grid has shown are made in the background. Next: faces, with a face-embedding model. People's names are the user's work, so they go in
+   there, and so are words ("red bike in the snow"), with SigLIP 2 once the user has
+   downloaded it. Thumbnails of photos no grid has shown are made in the background. Next: faces, with a face-embedding model. People's names are the user's work, so they go in
    `LibraryStore`, never the index. Walking a share over SMB is orders of magnitude slower than on the
    server itself, so large scans should run there when they can.
 3. **Phone.** PhotoKit on the Mac sees iCloud Photos. Done: the "iCloud Photos" view
