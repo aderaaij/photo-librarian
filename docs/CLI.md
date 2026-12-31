@@ -256,9 +256,11 @@ OPTIONS:
 ### `photolib open`
 
 ```
-OVERVIEW: Show a place in the app's window: library, photos, backup, history, settings, a folder, a
-file or a photo.
+OVERVIEW: Show a place in the app's window: finder, library, photos, backup, history, settings, a
+folder, a file or a photo.
 
+`photolib open finder` brings up the place to find a photo, ready to type in, as the
+shortcut in Settings › General does (`photolib settings get finder-shortcut`).
 `photolib open library` shows All Photos. `photolib open photos` also asks for access to
 the Photos library, the first time.
 A folder's path shows it: a card or folder open for import, or a folder in a location.
@@ -269,8 +271,8 @@ it, selects that photo in iCloud Photos.
 USAGE: photolib open [<place>] [--json] [--quiet] [--socket <path>] [--no-launch]
 
 ARGUMENTS:
-  <place>                 library, photos, backup, history, settings, a folder's or file's path, or
-                          an asset id.
+  <place>                 finder, library, photos, backup, history, settings, a folder's or file's
+                          path, or an asset id.
 
 OPTIONS:
   --json                  Print the result as JSON on standard output, and errors as {"error":
@@ -2097,6 +2099,7 @@ Settings:
   open-at-login                 Start in the menu bar at login.
   lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
   add-imports-to-lightroom      Put each import's new files in line for Lightroom's plug-in.
+  finder-shortcut               Brings up the place to find a photo, from any app. Or off.
   locations, library-path       Read-only here.
 
 Template tokens: {yyyy} year · {yy} short year · {MM} month · {dd} day · {camera} camera model ·

@@ -74,6 +74,9 @@ final class LibraryModel {
         didSet { if filter != oldValue { refreshVisible() } }
     }
     var previewURL: URL?
+    /// The search field's been asked for (`AppModel.showFinder`), and the view hasn't given it
+    /// the keyboard yet: it may have to be made first.
+    var wantsSearchFocus = false
     /// The item picked out in the grid, by id: where the arrow keys move from, and what the
     /// viewer shows.
     private(set) var selected: String?
@@ -264,6 +267,13 @@ final class LibraryModel {
     }
 
     // MARK: Showing
+
+    /// Asks for the keyboard to go to the search field. The viewer closes: what's typed would
+    /// narrow a grid behind it.
+    func searchFocusWanted() {
+        if isViewing { leaveViewer() }
+        wantsSearchFocus = true
+    }
 
     /// The view's on screen: read the catalog, and the drives if they haven't been.
     func shown() {

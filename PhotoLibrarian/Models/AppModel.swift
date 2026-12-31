@@ -55,8 +55,12 @@ final class AppModel {
     let filmRolls: FilmRollsModel
     /// What waits for Lightroom Classic's plug-in to add to its catalog.
     let lightroom: LightroomHandoffModel
+    /// Photos on their way to other apps, dragged or copied.
+    let handout = PhotoHandout()
     let windows = WindowPresenter()
     let loginItem = LoginItem()
+    /// The shortcut that brings up the place to find a photo, from any app.
+    let finderShortcut: FinderShortcutModel
     /// Looks for a newer version, in a copy made to be given out.
     let updates = Updates()
 
@@ -82,16 +86,19 @@ final class AppModel {
             storeError = error.localizedDescription
             Log.store.error("Couldn't open \(settings.libraryPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+        finderShortcut = FinderShortcutModel(settings: settings)
         photos = PhotosLibraryModel(settings: settings, store: store)
         backup = BackupModel(settings: settings, store: store)
         filmRolls = FilmRollsModel(store: store)
         lightroom = LightroomHandoffModel(settings: settings, store: store)
         library = LibraryModel(settings: settings, filmRolls: filmRolls)
+        finderShortcut.onPress = { [weak self] in self?.showFinder(toggling: true) }
         filmRolls.onChange = { [weak self] in self?.library.rollsChanged() }
         filmRolls.refresh()
         let monitor = VolumeMonitor()
         monitor.onChange = { [weak self] in self?.volumesChanged() }
         self.monitor = monitor
+        handout.archiveRoots = { [weak self] in self?.archiveRoots ?? ArchiveRoots([]) }
         photos.importer.onImported = { [weak self] in
             self?.refreshHistory()
             self?.refreshDestinations()
@@ -144,12 +151,14 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "debugShowLibrary") { selection = .library }
         DebugLibrary.applyIfRequested(library)
         DebugLibrary.runViewerScript(library)
+        DebugDragOut.runIfRequested(library, handout: handout)
         if UserDefaults.standard.bool(forKey: "debugShowBackup") { selection = .backup }
         if let path = UserDefaults.standard.string(forKey: "debugShowLocation") {
             let folder = URL(filePath: path, directoryHint: .isDirectory)
             reveal(folder)
             if let model = location(containing: folder).flatMap({ locationModels[$0.id] }) {
                 DebugLibrary.runViewerScript(model)
+                DebugDragOut.runIfRequested(model, handout: handout)
             }
         }
         // `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
@@ -162,6 +171,16 @@ final class AppModel {
         }
         DebugIsolation.scheduleCardInsert { [weak self] in self?.volumesChanged() }
         #endif
+    }
+
+    /// Where nothing but an import or a mirror may put a file: the import and backup folders, mirror
+    /// ends, locations and open sources.
+    var archiveRoots: ArchiveRoots {
+        ArchiveRoots(
+            [settings.primaryRootPath, settings.backupRootPath] + settings.locationPaths
+                + settings.mirrors.flatMap { [$0.source, $0.destination] }
+                + sources.map { $0.source.url.path(percentEncoded: false) }
+        )
     }
 
     var cards: [ImportModel] { sources.filter(\.source.isCard) }
@@ -180,6 +199,45 @@ final class AppModel {
     func show(_ model: ImportModel) {
         selection = .source(model.id)
         windows.showMain()
+    }
+
+    // MARK: Copying
+
+    /// The grid in the window, when it has a photo picked: what Edit › Copy copies from.
+    var pickedFrom: (any PhotoViewing)? {
+        let grid: (any PhotoViewing)?
+        switch selection {
+        case .library: grid = library
+        case .location(let id, _): grid = locationModels[id].flatMap { $0.straightening == nil ? $0 : nil }
+        default: grid = nil
+        }
+        return grid?.selected == nil ? nil : grid
+    }
+
+    func copyPicked() {
+        guard let grid = pickedFrom, let id = grid.selected else { return }
+        handout.copy { try grid.handout(id) }
+    }
+
+    // MARK: Finding a photo
+
+    /// Brings up the place to find a photo, ready to type in: what the shortcut and
+    /// `photolib open finder` do, and the one method that decides what that place is.
+    ///
+    /// For now it's the window, on All Photos, with its search field focused. A panel under the
+    /// menu bar icon goes here instead.
+    ///
+    /// `toggling` is the shortcut, whose second press can put away what the first brought up;
+    /// a script asks to see it, whatever's there. The window makes nothing of it: it's more than
+    /// a finder, and closing it under someone who's working in it would lose their place.
+    func showFinder(toggling: Bool = false) {
+        // The removal sheet is on iCloud Photos, and goes with it. With no location there's
+        // nothing to find, and the window says how to start.
+        if !photos.removal.isPresented, !locations.isEmpty {
+            selection = .library
+            library.searchFocusWanted()
+        }
+        windows.showMainWithKeyboard()
     }
 
     // MARK: Cards

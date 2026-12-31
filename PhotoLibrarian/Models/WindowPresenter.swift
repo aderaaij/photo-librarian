@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import PhotoLibrarianCore
 
 /// Which windows are open, and with them whether Photo Librarian is in the Dock.
 ///
@@ -25,6 +26,26 @@ final class WindowPresenter {
     func showMain() {
         enterDock()
         wantsMain = true
+    }
+
+    /// Opens the main window and gives it the keyboard: the user has turned to the app, by its
+    /// shortcut. A press counts as that for macOS too. `photolib` asking may not, and then the
+    /// window is on top without it, as for a card.
+    func showMainWithKeyboard() {
+        showMain()
+        Task {
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard !wantsMain, let window = NSApp.windows.first(where: { $0.identifier?.rawValue == Self.mainID }) else { continue }
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                guard window.isVisible else { continue }
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+                try? await Task.sleep(for: .milliseconds(300))
+                Log.shortcut.notice("The window's up; the app is active: \(NSApp.isActive), the window has the keyboard: \(window.isKeyWindow)")
+                return
+            }
+        }
     }
 
     func showSettings() {

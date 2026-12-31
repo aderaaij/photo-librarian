@@ -99,6 +99,9 @@ protocol PhotoViewing: AnyObject, Observable {
     /// The viewer's gone.
     func viewerClosed()
     func toggleZoom()
+
+    /// What dragging or copying an item hands over; throws when its drives aren't connected.
+    func handout(_ id: String) throws -> Handout
 }
 
 // MARK: All Photos
@@ -113,6 +116,11 @@ extension LibraryModel: PhotoViewing {
 
     func viewerEntry(at position: Int) -> ViewerEntry? {
         entry(at: position).map { ViewerEntry($0) }
+    }
+
+    func handout(_ id: String) throws -> Handout {
+        guard let item = entry(id)?.item else { throw HandoutError.missing(name: "The photo") }
+        return try item.handout(online: online)
     }
 
     /// Its name, when it was taken and with what, and the drive it's shown from; where its

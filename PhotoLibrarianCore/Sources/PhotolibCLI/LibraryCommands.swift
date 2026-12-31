@@ -216,6 +216,7 @@ struct Settings: ParsableCommand {
               open-at-login                 Start in the menu bar at login.
               lightroom-catalog             A Lightroom Classic catalog for All Photos. "" for none.
               add-imports-to-lightroom      Put each import's new files in line for Lightroom's plug-in.
+              finder-shortcut               Brings up the place to find a photo, from any app. Or off.
               locations, library-path       Read-only here.
 
             Template tokens: \(FolderTemplate.tokens).

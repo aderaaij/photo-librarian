@@ -30,9 +30,12 @@ enum DebugLibrary {
     /// photos to show, a command a second (`-debugViewerEvery <seconds>`): `open <n>` shows
     /// the grid's nth item (from 0), `select <n>` picks it, `next` and `previous` step, `zoom`
     /// zooms in or back out, `grid` goes back to the grid, and `wait` lets a turn go by.
-    /// `key <left|right|up|down|space|return|escape|z|g|command-return>` presses a key in the window, the
+    /// `key <left|right|up|down|space|return|escape|z|g|command-return|command-c>` presses a key in the window, the
     /// way the keyboard does: through whatever has the focus. `click <x> <y>` clicks the
-    /// window at that fraction of its width and height, from the top left.
+    /// window at that fraction of its width and height, from the top left, and `click <x> <y> 2`
+    /// double-clicks it. `drag <x> <y>`
+    /// drags from there, as far as the point where the photo would be picked up: never further
+    /// (`DebugDragOut`).
     ///
     /// With `-debugShowLocation <folder>` it's that folder's viewer instead.
     static func runViewerScript(_ model: LibraryModel) {
@@ -68,7 +71,11 @@ enum DebugLibrary {
                 case "grid": model.leaveViewer()
                 case "key": if words.count > 1 { press(String(words[1])) }
                 case "click":
-                    if words.count > 2, let x = Double(words[1]), let y = Double(words[2]) { click(x, y) }
+                    if words.count > 2, let x = Double(words[1]), let y = Double(words[2]) {
+                        click(x, y, times: words.count > 3 ? Int(words[3]) ?? 1 : 1)
+                    }
+                case "drag":
+                    if words.count > 2, let x = Double(words[1]), let y = Double(words[2]) { drag(x, y) }
                 default: break
                 }
                 Log.library.debug("debugViewer: \(command, privacy: .public)")
@@ -77,23 +84,68 @@ enum DebugLibrary {
         }
     }
 
-    private static func click(_ x: Double, _ y: Double) {
+    private static func click(_ x: Double, _ y: Double, times: Int = 1) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
               let content = window.contentView
         else { return }
-        let point = NSPoint(x: content.bounds.width * x, y: content.bounds.height * (1 - y))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(
-                with: type, location: content.convert(point, to: nil), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
-            ) else { continue }
-            window.sendEvent(event)
+        let point = point(x, y, in: content)
+        for count in 1...max(times, 1) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: content.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { continue }
+                window.sendEvent(event)
+            }
         }
+    }
+
+    /// From the top left, whichever way the view counts: SwiftUI's count down.
+    private static func point(_ x: Double, _ y: Double, in view: NSView) -> NSPoint {
+        NSPoint(x: view.bounds.width * x, y: view.bounds.height * (view.isFlipped ? y : 1 - y))
+    }
+
+    /// The button goes down and the pointer moves away with it, through the window. No button
+    /// comes up: a real drag swallows that.
+    private static func drag(_ x: Double, _ y: Double) {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+              let content = window.contentView
+        else { return }
+        DebugDragOut.isRehearsing = true
+        let start = point(x, y, in: content)
+        for (index, type) in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseDragged].enumerated() {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: content.convert(NSPoint(x: start.x + Double(index) * 6, y: start.y), to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ) else { continue }
+            // Posted, not sent: the drag goes by the app's current event.
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
+    /// Chooses Edit › Copy, if it's enabled: the item ⌘C is for. The key itself only reaches the menu
+    /// of the active app, which a test instance isn't.
+    private static func copyFromTheMenu() {
+        let copy = #selector(NSText.copy(_:))
+        for menu in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] {
+            guard let index = menu.items.firstIndex(where: { $0.action == copy }) else { continue }
+            menu.update()
+            let isEnabled = menu.items[index].isEnabled
+            DebugDragOut.report("\(menu.title) › \(menu.items[index].title): \(isEnabled ? "chosen" : "disabled")")
+            if isEnabled { menu.performActionForItem(at: index) }
+            return
+        }
+        DebugDragOut.report("no menu item copies")
     }
 
     /// A key down and up in the main window, with the flags a keyboard's arrow keys carry.
     private static func press(_ name: String) {
+        if name == "command-c" {
+            copyFromTheMenu()
+            return
+        }
         let keys: [String: (code: UInt16, characters: String)] = [
             "left": (123, "\u{F702}"), "right": (124, "\u{F703}"), "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
             "space": (49, " "), "return": (36, "\r"), "escape": (53, "\u{1B}"), "z": (6, "z"), "g": (5, "g"),
@@ -115,6 +167,127 @@ enum DebugLibrary {
             } else {
                 window.sendEvent(event)
             }
+        }
+    }
+}
+
+/// Dragging a photo out, and copying it, without anyone dragging:
+///
+///     -debugDragOut "<n> <folder>" -debugDragOutReport /tmp/pl/drag.txt
+///
+/// takes the grid's nth item (from 0) — All Photos', or `-debugShowLocation`'s folder's — puts on
+/// a pasteboard of the instance's own exactly what a drag puts on the dragging one, writes what's
+/// there to the report, and then has the promise kept in that folder, the way a drop would. The
+/// folder can be in the archive, to see the refusal. `-debugViewer`'s `drag <x> <y>` and `key
+/// command-c` go through the window, and add what they led to.
+///
+/// No drag ever starts from a script: it would follow the pointer of whoever's using the Mac,
+/// and drop wherever that is.
+@MainActor
+enum DebugDragOut {
+    /// Set by the script's `drag`: a drag stops where it would begin.
+    static var isRehearsing = false
+    /// A test instance's own, in place of the Mac's.
+    static let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.ardennl.PhotoLibrarian.debug.\(ProcessInfo.processInfo.processIdentifier)"))
+
+    static func rehearsed(_ handout: Handout) {
+        report("drag began: \(handout.name)")
+    }
+
+    static func runIfRequested(_ model: any PhotoViewing, handout: PhotoHandout) {
+        guard DebugIsolation.isTestRun else { return }
+        let inLocation = UserDefaults.standard.string(forKey: "debugShowLocation") != nil
+        guard inLocation == (model is LocationModel) else { return }
+        watchCopies(handout)
+        guard let spec = UserDefaults.standard.string(forKey: "debugDragOut") else { return }
+        let words = spec.split(separator: " ", maxSplits: 1).map(String.init)
+        guard words.count == 2, let n = Int(words[0]) else { return }
+        Task {
+            while model.viewerCount <= n { try? await Task.sleep(for: .milliseconds(250)) }
+            try? await Task.sleep(for: .seconds(1))
+            guard let id = model.viewerEntry(at: n)?.tile.id else { return }
+            let photo: Handout
+            do {
+                photo = try model.handout(id)
+            } catch {
+                report("can't be dragged: \(error.localizedDescription)")
+                return
+            }
+            let promise = handout.promise(for: photo)
+            let board = NSPasteboard.Name(pasteboard.name.rawValue + ".drag")
+            NSPasteboard(name: board).clearContents()
+            NSPasteboard(name: board).writeObjects([promise])
+            report("drag of \(photo.name):\n" + describe(NSPasteboard(name: board), archive: handout.archiveRoots()))
+            // As a receiver does: its name first, then where to write it.
+            guard let writer = promise.delegate else { return }
+            let name = writer.filePromiseProvider(promise, fileNameForType: promise.fileType)
+            let folder = words[1]
+            let target = URL(filePath: folder, directoryHint: .isDirectory).appending(path: name)
+            let copy = promise.temporaryCopy
+            writer.filePromiseProvider(promise, writePromiseTo: target) { error in
+                let outcome = error.map { "refused: \($0.localizedDescription)" } ?? "kept in \(folder)"
+                Task { @MainActor in
+                    report("promise \(outcome)")
+                    _ = try? await copy?.finished()
+                    if let copy { report("temporary copy: \(copy.state)") }
+                    NSPasteboard(name: board).releaseGlobally()
+                }
+            }
+        }
+    }
+
+    /// Describes what Copy puts on the instance's pasteboard, each time it does.
+    private static func watchCopies(_ handout: PhotoHandout) {
+        guard UserDefaults.standard.string(forKey: "debugDragOutReport") != nil else { return }
+        Task {
+            var last = pasteboard.changeCount
+            while true {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard pasteboard.changeCount != last, pasteboard.types?.isEmpty == false else { continue }
+                last = pasteboard.changeCount
+                report("copied:\n" + describe(pasteboard, archive: handout.archiveRoots()))
+            }
+        }
+    }
+
+    private static func describe(_ board: NSPasteboard, archive: ArchiveRoots) -> String {
+        (board.pasteboardItems ?? []).enumerated().map { index, item in
+            var lines = ["item \(index)"]
+            for type in item.types {
+                let data = item.data(forType: type)
+                let text = data.flatMap { $0.count < 2000 ? String(data: $0, encoding: .utf8) : nil }
+                lines.append("  \(type.rawValue): \(data?.count ?? 0) bytes\(text.map { " " + $0.filter { !$0.isNewline } } ?? "")")
+            }
+            if let url = item.string(forType: .fileURL).flatMap(URL.init(string:)) {
+                lines.append("  its path is in the archive: \(archive.root(containing: url) ?? "no")")
+            }
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n")
+    }
+
+    static func report(_ text: String) {
+        Log.app.notice("debug: \(text, privacy: .public)")
+        guard let path = UserDefaults.standard.string(forKey: "debugDragOutReport") else { return }
+        let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        try? (old + text + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
+
+/// `-debugPressFinderShortcut <seconds>` calls what the shortcut calls, that long after launch:
+/// nothing can press a real one for a test. The `shortcut` log category says what came of it.
+@MainActor
+enum DebugFinder {
+    static func pressIfRequested(_ press: @escaping @MainActor () -> Void) {
+        let after = UserDefaults.standard.double(forKey: "debugPressFinderShortcut")
+        guard after > 0 else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(after))
+            press()
+            try? await Task.sleep(for: .seconds(2))
+            let window = NSApp.windows.first { $0.identifier?.rawValue == WindowPresenter.mainID }
+            let responder = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing"
+            let isField = (window?.firstResponder as? NSText)?.delegate is NSSearchField
+            Log.shortcut.notice("debug: the keyboard goes to \(responder, privacy: .public), the search field: \(isField)")
         }
     }
 }
@@ -450,7 +623,8 @@ final class DebugAutoScroll: NSObject {
 ///
 ///     -debugSnapshotDir /tmp/pl/shots -debugSnapshotEvery 2 -debugSnapshotCount 10
 ///
-/// `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first.
+/// `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first, and
+/// `-debugSnapshotScrollTo <points>` that far down, for a row halfway down Settings.
 ///
 /// With `-debugSnapshotMenuBar YES`, each round also writes the menu bar icon
 /// (`NN-icon.png`) and a text file with the Dock state, the windows and the menu's items
@@ -498,7 +672,9 @@ enum DebugSnapshots {
                 .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
               let view = window.contentView?.superview ?? window.contentView
         else { return }
-        if UserDefaults.standard.bool(forKey: "debugSnapshotScrollToEnd") { scrollToEnd(view) }
+        if UserDefaults.standard.bool(forKey: "debugSnapshotScrollToEnd") { scroll(view, to: .infinity) }
+        let distance = UserDefaults.standard.double(forKey: "debugSnapshotScrollTo")
+        if distance > 0 { scroll(view, to: distance) }
         write(view, to: url)
         // A sheet is a window of its own.
         if let sheet = window.attachedSheet, let sheetView = sheet.contentView?.superview ?? sheet.contentView {
@@ -506,13 +682,14 @@ enum DebugSnapshots {
         }
     }
 
-    private static func scrollToEnd(_ view: NSView) {
+    private static func scroll(_ view: NSView, to distance: Double) {
         if let scrollView = view as? NSScrollView, let document = scrollView.documentView {
-            let end = document.isFlipped ? max(0, document.bounds.height - scrollView.contentView.bounds.height) : 0
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: end))
+            let end = max(0, document.bounds.height - scrollView.contentView.bounds.height)
+            let y = document.isFlipped ? min(distance, end) : max(0, end - distance)
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
-        view.subviews.forEach(scrollToEnd)
+        view.subviews.forEach { scroll($0, to: distance) }
     }
 
     private static func snapshotIcon(to url: URL) {

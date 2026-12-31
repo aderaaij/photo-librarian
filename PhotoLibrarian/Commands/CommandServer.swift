@@ -385,6 +385,9 @@ final class CommandServer {
         }
         switch params.place ?? "" {
         case "library": app.selection = .library
+        case "finder":
+            app.showFinder()
+            return MessageResult("Showing where to find a photo.")
         case "photos": app.selection = .photos
         case "backup": app.selection = .backup
         case "history": app.selection = .history
@@ -393,7 +396,7 @@ final class CommandServer {
             return MessageResult("Showing Settings.")
         case "", "window": break
         default:
-            throw CommandError(.invalidArgument, "Open takes library, photos, backup, history, settings, or a folder's path.")
+            throw CommandError(.invalidArgument, "Open takes finder, library, photos, backup, history, settings, or a folder's path.")
         }
         app.windows.showMain()
         return MessageResult("Showing Photo Librarian.")

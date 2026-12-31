@@ -87,6 +87,8 @@ struct GeneralSettings: View {
                 Text("Photo Librarian lives in the menu bar. Closing its window leaves it watching for cards and running backups that wait for their drive; quitting stops it.")
             }
 
+            FinderShortcutSection(model: app.finderShortcut)
+
             Section {
                 Toggle("Stack pairs into one item", isOn: $settings.stackPairs)
             } footer: {

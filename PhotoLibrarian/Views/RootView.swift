@@ -9,6 +9,19 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
         } detail: {
             detail
+                .overlay(alignment: .bottom) {
+                    if let name = app.handout.waitingFor { HandoutNotice(name: name) }
+                }
+        }
+        // A photo that couldn't be dragged or copied out, and why.
+        .alert(
+            app.handout.problem?.title ?? "",
+            isPresented: Binding(get: { app.handout.problem != nil }, set: { if !$0 { app.handout.problem = nil } }),
+            presenting: app.handout.problem
+        ) { _ in
+            Button("OK") {}
+        } message: { problem in
+            Text(problem.message)
         }
         .onAppear { app.windows.mainOpened() }
         .onDisappear { app.windows.mainClosed() }

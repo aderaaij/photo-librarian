@@ -10,6 +10,8 @@ were taken (`2026/09/25`), every copy is read back and checked before it counts,
 second copy goes to the backup drive — or waits for it, if it isn't connected. When
 everything on the card is on both drives, the app says it's safe to format. It lives in
 the menu bar and can open at login, so a card is picked up even with the window closed.
+Control-Option-Command-P brings up All Photos from any app, ready to type in; Settings ›
+General changes the shortcut or turns it off.
 
 **Next:** one place to find every photo — on the SSD, the NAS and the phone — and where every
 export of it went.
@@ -19,6 +21,12 @@ Lightroom Classic" has Lightroom add each import's new photos to its catalog, wh
 through a small plug-in the app installs (Lightroom wants it enabled once, in its Plug-in
 Manager: Settings says when), and gather what came in last in a collection, Photo Librarian ›
 Latest Import. Photo Librarian itself never writes a catalog.
+
+## Getting a photo into another app
+
+Drag it out of All Photos or Locations, or copy it with ⌘C, into Mail, Messages, a browser or a
+folder. What arrives is always a copy: the original's never moved, and never opened for an editor to
+save over. Of a RAW and its JPEG it's the JPEG.
 
 ## Finding photos by describing them
 

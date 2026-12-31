@@ -54,6 +54,10 @@ to the archive, and keep personal details there, never in this file or in code.
   (`Verdict.leftOut`). It goes to Recently Deleted, on every device, for 30 days.
   `photolib photos remove` opens the same sheet and waits for the user; it can't confirm it.
   `PhotosRemovalTests` pins what counts as safe.
+- **What leaves the app is a copy, never the original.** A drag and Copy hand over a copy the app
+  makes (`Handout`): an original's path is never on a pasteboard. With it, the Finder moves the
+  file when it's dropped on the same volume, and an editor saves over it. A drag offers copying
+  only, whatever keys are held, and a drop into the archive is refused. `HandoutTests` pins it.
 - **And one narrow exception to "never overwritten": a mirror set to "replace with newer"**
   (`Mirror.Changed.replaceWithNewer`) may replace *its own destination copy* of a file with
   a newer version from the source — written aside, verified, then renamed over it
@@ -799,6 +803,43 @@ places gets into Lightroom's catalog without Synchronize Folder (`LightroomHando
   (the mock only), and what `addPhoto` does with a JPEG beside a RAW when Lightroom is set to treat it
   as a sidecar.
 
+## Dragging and copying photos out
+
+A photo's dragged from All Photos, Locations and the viewer into any other app, and ⌘C or a
+tile's Copy puts one on the pasteboard. One at a time. Always a copy (the one rule).
+
+- `Handout`, in Core, is what's handed over and how: which file, the copy, the refusals.
+  `PhotoHandout` (`AppModel.handout`) is the drag and the pasteboard. A view that shows photos
+  needs `.dragsOut(thumbnail:_:)` and, for its own Copy, `handout.copy { try model.handout(id) }`.
+- **Which file**: a pair's JPEG, a RAW on its own, and unstacked the tile's own. Of an item's copies
+  the nearest that's there, a disk before a share, and the next when that one can't be read. A pair
+  whose JPEG is only on a drive that's away gives its RAW. With every drive away it isn't
+  dragged, and Copy says why.
+- **A drag offers a promise and a file URL, on one item.** The promise is for apps that
+  take one: they say where, and the app writes the copy there with `VerifiedCopier`, under the next free name
+  (`DSCF1234 2.JPG`) when it's taken. The URL is for those that don't, a browser's upload field
+  among them (Chromium asks for no promises): a verified copy in the temporary folder, in a folder of its
+  own (`PhotoLibrarian-copies`), which macOS empties. The app never does.
+- **The URL is given when the drag starts, before the file's there.** `NSFilePromiseProvider` never
+  asks a subclass for a type it calls `.promised`, and an empty answer sticks for the rest of the
+  drag (both tried between two processes, 2026-12-30). The copy starts with the drag and is renamed
+  into place, so what's at the path is whole or isn't there. Off a slow share a drop can come first:
+  the app says when it's ready, to drag it again, and that copy's used then. Over 500 MB only
+  the promise is offered (`PhotoHandout.largestForURL`).
+- **A drop into the archive is refused** (`ArchiveRoots`: the import folder, its backup, mirrors' ends,
+  locations, open sources; `photolib thumbnail` goes by the same). Only a promise says where it
+  was dropped. An app that takes the URL makes its own copy, and the app can't know where.
+- SwiftUI's drag modifiers can't keep a drag to copying. So a `DragGesture` on the tile says that
+  one began, and AppKit does the dragging from the window's own view: no view for each tile, and
+  what's over a tile, a pinned heading or the viewer, is still over it. The drag swallows the
+  button coming up, so the window's told it did, far away (`PhotoDrag.letGo`), or the tile's gestures
+  would wait for it. A drag can start in a window that isn't in front (`allowsWindowActivationEvents`),
+  and so a click there picks a photo as it brings the window forward.
+- **Edit › Copy is answered by the app's delegate**, which AppKit asks last: ⌘C in the search field is the
+  field's. SwiftUI's `onCommand` wasn't found from the grid in the app's window. The pasteboard gets
+  a file URL of a temporary copy, and a JPEG's, HEIC's or PNG's own bytes up to 30 MB, once the
+  copy's made.
+
 ## The command line (`photolib`)
 
 Everything the window does can be done from `photolib`, for the user at a terminal and for
@@ -824,7 +865,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   removed until they click Remove. Never add a way around the sheet.
 - What a command writes is what the window would: `thumbnail` writes a new JPEG only
   (`.withoutOverwriting`), and never inside the archive — import and backup roots, mirror
-  ends, locations, open sources (`archiveRoot(containing:)`). `film straighten` is the one
+  ends, locations, open sources (`ArchiveRoots`). `film straighten` is the one
   command that writes a new file *in* the archive, beside the scan, on purpose (see Film);
   it never replaces one. `eject` refuses a card that
   isn't a volume of its own (a `-debugInsertCard` folder would take its whole drive with
@@ -853,7 +894,7 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   touches files, and it has to stay testable with `swift test` — no app, no drives.
 - `PhotoLibrarian/` is the SwiftUI app: `Models/` (`AppModel`, `ImportModel`,
   `ImportSettings`, `VolumeMonitor`, `ThumbnailLoader`, `WindowPresenter`, `LoginItem`, `Updates`,
-  `LocationModel`, `LibraryModel`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
+  `HotKey`, `FinderShortcutModel`, `LocationModel`, `LibraryModel`, `PhotoHandout`, and `PhotosLibraryModel`/`PhotosImageLoader`/`PhotosEditor`/
   `PhotosImportModel`/`PhotosResources`/`PhotosEdits` for PhotoKit, which needs the app's
   permission and so can't live in Core), `Views/`, and `Commands/` (`CommandServer`, what
   `photolib` asks).
@@ -869,7 +910,31 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   restores itself (`.restorationBehavior(.disabled)`); otherwise it would come back at login.
 - macOS won't let a background app take the keyboard, and a card being inserted isn't the
   user turning to the app. So the window opens on top of other apps
-  (`orderFrontRegardless`) without taking focus.
+  (`orderFrontRegardless`) without taking focus. Pressing the app's own shortcut is turning to
+  it: `WindowPresenter.showMainWithKeyboard` asks for the keyboard too.
+- **One shortcut works in every app** (`FinderShortcutModel`, `HotKey`; Control-Option-Command-P,
+  on by default): it brings up the place to find a photo. **`AppModel.showFinder(toggling:)` is
+  the one method that says what that place is**, for the shortcut and `photolib open finder`:
+  the window on All Photos, its search field focused, until there's a panel for it. A second
+  press puts nothing away yet: the window is more than a finder.
+  - Carbon's `RegisterEventHotKey`, which needs no permission: macOS tells the app about that
+    combination and no other key. An event tap or a global `NSEvent` monitor hears everything
+    typed, and has to be allowed to.
+  - It's registered exclusively. An ordinary registration succeeds whoever else has the
+    combination (tried on 27.3). By Apple's header every app with it then gets the press, or
+    only the one holding it exclusively, and nobody's told. An exclusive one is refused when
+    another app's is exclusive too, and Settings says so. macOS lets its own (Spotlight,
+    screenshots) be registered as well, and others found the press may never come, so those
+    are looked up first (`CopySymbolicHotKeys`) and refused.
+  - A combination needs Command or Control (`KeyShortcut`): with Option alone it's a letter
+    somebody types. ⌘C, ⌘W and their like are refused too, since every app would lose them.
+  - The setting is text (`ctrl+opt+cmd+p`, `off`), and a key in it is a place on the keyboard,
+    named as on a US one. Settings shows the character it types on the user's own layout.
+  - A new one that's refused leaves the old one in use. One that's taken at launch is asked
+    for again for half a minute (a copy of the app that's quitting may hold it), and whenever
+    Settings opens.
+  - **A development build registers nothing unless launched with `-finderShortcut`**, and never
+    Control-Option-Command-P, whatever it's given: the installed app has that.
 - `LibraryStore` (GRDB, `~/Library/Application Support/PhotoLibrarian/Library.sqlite`) is
   the app's own record of imports and owed backups. It's an index, never the truth:
   deleting it loses history, not photos. An import the app was stopped in the middle of is
@@ -994,12 +1059,21 @@ Debug builds also take these flags (`DebugSupport.swift`):
   Photos' viewer once it has photos, a command a second (`-debugViewerEvery <s>`): `open`
   and `select <n>` (the grid's nth item), `next`, `previous`, `zoom`, `grid`, `wait`, and —
   through the window, the way a keyboard or mouse would — `key <left|right|up|down|space|
-  return|escape|z|g|command-return>` and `click <x> <y>` (fractions of the window, from the top left). The
+  return|escape|z|g|command-return|command-c>` (the last chooses Edit › Copy) and `click <x> <y>` (fractions
+  of the window, from the top left; `2` after them double-clicks). The
   `library` log category says at debug level how long each photo took and whether it had
   been read ahead. Window snapshots don't capture a playing video; `screencapture -l` does.
   With `-debugShowLocation <folder>` it drives that folder's viewer instead, and `select`
-  gives the grid the keys as a click would. A `click` doesn't pick a tile in an instance
-  that isn't the active app, as one started from a script isn't: pick with `select`.
+  gives the grid the keys as a click would.
+- `-debugDragOut "<n> <folder>"` puts on a pasteboard of the instance's own what dragging the grid's nth
+  item (from 0) would, writes what's there to `-debugDragOutReport <file>`, with whether its path
+  is in the archive, and has the promise kept in that folder the way a drop would: give it one in
+  the archive to see the refusal. `-debugViewer`'s `drag <x> <y>` drags a tile, or the viewer's
+  photo, through the window as far as where the drag would begin, and reports which photo; with
+  `key command-c`, the report says what was copied. Only in a test instance (`DebugIsolation`),
+  which copies to its own pasteboard, never the Mac's. **No script starts a real drag**: it would
+  follow the pointer of whoever's using the Mac, and drop where that is. So a drop into another
+  app is only ever tried by hand.
 - `-debugStraighten <scan>` opens the scan's folder in Locations with the scan in the
   straightening view; `-debugStraightenAngle <degrees>` (positive only: the arguments domain
   reads `-1` as a flag) turns it, `-debugStraightenSave YES` saves once the border's found.
@@ -1013,12 +1087,17 @@ Debug builds also take these flags (`DebugSupport.swift`):
   triangle.
 - `-debugCloseWindowAfter <s>` and `-debugOpenSettingsAfter <s>` close the window and open
   Settings, the way the close button and the menu do.
+- `-finderShortcut "ctrl+opt+cmd+f19"` gives a test instance a shortcut of its own: pick one nobody
+  uses. `-debugPressFinderShortcut <seconds>` calls what the shortcut calls, that long after
+  launch. The `shortcut` log category says whether it was registered, each press, and whether
+  the window got the keyboard. That's no real press: macOS may keep the app in the background.
 - `-debugShowUpdates YES` shows what a released copy has about updates, in the menus and at
   the end of Settings › General, with nothing behind it: a development build never looks.
 - `-debugSnapshotDir <dir>` writes PNGs of the app's own window on a timer, plus
   `NN-sheet.png` while a sheet is open. They don't capture the sidebar's material; where
   the terminal may record the screen, `screencapture -o -l<window id>` does.
-  `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first.
+  `-debugSnapshotScrollToEnd YES` scrolls the window to the bottom first, and
+  `-debugSnapshotScrollTo <points>` that far down.
   `-debugSnapshotMenuBar YES` also writes the menu bar icon (`NN-icon.png`) and a text
   file (`NN.txt`) for each round: whether there's a Dock icon, which windows are open, and
   the menu's items.

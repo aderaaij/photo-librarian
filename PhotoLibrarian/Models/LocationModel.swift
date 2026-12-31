@@ -798,6 +798,12 @@ final class LocationModel: Identifiable {
 extension LocationModel: PhotoViewing {
     var viewerCount: Int { visible.order.count }
 
+    /// The tile's own file. Nothing here says its drive's there until it's read.
+    func handout(_ id: String) throws -> Handout {
+        guard let tile = viewerEntry(id)?.tile else { throw HandoutError.missing(name: "The photo") }
+        return Handout(tile)
+    }
+
     func select(_ id: String?) {
         guard id != selected else { return }
         selected = id
