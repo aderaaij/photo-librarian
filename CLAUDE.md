@@ -1071,7 +1071,12 @@ agents working for them (`docs/CLI.md`, the generated manual; `photolib referenc
   compiled, a folder resource of the app (`project.yml`). `LightroomPlugin/mock.lua` beside it
   isn't part of the app.
 - `Site/` is the app's public page and the addresses a released copy depends on (see
-  Updates). Not part of the app: static files, no build step, no JavaScript.
+  Updates). Not part of the app: static files, no build step, no JavaScript. It's dressed
+  like its siblings, ardenlab.dev and loopback.ardenlab.dev: Space Grotesk for display
+  (`fonts/`, with its licence), a mono face for labels and links, the name and its links
+  across the top, hairlines between things. The colours are the icon's own, and the text is
+  the Mac's face, as the app's is. The hero's picture is the icon as `ictool` renders it
+  (`--width 320 --height 320 --scale 2`, each appearance), made WebP with `cwebp`.
 - The app's icon is a slide in its mount: ivory, and graphite when icons are dark
   (`PhotoLibrarian/AppIcon.icon`, an Icon Composer document; a macOS icon set can't hold a
   dark variant, `actool` drops it without a word). `swift Tools/AppIcon.swift
