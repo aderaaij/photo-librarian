@@ -4,9 +4,9 @@ import Testing
 
 struct FolderDateTests {
     @Test func readsTheDateAnArchiveIsFiledBy() {
-        #expect(date("/Volumes/Extreme SSD/pictures/2026/09/25") == .day(year: 2026, month: 9, day: 25))
-        #expect(date("/Volumes/Extreme SSD/pictures/2026/09") == .month(year: 2026, month: 9))
-        #expect(date("/Volumes/Extreme SSD/pictures/2026") == .year(2026))
+        #expect(date("/Volumes/Photo SSD/pictures/2026/09/25") == .day(year: 2026, month: 9, day: 25))
+        #expect(date("/Volumes/Photo SSD/pictures/2026/09") == .month(year: 2026, month: 9))
+        #expect(date("/Volumes/Photo SSD/pictures/2026") == .year(2026))
         #expect(date("/Users/me/Pictures/2025/1/5") == .day(year: 2025, month: 1, day: 5))
     }
 

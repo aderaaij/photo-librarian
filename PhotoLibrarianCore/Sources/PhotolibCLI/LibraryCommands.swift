@@ -170,7 +170,7 @@ struct Thumbnail: ParsableCommand {
             and never into the archive — the import and backup folders, mirrors, locations, \
             open cards and folders. Without --output, it's a new file in the temporary folder.
 
-                photolib thumbnail /Volumes/Extreme\\ SSD/pictures/2026/09/25/DSCF1234.RAF
+                photolib thumbnail /Volumes/Photo\\ SSD/pictures/2026/09/25/DSCF1234.RAF
                 photolib thumbnail 7C9D…/L0/001 --size 1600
             """
     )

@@ -223,7 +223,7 @@ enum Manual {
         photolib library find --shows "red bike in the snow"   # by description, best match first
         photolib model install                                 # what --shows needs: once, 784 MB
         photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0   # what has no other copy
-        photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
+        photolib library similar "/Volumes/Photo SSD/pictures/2026/09/25/DSCF1234.RAF"
         photolib library scan                                  # look for what's new now
         ```
 
@@ -238,7 +238,7 @@ enum Manual {
         Look at a photo:
 
         ```sh
-        photolib thumbnail "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF" --size 1600
+        photolib thumbnail "/Volumes/Photo SSD/pictures/2026/09/25/DSCF1234.RAF" --size 1600
         ```
 
         Test against a development build, never the real archive:

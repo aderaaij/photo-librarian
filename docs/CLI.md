@@ -194,7 +194,7 @@ photolib library find padaria                          # words, and the text in 
 photolib library find --shows "red bike in the snow"   # by description, best match first
 photolib model install                                 # what --shows needs: once, 784 MB
 photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0   # what has no other copy
-photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
+photolib library similar "/Volumes/Photo SSD/pictures/2026/09/25/DSCF1234.RAF"
 photolib library scan                                  # look for what's new now
 ```
 
@@ -209,7 +209,7 @@ photolib lightroom                # what waits, and what Lightroom wouldn't take
 Look at a photo:
 
 ```sh
-photolib thumbnail "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF" --size 1600
+photolib thumbnail "/Volumes/Photo SSD/pictures/2026/09/25/DSCF1234.RAF" --size 1600
 ```
 
 Test against a development build, never the real archive:
@@ -985,8 +985,8 @@ Both folders have to exist; nothing creates them. Presets:
                       left out, paused while Lightroom Classic runs.
 
     photolib mirrors add --suggested
-    photolib mirrors add --preset lightroom-catalog --source "/Volumes/Extreme SSD/Lightroom" \
-        --destination /Volumes/photography/lightroom_catalogue
+    photolib mirrors add --preset lightroom-catalog --source "/Volumes/Photo SSD/Lightroom" \
+        --destination /Volumes/NAS/Lightroom
 
 USAGE: photolib mirrors add <options>
 
@@ -1375,7 +1375,7 @@ thumbnails, never the photos, so a photo waits until it's been shown in the app 
     photolib library find --type DNG --limit 0 --json
     photolib library find --subject dog --subject cat --year 2024
     photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0
-    photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
+    photolib library similar "/Volumes/Photo SSD/pictures/2026/09/25/DSCF1234.RAF"
     photolib library find --facets --limit 0
 
 USAGE: photolib library <subcommand>
@@ -1751,7 +1751,7 @@ when it's big enough, so it's quick. It never writes over a file, and never into
 import and backup folders, mirrors, locations, open cards and folders. Without --output, it's a new
 file in the temporary folder.
 
-    photolib thumbnail /Volumes/Extreme\ SSD/pictures/2026/09/25/DSCF1234.RAF
+    photolib thumbnail /Volumes/Photo\ SSD/pictures/2026/09/25/DSCF1234.RAF
     photolib thumbnail 7C9D…/L0/001 --size 1600
 
 USAGE: photolib thumbnail <file-or-id> [--size <size>] [--output <path>] [--json] [--quiet] [--socket <path>] [--no-launch]

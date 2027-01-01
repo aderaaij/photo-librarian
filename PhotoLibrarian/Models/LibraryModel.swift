@@ -528,11 +528,11 @@ final class LibraryModel {
     }
 
     /// Which copy a tile shows and where else the photo is, for its hover text. `drive` is
-    /// the shown copy's drive, `Extreme SSD`, for the label on the tile; `detail` names the
+    /// the shown copy's drive, `Photo SSD`, for the label on the tile; `detail` names the
     /// locations, a line each:
     ///
-    ///     Showing: pictures on Extreme SSD
-    ///     Also in: lightroom on photography
+    ///     Showing: pictures on Photo SSD
+    ///     Also in: photos on NAS
     func whereabouts(of item: LibraryItem, shown tile: FolderItem) -> (drive: String?, detail: String) {
         let shown = tile.files.first.flatMap(item.root(of:))
         func name(_ root: String) -> String {

@@ -169,7 +169,7 @@ struct FilmTests {
         let details = FilmDetails.guess(
             folderName: "Roll01 - Gold 200",
             frames: [.init(
-                name: "Arden-587.jpg", captureDay: DayKey(year: 2027, month: 10, day: 2),
+                name: "Customer-587.jpg", captureDay: DayKey(year: 2027, month: 10, day: 2),
                 modified: DayKey(year: 2026, month: 10, day: 6).noon, cameraMake: "FUJI PHOTO FILM CO., LTD.", cameraModel: "SP-3000"
             )],
             today: today
@@ -212,9 +212,9 @@ struct FilmTests {
         let roll = record("film/2026/Roll8264 G200 2343", frames: ["01.jpg"])
         let folders = FilmFolders([roll])
 
-        #expect(folders.roll(atFolder: "/Volumes/Extreme SSD/pictures/film/2026/Roll8264 G200 2343")?.folder == roll.folder)
-        #expect(folders.roll(atFolder: "/Volumes/photography/lightroom/film/2026/Roll8264 G200 2343/")?.folder == roll.folder)
-        #expect(folders.roll(atFolder: "/Volumes/photography/lightroom/film/2026/XRoll8264 G200 2343") == nil)
+        #expect(folders.roll(atFolder: "/Volumes/Photo SSD/pictures/film/2026/Roll8264 G200 2343")?.folder == roll.folder)
+        #expect(folders.roll(atFolder: "/Volumes/NAS/photos/film/2026/Roll8264 G200 2343/")?.folder == roll.folder)
+        #expect(folders.roll(atFolder: "/Volumes/NAS/photos/film/2026/XRoll8264 G200 2343") == nil)
         #expect(FilmFolders.relative("/ssd/pictures/film/2026/R", roots: ["/ssd", "/ssd/pictures"]) == "film/2026/R")
         #expect(FilmFolders.isUnderFilm("film/2026/R"))
         #expect(!FilmFolders.isUnderFilm("2026/09/25"))

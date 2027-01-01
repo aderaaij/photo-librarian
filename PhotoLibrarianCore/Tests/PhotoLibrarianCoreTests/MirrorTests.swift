@@ -185,7 +185,7 @@ struct MirrorTests {
     @Test func replaceWithNewerReplacesAnOlderCopyWithAVerifiedOne() async throws {
         let scratch = try Scratch()
         let lightroom = try scratch.folder("ssd/Lightroom")
-        let catalogs = try scratch.folder("nas/lightroom_catalogue")
+        let catalogs = try scratch.folder("nas/catalogs")
         // Same size, different bytes: a SQLite catalog changes without growing.
         let catalog = try Fixture.bytes(200_000, at: lightroom.appending(path: "Catalog.lrcat"), seed: 2, modified: tuesday)
         let old = try Fixture.bytes(200_000, at: catalogs.appending(path: "Catalog.lrcat"), seed: 1, modified: monday)
@@ -214,7 +214,7 @@ struct MirrorTests {
     @Test func replaceWithNewerNeverReplacesANewerCopy() async throws {
         let scratch = try Scratch()
         let lightroom = try scratch.folder("ssd/Lightroom")
-        let catalogs = try scratch.folder("nas/lightroom_catalogue")
+        let catalogs = try scratch.folder("nas/catalogs")
         try Fixture.bytes(200_000, at: lightroom.appending(path: "Catalog.lrcat"), seed: 1, modified: monday)
         let newer = try Fixture.bytes(210_000, at: catalogs.appending(path: "Catalog.lrcat"), seed: 2, modified: tuesday)
         // The same date, but different: not newer, so not replaced either.
@@ -240,7 +240,7 @@ struct MirrorTests {
     @Test func aCatalogInUseWaitsAndItsSideFilesStayBehind() async throws {
         let scratch = try Scratch()
         let lightroom = try scratch.folder("ssd/Lightroom")
-        let catalogs = try scratch.folder("nas/lightroom_catalogue")
+        let catalogs = try scratch.folder("nas/catalogs")
         try Fixture.bytes(200_000, at: lightroom.appending(path: "Catalog.lrcat"), modified: tuesday)
         let wal = try Fixture.bytes(4_000, at: lightroom.appending(path: "Catalog.lrcat-wal"), modified: tuesday)
         try Fixture.bytes(72, at: lightroom.appending(path: "Catalog.lrcat.lock"), modified: tuesday)
@@ -298,7 +298,7 @@ struct MirrorTests {
     @Test func aCopyThatChangedSinceTheCompareIsntReplaced() async throws {
         let scratch = try Scratch()
         let lightroom = try scratch.folder("ssd/Lightroom")
-        let catalogs = try scratch.folder("nas/lightroom_catalogue")
+        let catalogs = try scratch.folder("nas/catalogs")
         try Fixture.bytes(20_000, at: lightroom.appending(path: "Catalog.lrcat"), seed: 1, modified: tuesday)
         try Fixture.bytes(20_000, at: catalogs.appending(path: "Catalog.lrcat"), seed: 2, modified: monday)
         let mirror = Mirror.lightroomCatalog(
@@ -359,7 +359,7 @@ struct MirrorTests {
     @Test func excludesNamesAtAnyDepthAndLooksInsidePackages() async throws {
         let scratch = try Scratch()
         let lightroom = try scratch.folder("ssd/Lightroom")
-        let catalogs = try scratch.folder("nas/lightroom_catalogue")
+        let catalogs = try scratch.folder("nas/catalogs")
         try Fixture.bytes(100, at: lightroom.appending(path: "Catalog.lrcat"))
         try Fixture.bytes(100, at: lightroom.appending(path: "Catalog Previews.lrdata/0/01/abc.lrprev"))
         try Fixture.bytes(100, at: lightroom.appending(path: "Catalog Helper.lrdata/helper.db"))

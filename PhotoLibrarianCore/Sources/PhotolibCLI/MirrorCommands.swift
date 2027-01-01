@@ -123,8 +123,8 @@ struct Mirrors: ParsableCommand {
                                       left out, paused while Lightroom Classic runs.
 
                     photolib mirrors add --suggested
-                    photolib mirrors add --preset lightroom-catalog --source "/Volumes/Extreme SSD/Lightroom" \\
-                        --destination /Volumes/photography/lightroom_catalogue
+                    photolib mirrors add --preset lightroom-catalog --source "/Volumes/Photo SSD/Lightroom" \\
+                        --destination /Volumes/NAS/Lightroom
                 """
         )
 

@@ -185,7 +185,7 @@ struct VerifiedCopierTests {
     @Test func replacingNothingIsACopy() async throws {
         let scratch = try Scratch()
         let source = try Fixture.bytes(100_000, at: scratch.path("ssd/Catalog.lrcat"))
-        let target = scratch.path("nas/lightroom_catalogue/Catalog.lrcat")
+        let target = scratch.path("nas/catalogs/Catalog.lrcat")
 
         let result = try await copier.replace(source, at: target)
 
