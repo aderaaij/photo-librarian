@@ -1,6 +1,10 @@
 // Photo Librarian's public address: the page, and a permanent front for the download and
 // the update feed, which are GitHub releases (public/_redirects). Static files only, no
 // script. After a change:  cd Site && npx wrangler@4 deploy
+//
+// It answers at two names. photolib.ardenlab.dev is the app's address. photolab.ardenlab.dev
+// is the one the releases up to 0.2.1 were given, and each of those copies asks it for
+// updates for as long as it's on anyone's Mac: it stays.
 {
   "name": "photo-librarian-site",
   "compatibility_date": "2026-12-30",
@@ -9,6 +13,7 @@
     "not_found_handling": "404-page"
   },
   "routes": [
+    { "pattern": "photolib.ardenlab.dev", "custom_domain": true },
     { "pattern": "photolab.ardenlab.dev", "custom_domain": true }
   ],
   "workers_dev": false,
