@@ -1336,11 +1336,14 @@ development-signed Release build.
 - Sparkle's version is exact in `project.yml`, and raised there on purpose. An Xcode build
   adds its pin to `PhotoLibrarianCore/Package.resolved` and `swift test` takes it out again:
   it's committed without, as the package has it.
-- **The app's address is `photolab.ardenlab.dev`, and it's only a front** (`Site/`: a
+- **The app's address is `photolib.ardenlab.dev`, and it's only a front** (`Site/`: a
   Cloudflare Worker of static files, the page and `_redirects`). `/appcast.xml` and
   `/download` lead to the newest GitHub release of this repository, which holds the zip and
-  the feed. Every released copy asks that address for as long as it's on anyone's Mac, so it
-  never changes; where it leads can. Sparkle follows the redirects: its downloader is a plain
+  the feed. Every released copy asks the address it was built with for as long as it's on
+  anyone's Mac, so one that's been given out is never taken away; where it leads can change.
+  **Copies up to 0.2.1 ask `photolab.ardenlab.dev`**, the name the first releases went out
+  under (put right 2027-01-01): the Worker answers at both with the same files, and the
+  older name stays. Sparkle follows the redirects: its downloader is a plain
   `NSURLSession` (`Downloader/SPUDownloader.m`, read at 2.11.1). The site is deployed again
   only when the page changes: `cd Site && npx wrangler@4 deploy`.
 - **`Tools/publish.sh` gives a release out, and checks the zip itself first**: its version,

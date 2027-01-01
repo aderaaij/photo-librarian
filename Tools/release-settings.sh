@@ -1,8 +1,10 @@
 # What a release is built with and where it's given out. release.sh and publish.sh read it.
 
-# The app's public address. Every released copy asks it for updates for as long as it's on
-# anyone's Mac, so it never changes. Where it leads can: Site/public/_redirects.
-SITE="https://photolab.ardenlab.dev"
+# The app's public address. Every released copy asks the address it was built with for
+# updates, for as long as it's on anyone's Mac, so one that's been given out is never taken
+# away: copies up to 0.2.1 ask photolab.ardenlab.dev, which Site/wrangler.jsonc keeps beside
+# this one. Where an address leads can change: Site/public/_redirects.
+SITE="https://photolib.ardenlab.dev"
 
 # The GitHub repository whose releases hold the downloads and the feed.
 REPOSITORY="aderaaij/photo-librarian"

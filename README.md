@@ -2,8 +2,8 @@
 
 A Mac app for managing and finding photos without handing that job to Lightroom.
 
-**[Download](https://photolab.ardenlab.dev/download)** the newest build (macOS 26 or later), or
-see [photolab.ardenlab.dev](https://photolab.ardenlab.dev). It keeps itself up to date.
+**[Download](https://photolib.ardenlab.dev/download)** the newest build (macOS 26 or later), or
+see [photolib.ardenlab.dev](https://photolib.ardenlab.dev). It keeps itself up to date.
 
 **Now:** put a camera card in and pick what to import. Photos are filed by the day they
 were taken (`2026/09/25`), every copy is read back and checked before it counts, and a
@@ -92,7 +92,7 @@ be set up once; `--no-notarize` stops short of Apple. `Tools/publish.sh` makes t
 GitHub release, with the feed that offers it to the copies already out (Sparkle); what's new
 goes in `docs/releases/<version>.md` first. Only a copy `release.sh` made looks for updates.
 
-`Site/` is the page at [photolab.ardenlab.dev](https://photolab.ardenlab.dev), whose
+`Site/` is the page at [photolib.ardenlab.dev](https://photolib.ardenlab.dev), whose
 `/download` and `/appcast.xml` lead to the newest release.
 
 See `CLAUDE.md` for how it works and the rules it keeps.
