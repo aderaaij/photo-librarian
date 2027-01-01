@@ -126,7 +126,7 @@ struct ExportSourceTests {
     /// The Classic export, then the Lightroom mobile edit of it saved to the camera roll:
     /// both have the RAF as their original, and the second was made from the first.
     @Test func anExportEditedAgainBelongsToTheExportItWasMadeFrom() throws {
-        let raw = "/Volumes/Extreme SSD/pictures/2026/09/27/DSCF7242.RAF"
+        let raw = "/Volumes/Photo SSD/pictures/2026/09/27/DSCF7242.RAF"
         func record(_ id: String, name: String, own: String, from: String) -> PhotosExportRecord {
             let source = ExportSource(
                 fileName: "DSCF7242.RAF", documentID: "AA35E7E9", exportDocumentID: own, derivedFromDocumentID: from
@@ -142,7 +142,7 @@ struct ExportSourceTests {
         #expect(family.children == ["classic": ["mobile"]])
         #expect(family.exports(ofFile: URL(filePath: raw)) == ["classic", "mobile"])
         #expect(family.exports(ofFile: URL(filePath: raw.lowercased())) == ["classic", "mobile"])
-        #expect(family.exports(ofFile: URL(filePath: "/Volumes/Extreme SSD/pictures/2026/09/27/DSCF7243.RAF")).isEmpty)
+        #expect(family.exports(ofFile: URL(filePath: "/Volumes/Photo SSD/pictures/2026/09/27/DSCF7243.RAF")).isEmpty)
     }
 
     @Test func readsAnExportsOwnIdAndWhatItWasDerivedFrom() throws {

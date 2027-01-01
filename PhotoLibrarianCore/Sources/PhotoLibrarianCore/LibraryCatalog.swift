@@ -4,7 +4,7 @@ import Foundation
 public struct LibraryRoot: Sendable, Hashable, Codable, Identifiable {
     /// Its `folderKey`.
     public let path: String
-    /// As it's shown: `pictures on Extreme SSD`.
+    /// As it's shown: `pictures on Photo SSD`.
     public let name: String
 
     public init(path: String, name: String) {

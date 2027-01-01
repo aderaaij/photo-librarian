@@ -100,7 +100,7 @@ public struct AppInfo: Codable, Sendable, Hashable {
 /// An import root: where it is, and whether it's there.
 public struct RootInfo: Codable, Sendable, Hashable {
     public var path: String
-    /// `Extreme SSD`, `photography`, `This Mac`.
+    /// `Photo SSD`, `NAS`, `This Mac`.
     public var drive: String
     public var online: Bool
     /// For the backup: whether imports make a second copy at all.

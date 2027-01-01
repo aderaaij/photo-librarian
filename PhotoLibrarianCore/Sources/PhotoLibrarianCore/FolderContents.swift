@@ -110,7 +110,7 @@ extension URL {
         return values?.volumeIsRootFileSystem != true
     }
 
-    /// `Photo SSD` for anything under `/Volumes/Photo SSD`, `photography` for a share of that
+    /// `Photo SSD` for anything under `/Volumes/Photo SSD`, `NAS` for a share of that
     /// name mounted somewhere else (`DriveMounts`), `This Mac` otherwise. Worked out from the
     /// path, so it's known while the drive is unplugged and can't be asked its name.
     public var driveName: String {

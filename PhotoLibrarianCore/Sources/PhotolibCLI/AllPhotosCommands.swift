@@ -31,7 +31,7 @@ struct Library: ParsableCommand {
                 photolib library find --type DNG --limit 0 --json
                 photolib library find --subject dog --subject cat --year 2024
                 photolib library find --only-in "/Volumes/Photo SSD/pictures" --limit 0
-                photolib library similar "/Volumes/Extreme SSD/pictures/2026/09/25/DSCF1234.RAF"
+                photolib library similar "/Volumes/Photo SSD/pictures/2026/09/25/DSCF1234.RAF"
                 photolib library find --facets --limit 0
             """,
         subcommands: [Status.self, Find.self, Similar.self, Scan.self, Analyse.self],

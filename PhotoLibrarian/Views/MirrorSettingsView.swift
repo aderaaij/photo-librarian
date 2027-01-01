@@ -353,7 +353,7 @@ enum PatternText {
 
 /// A mirror's two folders, the way Settings and the Backup view show them.
 enum MirrorRoute {
-    /// `~/Pictures (20*) → /Volumes/photography/lightroom`, and `photography/lightroom` for a
+    /// `~/Pictures (20*) → /Volumes/NAS/photos`, and `NAS/photos` for a
     /// share mounted outside `/Volumes`, whose own path is long and says little.
     static func text(_ mirror: Mirror) -> String {
         let only = mirror.include.isEmpty ? "" : " (\(mirror.include.joined(separator: ", ")))"

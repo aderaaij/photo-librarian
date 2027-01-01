@@ -9,7 +9,7 @@ import GRDB
 public struct LightroomPhoto: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "lightroomPhoto"
 
-    /// Where Lightroom has it: `/Volumes/Extreme SSD/pictures/2024/05/03/DSCF1234.RAF`.
+    /// Where Lightroom has it: `/Volumes/Photo SSD/pictures/2024/05/03/DSCF1234.RAF`.
     public var path: String
     /// `DSCF1234.RAF`, and when it was taken as Lightroom has it, `2024-05-03 10:00:00`: to
     /// know it by when the library has it somewhere Lightroom doesn't look.

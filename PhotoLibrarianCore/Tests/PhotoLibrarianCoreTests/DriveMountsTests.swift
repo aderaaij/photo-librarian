@@ -15,17 +15,17 @@ struct DriveMountsTests {
         #expect(DriveMounts.mountPoint(of: "/Users/someone/Mounts/photo/2026", others: mounts) == "/Users/someone/Mounts/photo")
         #expect(DriveMounts.mountPoint(of: "/Users/someone/Mounts/photo/inner/a", others: mounts) == "/Users/someone/Mounts/photo/inner")
         // Another folder whose name only starts the same.
-        #expect(DriveMounts.mountPoint(of: "/Users/someone/Mounts/photography", others: mounts) == nil)
+        #expect(DriveMounts.mountPoint(of: "/Users/someone/Mounts/NAS", others: mounts) == nil)
     }
 
     @Test func aRememberedShareHasItsNameAndPlace() {
-        let share = "/Users/someone-\(UUID().uuidString)/Mounts/photography"
+        let share = "/Users/someone-\(UUID().uuidString)/Mounts/NAS"
         let folder = URL(filePath: share + "/lightroom/", directoryHint: .isDirectory)
         #expect(folder.driveName == "This Mac")
         #expect(folder.pathOnDrive == nil)
 
         DriveMounts.remember([share])
-        #expect(folder.driveName == "photography")
+        #expect(folder.driveName == "NAS")
         #expect(folder.pathOnDrive == "lightroom")
         #expect(URL(filePath: share).pathOnDrive == "")
     }
@@ -33,7 +33,7 @@ struct DriveMountsTests {
     /// The share has gone and a folder is where it was, on the Mac's own disk.
     @Test func aFolderLeftWhereAShareWasIsntAvailable() throws {
         let scratch = try Scratch()
-        let share = scratch.path("Mounts/photography")
+        let share = scratch.path("Mounts/NAS")
         let folder = share.appending(path: "lightroom", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         #expect(folder.isAvailableFolder)

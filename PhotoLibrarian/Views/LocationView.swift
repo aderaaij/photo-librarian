@@ -717,7 +717,7 @@ struct FolderItemTile: View {
     /// More about it in its tooltip: in the library, which copy it's shown by and where
     /// the others are.
     var caption: String?
-    /// The drive the file it's shown by is on, `Extreme SSD`, after its name on the hover
+    /// The drive the file it's shown by is on, `Photo SSD`, after its name on the hover
     /// label: in the library, where one photo can be on several.
     var source: String?
     /// Every copy's on a drive that isn't connected: shown from the cache, faded.

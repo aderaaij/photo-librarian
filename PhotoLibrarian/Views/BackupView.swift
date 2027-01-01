@@ -337,7 +337,7 @@ struct MirrorSection: View {
     }
 }
 
-/// `From  ● Extreme SSD  pictures`: one end of a mirror, and whether its drive is there.
+/// `From  ● Photo SSD  pictures`: one end of a mirror, and whether its drive is there.
 struct MirrorEndLine: View {
     let role: String
     let path: String
@@ -390,7 +390,7 @@ struct MirrorEndLine: View {
         }
     }
 
-    /// Where on the drive: `pictures` for `/Volumes/Extreme SSD/pictures`, `~/Pictures` on
+    /// Where on the drive: `pictures` for `/Volumes/Photo SSD/pictures`, `~/Pictures` on
     /// this Mac. The tooltip has the whole path.
     private func place(_ url: URL) -> String {
         url.pathOnDrive ?? (path as NSString).abbreviatingWithTildeInPath
